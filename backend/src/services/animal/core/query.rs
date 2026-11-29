@@ -127,30 +127,43 @@ impl AnimalService {
     ///
     /// 兩段統計必須看到**同一份資料快照**：否則動物在兩次查詢之間移欄／刪除時，
     /// 各棟加總會不等於 `pen_animals_count`。故整包放進 REPEATABLE READ transaction。
-    pub async fn stats(pool: &PgPool) -> Result<AnimalStatsResponse> {
+    ///
+    /// `protocol_boundary` 是呼叫者的讀取邊界，語意同 [`Self::list`]：`None` = 不限；
+    /// `Some(ids)` = 只統計掛在這些計畫底下的動物（`Some(&[])` 全為 0）。
+    /// 兩段統計套同一條邊界，否則各棟加總會對不上 `pen_animals_count`。
+    pub async fn stats(
+        pool: &PgPool,
+        protocol_boundary: Option<&[Uuid]>,
+    ) -> Result<AnimalStatsResponse> {
         let mut tx = pool.begin().await?;
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
             .execute(&mut *tx)
             .await?;
 
-        let rows: Vec<(String, i64, i64)> = sqlx::query_as(
+        let scope = available_pig_scope_clause(1);
+        // `scope` 只是 `available_pig_scope_clause` 以程式內常數組出的條件片段，不含使用者輸入；
+        // 邊界 id 一律走 bind。
+        let rows: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             r#"
             SELECT
-                status::text,
+                a.status::text,
                 COUNT(*) as count,
                 COUNT(*) FILTER (
-                    WHERE pen_location IS NOT NULL AND TRIM(pen_location) != ''
-                    AND status NOT IN ('euthanized', 'sudden_death', 'transferred')
+                    WHERE a.pen_location IS NOT NULL AND TRIM(a.pen_location) != ''
+                    AND a.status NOT IN ('euthanized', 'sudden_death', 'transferred')
                 ) as pen_count
-            FROM animals
-            WHERE deleted_at IS NULL
-            GROUP BY status
-            "#,
-        )
+            FROM animals a
+            WHERE a.deleted_at IS NULL
+            {scope}
+            GROUP BY a.status
+            "#
+        )))
+        .bind(protocol_boundary.map(<[Uuid]>::to_vec))
         .fetch_all(&mut *tx)
         .await?;
 
-        let pen_counts_by_building = Self::pen_counts_by_building(&mut *tx).await?;
+        let pen_counts_by_building =
+            Self::pen_counts_by_building(&mut *tx, protocol_boundary).await?;
         tx.commit().await?;
 
         let mut status_counts = std::collections::HashMap::new();
@@ -191,11 +204,14 @@ impl AnimalService {
     /// 有 13 隻為 NULL），改用 FK 會讓這些動物從分棟統計中消失。
     async fn pen_counts_by_building<'e, E>(
         executor: E,
+        protocol_boundary: Option<&[Uuid]>,
     ) -> Result<std::collections::HashMap<String, i64>>
     where
         E: sqlx::PgExecutor<'e>,
     {
-        let rows: Vec<(String, i64)> = sqlx::query_as(
+        let scope = available_pig_scope_clause(1);
+        // 同上：`scope` 為程式內常數片段，邊界 id 走 bind。
+        let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             r#"
             SELECT b.code, COUNT(*) as pen_count
             FROM animals a
@@ -211,9 +227,11 @@ impl AnimalService {
             WHERE a.deleted_at IS NULL
                 AND a.pen_location IS NOT NULL AND TRIM(a.pen_location) != ''
                 AND a.status NOT IN ('euthanized', 'sudden_death', 'transferred')
+                {scope}
             GROUP BY b.code
-            "#,
-        )
+            "#
+        )))
+        .bind(protocol_boundary.map(<[Uuid]>::to_vec))
         .fetch_all(executor)
         .await?;
 

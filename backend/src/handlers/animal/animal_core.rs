@@ -113,7 +113,10 @@ pub async fn get_animal_stats(
         }));
     }
 
-    let stats = AnimalService::stats(&state.db).await?;
+    // 與 list_animals 同一條邊界：持 view_all 者不限，其餘只統計自己可存取計畫底下的動物。
+    let has_view_all = current_user.has_permission("animal.animal.view_all");
+    let boundary = animal_list_boundary(&state, &current_user, has_view_all).await?;
+    let stats = AnimalService::stats(&state.db, boundary.as_deref()).await?;
     Ok(Json(stats))
 }
 
