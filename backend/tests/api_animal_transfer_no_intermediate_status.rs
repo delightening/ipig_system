@@ -448,6 +448,71 @@ async fn external_transfer_completes_into_terminal_transferred() {
     );
 }
 
+/// 回歸（不變量盤點）：簽核期間動物若已進入終態，完成轉讓不得把它覆寫回活的狀態。
+///
+/// 舊行為：`complete_transfer` 不鎖動物列也不重驗狀態，兩個 `apply_*` 的 UPDATE 無條件寫入，
+/// 已 `euthanized` 的動物會被寫成 `in_experiment`（internal）或 `transferred`（external）。
+async fn assert_complete_refused_for_terminal_animal(transfer_type: &str) {
+    let app = TestApp::spawn().await;
+    let fx = setup(&app).await;
+    let to_iacuc = seed_protocol(&app, fx.approver.id).await;
+
+    let transfer_id = advance_to_pi_approved(&app, &fx, transfer_type, &to_iacuc).await;
+
+    // 簽核走到最後一步之前，動物被登記為犧牲（終態）。
+    sqlx::query("UPDATE animals SET status = 'euthanized'::animal_status WHERE id = $1")
+        .bind(fx.animal_id)
+        .execute(&app.db_pool)
+        .await
+        .expect("mark animal euthanized");
+    let count_before = pen_count(&app, fx.pen_id).await;
+
+    let result = AnimalTransferService::complete_transfer(
+        &app.db_pool,
+        &ActorContext::User(fx.approver.clone()),
+        scope_for(&app, &fx.approver, fx.animal_id).await,
+        transfer_id,
+    )
+    .await;
+
+    assert!(
+        result.is_err(),
+        "動物已是終態，完成轉讓必須被拒（{transfer_type}）"
+    );
+    assert_eq!(
+        animal_status(&app, fx.animal_id).await,
+        "euthanized",
+        "終態不得被轉讓流程覆寫（{transfer_type}）"
+    );
+    assert_eq!(
+        pen_count(&app, fx.pen_id).await,
+        count_before,
+        "被拒的轉讓不得動到欄位頭數（{transfer_type}）"
+    );
+    let transfer_status: String =
+        sqlx::query_scalar("SELECT status::text FROM animal_transfers WHERE id = $1")
+            .bind(transfer_id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("query transfer status");
+    assert_eq!(
+        transfer_status, "pi_approved",
+        "整個 tx 應回滾，轉讓維持「PI 已同意」（{transfer_type}）"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn internal_transfer_complete_refused_when_animal_became_terminal() {
+    assert_complete_refused_for_terminal_animal("internal").await;
+}
+
+#[tokio::test]
+#[serial]
+async fn external_transfer_complete_refused_when_animal_became_terminal() {
+    assert_complete_refused_for_terminal_animal("external").await;
+}
+
 /// 駁回是 no-op：狀態與頭數從頭到尾沒被動過，自然不需要回滾。
 #[tokio::test]
 #[serial]

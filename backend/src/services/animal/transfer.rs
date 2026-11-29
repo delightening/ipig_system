@@ -525,6 +525,25 @@ impl AnimalTransferService {
 
         let mut tx = pool.begin().await?;
 
+        // 鎖動物列並重驗狀態：發起時要求 `completed`，且 issue #180 起整個簽核期間狀態不變，
+        // 所以走到這裡動物應仍是 `completed`。簽核期間若被登記為犧牲／猝死／已轉出，
+        // 下面兩個 apply_* 的無條件 UPDATE 會把終態覆寫回 `in_experiment` / `transferred`。
+        // 鎖順序（動物 → 轉讓）與 `initiate_transfer` 一致。
+        let animal_status: AnimalStatus = sqlx::query_scalar(
+            "SELECT status FROM animals WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(before.animal_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("動物不存在".to_string()))?;
+
+        if animal_status != AnimalStatus::Completed {
+            return Err(AppError::Conflict(format!(
+                "動物狀態已變更為「{}」，無法完成轉讓，請重新載入後再試。",
+                animal_status.display_name()
+            )));
+        }
+
         if before.transfer_type.as_str() == "external" {
             Self::apply_external_completion_tx(&mut tx, before.animal_id, &to_iacuc).await?;
         } else {

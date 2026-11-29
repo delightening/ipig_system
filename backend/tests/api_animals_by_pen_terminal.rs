@@ -71,7 +71,7 @@ async fn by_pen_excludes_terminal_animals_with_stale_pen_location() {
 async fn stats_pen_count_excludes_terminal_animals() {
     let app = TestApp::spawn().await;
 
-    let before = AnimalService::stats(&app.db_pool)
+    let before = AnimalService::stats(&app.db_pool, None)
         .await
         .expect("stats before")
         .pen_animals_count;
@@ -81,7 +81,7 @@ async fn stats_pen_count_excludes_terminal_animals() {
     seed_penned_animal(&app, AnimalStatus::Euthanized, &pen).await; // 不計
     seed_penned_animal(&app, AnimalStatus::Transferred, &pen).await; // 不計
 
-    let after = AnimalService::stats(&app.db_pool)
+    let after = AnimalService::stats(&app.db_pool, None)
         .await
         .expect("stats after")
         .pen_animals_count;

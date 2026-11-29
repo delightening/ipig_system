@@ -499,17 +499,26 @@ impl AuthService {
 
         match idx {
             Some(i) => {
-                let mut remaining = codes.clone();
-                remaining.remove(i);
-                sqlx::query("UPDATE users SET totp_backup_codes = $1 WHERE id = $2")
-                    .bind(&remaining)
-                    .bind(user_id)
-                    .execute(pool)
-                    .await?;
+                // 原子消耗：以「比對到的那筆儲存值」為鍵，單一 UPDATE 同時完成「確認還在」與「移除」。
+                // 舊寫法用呼叫前載入的清單算出剩餘再整包寫回，並發下兩個請求用同一組碼
+                // 都會通過，且後寫者會把先寫者已移除的碼寫回（一次性碼變可重複使用）。
+                // 備用碼是 argon2 加鹽雜湊，以儲存值比對是精確的。
+                // rows_affected == 0 ＝ 已被並發請求搶先消耗 → 視同驗證失敗。
+                let result = sqlx::query(
+                    "UPDATE users SET totp_backup_codes = array_remove(totp_backup_codes, $1::text) \
+                     WHERE id = $2 AND $1::text = ANY(totp_backup_codes)",
+                )
+                .bind(&codes[i])
+                .bind(user_id)
+                .execute(pool)
+                .await?;
+                if result.rows_affected() == 0 {
+                    return Err(AppError::Validation("驗證碼錯誤".into()));
+                }
                 tracing::info!(
                     "[2FA] User {} used backup code (remaining: {})",
                     user_id,
-                    remaining.len()
+                    codes.len().saturating_sub(1)
                 );
                 Ok(())
             }
