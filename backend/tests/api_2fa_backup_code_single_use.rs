@@ -94,9 +94,43 @@ async fn same_backup_code_used_concurrently_succeeds_at_most_once() {
     let (user_id, email, original) = seed_2fa_user(&app).await;
     let temp_token = temp_token_for(&app, &email).await;
 
-    let (a, b) = tokio::join!(
+    // 確定性重疊：先由測試持有使用者列的 FOR UPDATE 鎖（純 SELECT 不受影響，
+    // 兩個請求仍會各自讀到完整備用碼清單），再讓兩個請求跑到「消耗備用碼的 UPDATE」
+    // 並卡在鎖上；確認兩條 UPDATE 都在等鎖後才放鎖。這樣兩個請求保證在任何一方
+    // 提交前都已載入同一份舊清單——舊實作（讀後整包寫回）必然雙雙成功。
+    let mut lock_tx = app.db_pool.begin().await.expect("begin lock tx");
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
+        .bind(user_id)
+        .fetch_one(&mut *lock_tx)
+        .await
+        .expect("lock user row");
+
+    let release = async {
+        let mut blocked = 0_i64;
+        for _ in 0..300 {
+            blocked = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() \
+                   AND wait_event_type = 'Lock' \
+                   AND query LIKE 'UPDATE users SET totp_backup_codes%'",
+            )
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("query pg_stat_activity");
+            if blocked >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // 先放鎖再斷言：斷言失敗時也不要讓兩個請求永遠卡著。
+        lock_tx.commit().await.expect("release user row lock");
+        assert_eq!(blocked, 2, "兩個請求都應卡在消耗備用碼的 UPDATE 上");
+    };
+
+    let (a, b, ()) = tokio::join!(
         verify_2fa(&app, &temp_token, CODE_A),
         verify_2fa(&app, &temp_token, CODE_A),
+        release,
     );
 
     let successes = [a, b].iter().filter(|s| **s == 200).count();
