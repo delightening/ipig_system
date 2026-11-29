@@ -75,6 +75,10 @@ async fn main() -> anyhow::Result<()> {
         report.acknowledged_breaks
     );
     println!(
+        "  of which unbound: {} (尚未綁定重算封印，只靠 log_id 放行；跑 bind_known_breaks 後應為 0)",
+        report.unbound_acknowledged
+    );
+    println!(
         "broken_links     : {} (未確認，觸發告警)",
         report.broken_links.len()
     );
