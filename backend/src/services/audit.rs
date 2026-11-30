@@ -1021,7 +1021,12 @@ impl AuditService {
     /// 組成 `<sig_id>:<binding>` 進入 HMAC chain，讓事後竄改簽章內容或
     /// 偽造 INVALIDATED 都會破壞 chain hash。
     ///
-    /// 其他 event_type → v2（保留現狀），extra_input = None。
+    /// 其他 event_type → 同樣走 v3，但 extra_input = None。
+    ///
+    /// v3 與 v2 的差別是 hash 多包住 `entity_type` / `entity_id` / `extra_input`。
+    /// 一般事件原本走 v2，這三欄不進 hash，事後改「這筆稽核屬於哪個實體」驗鏈看不出來；
+    /// 改走 v3 後，新寫入的稽核列會被包住。歷史 v2 列不動（驗鏈依每列的 `hmac_version` 分流，
+    /// 不可回頭重蓋不可變稽核列的封印）。
     fn derive_v3_routing(
         event_type: &str,
         after_data: &Option<serde_json::Value>,
@@ -1032,7 +1037,7 @@ impl AuditService {
         // 繞過 R30-9a 要補的保護。主要路徑請走 log_signature_event_tx。
         const SIGNATURE_EVENTS: &[&str] = &[SIGNATURE_EVENT_CREATE, SIGNATURE_EVENT_INVALIDATED];
         if !SIGNATURE_EVENTS.contains(&event_type) {
-            return Ok((HMAC_VERSION_CANONICAL, None));
+            return Ok((HMAC_VERSION_V3, None));
         }
         let obj = after_data
             .as_ref()
@@ -2068,7 +2073,7 @@ mod hmac_versioning_tests {
     }
 
     #[test]
-    fn derive_v3_routing_picks_v3_only_for_signature_events() {
+    fn derive_v3_routing_picks_v3_for_all_events_but_binds_extra_input_only_for_signatures() {
         let after = Some(serde_json::json!({
             "id": "00000000-0000-0000-0000-0000000000aa",
             "content_hash": "deadbeef"
@@ -2081,10 +2086,11 @@ mod hmac_versioning_tests {
             Some("00000000-0000-0000-0000-0000000000aa:deadbeef")
         );
 
-        let (v2, xi2) = AuditService::derive_v3_routing("UPDATE", &after)
+        // 一般事件：一律 v3（entity_type / entity_id 進 hash），但沒有 extra_input binding。
+        let (v_plain, xi_plain) = AuditService::derive_v3_routing("UPDATE", &after)
             .expect("non-signature event always Ok");
-        assert_eq!(v2, super::HMAC_VERSION_CANONICAL);
-        assert!(xi2.is_none());
+        assert_eq!(v_plain, super::HMAC_VERSION_V3);
+        assert!(xi_plain.is_none());
     }
 
     #[test]
