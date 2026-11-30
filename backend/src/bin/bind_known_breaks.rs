@@ -69,7 +69,19 @@ async fn main() -> anyhow::Result<()> {
         }
     );
     println!("本次綁定        : {}", report.bound.len());
+    // 逐筆列出，讓操作者在 --apply 之前能與調查清單核對。
+    let bound_label = if apply { "bound" } else { "will_bind" };
+    for id in &report.bound {
+        println!("  {bound_label} log_id={id}");
+    }
     println!("先前已綁定略過  : {}", report.already_bound);
+    println!(
+        "無法綁定        : {}（本來就沒有 integrity_hash，沒有隨內容變動的封印可綁；仍只靠 log_id 放行）",
+        report.unbindable.len()
+    );
+    for id in &report.unbindable {
+        println!("  unbindable log_id={id}");
+    }
     println!(
         "目前並不斷鏈    : {}（白名單有、驗鏈不斷，未綁，請人工判斷）",
         report.not_currently_broken.len()

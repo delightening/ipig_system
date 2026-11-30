@@ -569,6 +569,65 @@ async fn bind_known_breaks_dry_run_writes_nothing_and_apply_is_idempotent() {
     cleanup_known_break_rows(&app, ids[0], &prefix).await;
 }
 
+/// CodeRabbit（#278）：本來就沒有 integrity_hash 的白名單列，驗鏈給的 expected_hash 是固定的
+/// 診斷字串，不隨內容改變；綁它會回報「已綁定」卻沒有任何內容保護。工具必須拒絕綁定並明列。
+#[tokio::test]
+#[serial]
+async fn bind_known_breaks_refuses_rows_without_integrity_hash() {
+    let app = TestApp::spawn().await;
+    let prefix = format!("R26_TEST_NOHASH_{}", uuid::Uuid::new_v4().simple());
+    let ids = write_two_audit_rows(&app, &prefix).await;
+
+    // 模擬「無金鑰寫入」：非 SECURITY 列的 integrity_hash 為 NULL。
+    sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
+        .execute(&app.db_pool)
+        .await
+        .expect("disable trigger");
+    sqlx::query("UPDATE user_activity_logs SET integrity_hash = NULL WHERE id = $1")
+        .bind(ids[0])
+        .execute(&app.db_pool)
+        .await
+        .expect("clear integrity_hash");
+    sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
+        .execute(&app.db_pool)
+        .await
+        .expect("enable trigger");
+    sqlx::query(
+        "INSERT INTO audit_chain_known_breaks (log_id, reason, recorded_by) \
+         VALUES ($1, 'r26 no-hash test', 'test') ON CONFLICT (log_id) DO NOTHING",
+    )
+    .bind(ids[0])
+    .execute(&app.db_pool)
+    .await
+    .expect("insert known break");
+
+    let report = AuditService::bind_known_breaks(&app.db_pool, false)
+        .await
+        .expect("bind_known_breaks");
+    assert!(
+        report.unbindable.contains(&ids[0]),
+        "沒有 integrity_hash 的白名單列應列為無法綁定，實得 unbindable={:?}",
+        report.unbindable
+    );
+    assert!(
+        !report.bound.contains(&ids[0]),
+        "沒有 integrity_hash 的列不得被綁定（綁固定診斷字串等於沒有保護）"
+    );
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT bound_expected_hash FROM audit_chain_known_breaks WHERE log_id = $1",
+    )
+    .bind(ids[0])
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("read bound hash");
+    assert_eq!(
+        stored, None,
+        "拒絕綁定的列 bound_expected_hash 必須維持 NULL"
+    );
+
+    cleanup_known_break_rows(&app, ids[0], &prefix).await;
+}
+
 // ============================================================
 // Test 4: 3 並發 log_activity_tx 無 chain race
 // ============================================================

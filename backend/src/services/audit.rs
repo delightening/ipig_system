@@ -272,6 +272,9 @@ pub struct BindKnownBreaksReport {
     pub already_bound: usize,
     /// 白名單有、但目前驗鏈並不斷的 log_id（未綁，需人工判斷）
     pub not_currently_broken: Vec<Uuid>,
+    /// 本來就沒有 `integrity_hash` 的白名單列（驗鏈對它們沒有隨內容變動的封印可綁）。
+    /// 工具拒絕綁定它們，以免回報「已綁定」卻沒有內容保護；它們仍只靠 log_id 放行。
+    pub unbindable: Vec<Uuid>,
 }
 
 /// 已知斷鏈白名單分流結果（純資料，無 DB）。
@@ -902,6 +905,13 @@ impl AuditService {
                 report.not_currently_broken.push(*log_id);
                 continue;
             };
+            // 這一列本來就沒有 integrity_hash（例如維運工具無金鑰寫入）：驗鏈給的 expected_hash
+            // 是固定的診斷字串，不隨內容改變。綁它會回報「已綁定」卻沒有任何內容保護，
+            // 是假象，所以拒絕綁定並明列；它維持未綁狀態（照舊放行，並計入 unbound_acknowledged）。
+            if link.stored_hash.is_empty() {
+                report.unbindable.push(*log_id);
+                continue;
+            }
             if !dry_run {
                 let affected = sqlx::query(
                     "UPDATE audit_chain_known_breaks SET bound_expected_hash = $2 \
