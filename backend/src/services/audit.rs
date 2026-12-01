@@ -252,7 +252,8 @@ pub struct ChainVerificationReport {
     pub acknowledged_breaks: usize,
     /// `acknowledged_breaks` 之中，白名單**尚未綁定重算封印**（`bound_expected_hash IS NULL`）者。
     /// 這些列只靠 log_id 放行，登記後若內容再被改動驗鏈看不出來；
-    /// 跑過 `bind_known_breaks` 工具後應為 0。
+    /// 跑過 `bind_known_breaks --apply` 後，可綁定的列會移出此計數；本來就沒有
+    /// `integrity_hash` 的列無法綁定、會一直留在這裡，請看該工具輸出的 `unbindable` 清單。
     pub unbound_acknowledged: usize,
 }
 
@@ -1071,12 +1072,21 @@ impl AuditService {
                             if v2 == stored_hash {
                                 v2
                             } else {
-                                Self::compute_hmac_for_fields_versioned(
+                                let legacy = Self::compute_hmac_for_fields_versioned(
                                     hmac_key,
                                     prev_hash.as_deref(),
                                     build_input(),
                                     HMAC_VERSION_LEGACY,
-                                )?
+                                )?;
+                                // 任一編碼對得上就接受（回傳對上的那個）。
+                                // 兩種都對不上時回傳 canonical：legacy 不涵蓋
+                                // changed_fields / impersonated_by_user_id，若回傳 legacy，
+                                // 白名單綁定它之後這兩欄再被改動，重算值不變、驗鏈看不出來。
+                                if legacy == stored_hash {
+                                    legacy
+                                } else {
+                                    v2
+                                }
                             }
                         }
                     };
