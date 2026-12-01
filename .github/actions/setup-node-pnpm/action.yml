@@ -14,7 +14,7 @@ runs:
   steps:
     - name: 啟用 pnpm
       # pnpm/action-setup pinned to specific SHA per supply-chain hardening (R52)
-      uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
       with:
         package_json_file: frontend/package.json
 
