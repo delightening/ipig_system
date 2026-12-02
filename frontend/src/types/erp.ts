@@ -363,6 +363,12 @@ export interface InventoryOnHand {
     safety_stock?: string
     reorder_point?: string
     last_updated_at?: string
+    /**
+     * 品項在換算表有換算率的其他單位（如「盒」），同 Product.alt_uoms。
+     * 從庫存清單挑品項建單據明細時，單位下拉 = [base_uom, ...alt_uoms]；
+     * 只有依儲位／依倉庫／全倉概覽的查詢會帶，其他查詢可能是空陣列。
+     */
+    alt_uoms?: string[]
 }
 
 export interface StockLedgerDetail {
