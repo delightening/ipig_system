@@ -133,9 +133,14 @@ FROM georgjung/nginx-brotli:1.31.9-alpine3.24
 #   2026-11-12 實測：在 georgjung/nginx-brotli:1.31.8-alpine3.24 上 `apk upgrade libxslt`
 #   會拉到 1.1.43-r4，升級後 `nginx -t` 通過。（Alpine 安全公告即時新增，非任何功能 PR 造成；
 #   同日稍早 #220／#221 的 Trivy 是綠的，之後新開的 PR 才開始紅燈。）
+# - busybox / busybox-binsh / ssl_client: CVE-2026-140044（HIGH，未設定的 HTTP daemon
+#   document root 造成資訊洩漏）— 1.37.0-r31 → 1.37.0-r32。HEALTHCHECK 使用 busybox wget，
+#   這三個套件都在 runtime 映像內，一併補以清 Trivy HIGH。Alpine v3.24/main 已提供 r32。
+#   （2026-12-02，同日 15:08／15:42 的 #300／#301 Trivy 掃描仍是綠的，17:40 起 #302／#303
+#   才出現——Alpine 安全公告即時新增，非本次 lockfile 修補造成）
 # 註：openssl (libcrypto3/libssl3 3.5.6-r0) 已由 georgjung base 2026 重建涵蓋多個 CVE。
 # 其他安全更新透過升級基底映像版號處理，見 docs/security.md。
-RUN apk update && apk upgrade zlib libexpat libpng musl musl-utils libcrypto3 libssl3 nghttp2 nghttp2-libs libxml2 c-ares curl libcurl libuuid libx11 libxslt pcre2 tiff brotli-libs && rm -rf /var/cache/apk/*
+RUN apk update && apk upgrade zlib libexpat libpng musl musl-utils libcrypto3 libssl3 nghttp2 nghttp2-libs libxml2 c-ares curl libcurl libuuid libx11 libxslt pcre2 tiff brotli-libs busybox busybox-binsh ssl_client && rm -rf /var/cache/apk/*
 
 # 主配置：載入 Brotli 模組並 include conf.d
 COPY nginx-main.conf /etc/nginx/nginx.conf
