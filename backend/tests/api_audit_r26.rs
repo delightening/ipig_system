@@ -233,6 +233,7 @@ async fn multi_audit_single_tx_keeps_chain_linked() {
 // ============================================================
 
 #[tokio::test]
+#[serial]
 async fn hmac_chain_broken_detected_by_verify() {
     let app = TestApp::spawn().await;
 
@@ -312,6 +313,7 @@ async fn hmac_chain_broken_detected_by_verify() {
 // ============================================================
 
 #[tokio::test]
+#[serial]
 async fn known_break_acknowledged_real_break_still_flagged() {
     let app = TestApp::spawn().await;
 
