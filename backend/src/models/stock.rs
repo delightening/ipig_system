@@ -68,6 +68,15 @@ pub struct InventoryOnHand {
     pub reorder_point: Option<Decimal>,
     /// 最後異動時間（stock_ledger 最新一筆的 trx_date）
     pub last_updated_at: Option<DateTime<Utc>>,
+    /// 該品項在 `product_uom_conversions` 有換算率的其他單位（如「盒」）。
+    ///
+    /// 從庫存清單挑品項建單據明細時，前端要靠它組出單位下拉（`[base_uom, ...alt_uoms]`），
+    /// 與品項清單的 `Product::alt_uoms` 同一組值。只有單據明細挑品項會用到的查詢
+    /// （依儲位、依倉庫、全倉概覽）有填；其他查詢沒選這一欄時為空陣列
+    /// （`sqlx(default)`），不影響既有呼叫端。
+    #[sqlx(default)]
+    #[serde(default)]
+    pub alt_uoms: Vec<String>,
 }
 
 /// 庫存快照（可選快取表）

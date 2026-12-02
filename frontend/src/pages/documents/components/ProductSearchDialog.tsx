@@ -292,7 +292,9 @@ function StockItemRows({
           className="cursor-pointer hover:bg-muted"
           onClick={() =>
             onSelect(
-              { id: item.product_id, sku: item.product_sku, name: item.product_name, base_uom: item.base_uom } as Product,
+              // alt_uoms 必須帶：明細行的單位下拉 = [base_uom, ...alt_uoms]，漏帶的話
+              // 只剩基本單位、單位欄被顯示成純文字，使用者選不到「盒」。
+              { id: item.product_id, sku: item.product_sku, name: item.product_name, base_uom: item.base_uom, alt_uoms: item.alt_uoms ?? [] } as Product,
               {
                 batch_no: item.batch_no,
                 expiry_date: item.expiry_date,
