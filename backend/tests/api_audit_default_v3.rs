@@ -51,9 +51,13 @@ async fn hmac_version_of(app: &TestApp, id: uuid::Uuid) -> Option<i16> {
 }
 
 /// 繞過 immutable trigger 執行一段竄改 SQL（模擬取得資料庫寫入權的攻擊者）。
+///
+/// 關閉 trigger、竄改、重開 trigger 放在**同一個交易**：竄改失敗時整段回滾，
+/// trigger 不會停在關閉狀態而影響共用測試資料庫的後續測試（CodeRabbit #291）。
 async fn tamper_with(app: &TestApp, sql: &'static str, id: uuid::Uuid, bind: Tamper) {
+    let mut tx = app.db_pool.begin().await.expect("begin tamper tx");
     sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&app.db_pool)
+        .execute(&mut *tx)
         .await
         .expect("disable trigger");
     let query = sqlx::query(sql);
@@ -61,11 +65,12 @@ async fn tamper_with(app: &TestApp, sql: &'static str, id: uuid::Uuid, bind: Tam
         Tamper::EntityId(v) => query.bind(v),
         Tamper::EntityType(t) => query.bind(t),
     };
-    query.bind(id).execute(&app.db_pool).await.expect("tamper");
+    query.bind(id).execute(&mut *tx).await.expect("tamper");
     sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&app.db_pool)
+        .execute(&mut *tx)
         .await
         .expect("enable trigger");
+    tx.commit().await.expect("commit tamper tx");
 }
 
 enum Tamper {
