@@ -1,5 +1,6 @@
 // 擴展的審計 Service
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use sqlx::{PgPool, Postgres, Transaction};
@@ -247,8 +248,13 @@ pub struct ChainVerificationReport {
     /// HMAC 不一致**且未列入已知斷鏈白名單**的 row（觸發告警）
     pub broken_links: Vec<BrokenChainLink>,
     /// HMAC 不一致但已登記於 `audit_chain_known_breaks`（歷史寫入 bug 產物、非竄改）→
-    /// 不觸發告警；保留計數供報表呈現。
+    /// 不觸發告警；保留計數供報表呈現。含 `unbound_acknowledged`。
     pub acknowledged_breaks: usize,
+    /// `acknowledged_breaks` 之中，白名單**尚未綁定重算封印**（`bound_expected_hash IS NULL`）者。
+    /// 這些列只靠 log_id 放行，登記後若內容再被改動驗鏈看不出來；
+    /// 跑過 `bind_known_breaks --apply` 後，可綁定的列會移出此計數；本來就沒有
+    /// `integrity_hash` 的列無法綁定、會一直留在這裡，請看該工具輸出的 `unbindable` 清單。
+    pub unbound_acknowledged: usize,
 }
 
 impl ChainVerificationReport {
@@ -256,6 +262,47 @@ impl ChainVerificationReport {
     pub fn is_intact(&self) -> bool {
         self.broken_links.is_empty()
     }
+}
+
+/// [`AuditService::bind_known_breaks`] 的結果。
+#[derive(Debug, Default)]
+pub struct BindKnownBreaksReport {
+    /// 本次綁定（dry-run 時為「將會綁定」）的白名單 log_id
+    pub bound: Vec<Uuid>,
+    /// 先前已綁定、本次略過的筆數
+    pub already_bound: usize,
+    /// 白名單有、但目前驗鏈並不斷的 log_id（未綁，需人工判斷）
+    pub not_currently_broken: Vec<Uuid>,
+    /// 本來就沒有 `integrity_hash` 的白名單列（驗鏈對它們沒有隨內容變動的封印可綁）。
+    /// 工具拒絕綁定它們，以免回報「已綁定」卻沒有內容保護；它們仍只靠 log_id 放行。
+    pub unbindable: Vec<Uuid>,
+}
+
+/// 已知斷鏈白名單分流結果（純資料，無 DB）。
+#[derive(Debug, Default)]
+struct KnownBreakSplit {
+    /// 已綁定重算封印、且與目前重算值相符 → 確認仍是登記當時的那個斷鏈
+    acknowledged: Vec<BrokenChainLink>,
+    /// 已登記但尚未綁定（過渡期照舊放行，單獨計數）
+    unbound: Vec<BrokenChainLink>,
+    /// 未登記，或已綁定但目前重算值與登記時不同（登記後內容被改）→ 觸發告警
+    broken: Vec<BrokenChainLink>,
+}
+
+fn split_known_breaks(
+    all_broken: Vec<BrokenChainLink>,
+    known: &HashMap<Uuid, Option<String>>,
+) -> KnownBreakSplit {
+    let mut split = KnownBreakSplit::default();
+    for link in all_broken {
+        match known.get(&link.id) {
+            None => split.broken.push(link),
+            Some(None) => split.unbound.push(link),
+            Some(Some(bound)) if *bound == link.expected_hash => split.acknowledged.push(link),
+            Some(Some(_)) => split.broken.push(link),
+        }
+    }
+    split
 }
 
 /// 單一 HMAC 驗證失敗的 row 紀錄。
@@ -779,6 +826,7 @@ impl AuditService {
                 skipped_no_hash: 0,
                 broken_links: Vec::new(),
                 acknowledged_breaks: 0,
+                unbound_acknowledged: 0,
             });
         }
 
@@ -790,9 +838,9 @@ impl AuditService {
 
         // C（migration 097）：把已登記於 audit_chain_known_breaks 的歷史斷鏈分流為
         // acknowledged，不計入觸發告警的 broken_links；未登記者仍為真正斷鏈。
-        let known = Self::load_known_break_ids(pool).await?;
-        let (acknowledged, broken_links): (Vec<_>, Vec<_>) =
-            all_broken.into_iter().partition(|b| known.contains(&b.id));
+        // 已綁定重算封印者還須與目前重算值相符，登記後內容再被改動就轉為真正斷鏈。
+        let known = Self::load_known_breaks(pool).await?;
+        let split = split_known_breaks(all_broken, &known);
 
         Ok(ChainVerificationReport {
             range_from: from,
@@ -800,17 +848,88 @@ impl AuditService {
             total_rows: rows.len(),
             verified_rows,
             skipped_no_hash,
-            broken_links,
-            acknowledged_breaks: acknowledged.len(),
+            broken_links: split.broken,
+            acknowledged_breaks: split.acknowledged.len() + split.unbound.len(),
+            unbound_acknowledged: split.unbound.len(),
         })
     }
 
-    /// 載入 `audit_chain_known_breaks` 全部 log_id（已知歷史斷鏈白名單）。
-    async fn load_known_break_ids(pool: &PgPool) -> Result<std::collections::HashSet<Uuid>> {
-        let ids: Vec<Uuid> = sqlx::query_scalar("SELECT log_id FROM audit_chain_known_breaks")
-            .fetch_all(pool)
-            .await?;
-        Ok(ids.into_iter().collect())
+    /// 載入 `audit_chain_known_breaks` 白名單：log_id → 登記時綁定的重算封印（未綁為 None）。
+    async fn load_known_breaks(pool: &PgPool) -> Result<HashMap<Uuid, Option<String>>> {
+        let rows: Vec<(Uuid, Option<String>)> =
+            sqlx::query_as("SELECT log_id, bound_expected_hash FROM audit_chain_known_breaks")
+                .fetch_all(pool)
+                .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// 把白名單中**尚未綁定**的列，綁上驗鏈程式依目前內容重算出的 `expected_hash`。
+    ///
+    /// 為什麼綁重算值而不是 `integrity_hash`：竄改內容的人沒有 HMAC 金鑰，無法重算
+    /// `integrity_hash`，被竄改列的 `integrity_hash` 不會變；`expected_hash` 由目前內容加金鑰
+    /// 算出，內容一改就變，且沒有金鑰的人偽造不出對得上的值。
+    ///
+    /// ⚠️ 前提：**綁定當下這些列的內容必須是可信的**。本函式只是把「現在重算出來的值」
+    /// 記下來，並不證明內容從未被改過；執行前應確認白名單來源（migration 097 的調查結論）
+    /// 與目前狀態一致。`dry_run = true` 只回報、不寫入。
+    pub async fn bind_known_breaks(pool: &PgPool, dry_run: bool) -> Result<BindKnownBreaksReport> {
+        use chrono::TimeZone;
+
+        let hmac_key = Self::hmac_key().ok_or_else(|| {
+            crate::error::AppError::Internal("AUDIT_HMAC_KEY 未設定 — 無法重算封印".into())
+        })?;
+
+        // 全史範圍：與 `verify_audit_chain` 工具相同（2000-01-01 ~ 明天）。
+        let from = chrono::Utc
+            .with_ymd_and_hms(2000, 1, 1, 0, 0, 0)
+            .single()
+            .ok_or_else(|| crate::error::AppError::Internal("genesis 時間無效".into()))?;
+        let to = chrono::Utc::now() + chrono::Duration::days(1);
+
+        let known = Self::load_known_breaks(pool).await?;
+        let rows = Self::load_chain_rows(pool, from, to).await?;
+        let mut currently_broken: HashMap<Uuid, BrokenChainLink> = HashMap::new();
+        if let Some(first) = rows.first() {
+            let prev_hash = Self::load_initial_prev_hash(pool, first.created_at, first.id).await?;
+            let (_, _, all_broken) = Self::verify_chain_rows(hmac_key, prev_hash, &rows)?;
+            currently_broken = all_broken.into_iter().map(|b| (b.id, b)).collect();
+        }
+
+        let mut report = BindKnownBreaksReport::default();
+        for (log_id, bound) in &known {
+            if bound.is_some() {
+                report.already_bound += 1;
+                continue;
+            }
+            let Some(link) = currently_broken.get(log_id) else {
+                // 白名單有、但目前驗鏈並不斷（例如列已不存在或內容已還原）：不綁，交人工判斷。
+                report.not_currently_broken.push(*log_id);
+                continue;
+            };
+            // 這一列本來就沒有 integrity_hash（例如維運工具無金鑰寫入）：驗鏈給的 expected_hash
+            // 是固定的診斷字串，不隨內容改變。綁它會回報「已綁定」卻沒有任何內容保護，
+            // 是假象，所以拒絕綁定並明列；它維持未綁狀態（照舊放行，並計入 unbound_acknowledged）。
+            if link.stored_hash.is_empty() {
+                report.unbindable.push(*log_id);
+                continue;
+            }
+            if !dry_run {
+                let affected = sqlx::query(
+                    "UPDATE audit_chain_known_breaks SET bound_expected_hash = $2 \
+                     WHERE log_id = $1 AND bound_expected_hash IS NULL",
+                )
+                .bind(log_id)
+                .bind(&link.expected_hash)
+                .execute(pool)
+                .await?
+                .rows_affected();
+                if affected == 0 {
+                    continue;
+                }
+            }
+            report.bound.push(*log_id);
+        }
+        Ok(report)
     }
 
     /// 載入指定時間範圍的 audit row（含 partition_date filter 啟用 PostgreSQL partition pruning）。
@@ -953,12 +1072,21 @@ impl AuditService {
                             if v2 == stored_hash {
                                 v2
                             } else {
-                                Self::compute_hmac_for_fields_versioned(
+                                let legacy = Self::compute_hmac_for_fields_versioned(
                                     hmac_key,
                                     prev_hash.as_deref(),
                                     build_input(),
                                     HMAC_VERSION_LEGACY,
-                                )?
+                                )?;
+                                // 任一編碼對得上就接受（回傳對上的那個）。
+                                // 兩種都對不上時回傳 canonical：legacy 不涵蓋
+                                // changed_fields / impersonated_by_user_id，若回傳 legacy，
+                                // 白名單綁定它之後這兩欄再被改動，重算值不變、驗鏈看不出來。
+                                if legacy == stored_hash {
+                                    legacy
+                                } else {
+                                    v2
+                                }
                             }
                         }
                     };
@@ -2109,5 +2237,56 @@ mod hmac_versioning_tests {
         let after_none: Option<serde_json::Value> = None;
         AuditService::derive_v3_routing("SIGNATURE_INVALIDATED", &after_none)
             .expect_err("after_data 為 None 必須 Err");
+    }
+}
+
+#[cfg(test)]
+mod known_break_split_tests {
+    use super::*;
+
+    fn link(id: Uuid, expected: &str) -> BrokenChainLink {
+        BrokenChainLink {
+            id,
+            created_at: chrono::Utc::now(),
+            expected_hash: expected.to_string(),
+            stored_hash: "stored".to_string(),
+            stored_previous_hash: None,
+        }
+    }
+
+    #[test]
+    fn unregistered_break_is_real_break() {
+        let id = Uuid::new_v4();
+        let split = split_known_breaks(vec![link(id, "e1")], &HashMap::new());
+        assert_eq!(split.broken.len(), 1);
+        assert!(split.acknowledged.is_empty() && split.unbound.is_empty());
+    }
+
+    #[test]
+    fn unbound_registered_break_is_acknowledged_but_counted_separately() {
+        let id = Uuid::new_v4();
+        let known = HashMap::from([(id, None)]);
+        let split = split_known_breaks(vec![link(id, "e1")], &known);
+        assert_eq!(split.unbound.len(), 1);
+        assert!(split.broken.is_empty() && split.acknowledged.is_empty());
+    }
+
+    #[test]
+    fn bound_break_with_matching_recomputed_hash_stays_acknowledged() {
+        let id = Uuid::new_v4();
+        let known = HashMap::from([(id, Some("e1".to_string()))]);
+        let split = split_known_breaks(vec![link(id, "e1")], &known);
+        assert_eq!(split.acknowledged.len(), 1);
+        assert!(split.broken.is_empty() && split.unbound.is_empty());
+    }
+
+    /// 核心：登記並綁定之後內容又被改 → 重算值變了 → 必須轉為真正斷鏈，不能被白名單吞掉。
+    #[test]
+    fn bound_break_whose_recomputed_hash_changed_becomes_real_break() {
+        let id = Uuid::new_v4();
+        let known = HashMap::from([(id, Some("e1".to_string()))]);
+        let split = split_known_breaks(vec![link(id, "e1-after-tamper")], &known);
+        assert_eq!(split.broken.len(), 1);
+        assert!(split.acknowledged.is_empty() && split.unbound.is_empty());
     }
 }

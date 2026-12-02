@@ -47,6 +47,7 @@ use erp_backend::{ActorContext, SYSTEM_USER_ID};
 
 use chrono::Utc;
 use serde_json::json;
+use serial_test::serial;
 use sqlx::Row;
 use std::time::Duration;
 
@@ -232,6 +233,7 @@ async fn multi_audit_single_tx_keeps_chain_linked() {
 // ============================================================
 
 #[tokio::test]
+#[serial]
 async fn hmac_chain_broken_detected_by_verify() {
     let app = TestApp::spawn().await;
 
@@ -311,6 +313,7 @@ async fn hmac_chain_broken_detected_by_verify() {
 // ============================================================
 
 #[tokio::test]
+#[serial]
 async fn known_break_acknowledged_real_break_still_flagged() {
     let app = TestApp::spawn().await;
 
@@ -393,6 +396,321 @@ async fn known_break_acknowledged_real_break_still_flagged() {
         .execute(&app.db_pool)
         .await
         .ok();
+}
+
+// ============================================================
+// Test 3c (migration 028): 白名單綁定重算封印
+//   登記並綁定之後內容又被改 → 重算封印變了 → 必須轉為真正斷鏈，不能被白名單吞掉。
+//   只靠 log_id 放行（未綁定）的列，維持舊行為但單獨計數。
+// ============================================================
+
+/// 繞過 immutable trigger 改寫某筆審計列（模擬取得資料庫寫入權的攻擊者）。
+///
+/// 關閉 trigger、改動、重開 trigger 放在**同一個交易**：改動失敗時整段回滾，
+/// trigger 不會停在關閉狀態而影響後面的測試（CodeRabbit #278）。
+/// `sql` 以 `$1` 取列 id；有 `extra` 時以 `$2` 取一個 jsonb 值。
+async fn update_bypassing_immutable_trigger(
+    pool: &sqlx::PgPool,
+    sql: &'static str,
+    id: uuid::Uuid,
+    extra: Option<serde_json::Value>,
+) {
+    let mut tx = pool.begin().await.expect("begin tx");
+    sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
+        .execute(&mut *tx)
+        .await
+        .expect("disable trigger");
+    let mut q = sqlx::query(sql).bind(id);
+    if let Some(v) = extra {
+        q = q.bind(v);
+    }
+    q.execute(&mut *tx).await.expect("mutate row");
+    sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
+        .execute(&mut *tx)
+        .await
+        .expect("enable trigger");
+    tx.commit().await.expect("commit tamper tx");
+}
+
+/// 改寫某筆審計的 after_data。
+async fn tamper_after_data(pool: &sqlx::PgPool, id: uuid::Uuid, marker: &str) {
+    update_bypassing_immutable_trigger(
+        pool,
+        "UPDATE user_activity_logs SET after_data = $2 WHERE id = $1",
+        id,
+        Some(json!({ "tampered": marker })),
+    )
+    .await;
+}
+
+async fn write_two_audit_rows(app: &TestApp, prefix: &str) -> Vec<uuid::Uuid> {
+    let actor = system_actor();
+    let mut tx = app.db_pool.begin().await.expect("begin tx");
+    let mut ids = Vec::with_capacity(2);
+    for i in 0..2 {
+        let event = format!("{}_{}", prefix, i);
+        let entry = make_entry("TEST", &event, "bound known break test");
+        ids.push(
+            AuditService::log_activity_tx(&mut tx, &actor, entry)
+                .await
+                .expect("log_activity_tx"),
+        );
+    }
+    tx.commit().await.expect("commit");
+    ids
+}
+
+async fn cleanup_known_break_rows(app: &TestApp, id: uuid::Uuid, prefix: &str) {
+    sqlx::query("DELETE FROM audit_chain_known_breaks WHERE log_id = $1")
+        .bind(id)
+        .execute(&app.db_pool)
+        .await
+        .ok();
+    sqlx::query("DELETE FROM user_activity_logs WHERE event_type LIKE $1")
+        .bind(format!("{}%", prefix))
+        .execute(&app.db_pool)
+        .await
+        .ok();
+}
+
+#[tokio::test]
+#[serial]
+async fn bound_known_break_tampered_again_is_flagged() {
+    let app = TestApp::spawn().await;
+    let prefix = format!("R26_TEST_BOUND_{}", uuid::Uuid::new_v4().simple());
+    let from = Utc::now() - chrono::Duration::seconds(5);
+    let ids = write_two_audit_rows(&app, &prefix).await;
+
+    // 第一次竄改，並登記為已知斷鏈（模擬歷史斷鏈）。
+    tamper_after_data(&app.db_pool, ids[0], "first").await;
+    sqlx::query(
+        "INSERT INTO audit_chain_known_breaks (log_id, reason, recorded_by) \
+         VALUES ($1, 'r26 bound test', 'test') ON CONFLICT (log_id) DO NOTHING",
+    )
+    .bind(ids[0])
+    .execute(&app.db_pool)
+    .await
+    .expect("insert known break");
+
+    // 綁定：把當下重算出的封印記下來。
+    let bind = AuditService::bind_known_breaks(&app.db_pool, false)
+        .await
+        .expect("bind_known_breaks");
+    assert!(
+        bind.bound.contains(&ids[0]),
+        "白名單的 id={} 應被綁定，實得 bound={:?}",
+        ids[0],
+        bind.bound
+    );
+
+    // 綁定後內容未變 → 仍為 acknowledged、不在 broken_links。
+    let to = Utc::now() + chrono::Duration::seconds(5);
+    let report = AuditService::verify_chain_range(&app.db_pool, from, to)
+        .await
+        .expect("verify_chain_range");
+    assert!(
+        !report.broken_links.iter().any(|b| b.id == ids[0]),
+        "綁定後內容未再改動，id={} 不應出現在 broken_links",
+        ids[0]
+    );
+
+    // 登記並綁定之後又被改動 → 必須轉為真正斷鏈。
+    tamper_after_data(&app.db_pool, ids[0], "second").await;
+    let to = Utc::now() + chrono::Duration::seconds(5);
+    let report = AuditService::verify_chain_range(&app.db_pool, from, to)
+        .await
+        .expect("verify_chain_range");
+    assert!(
+        report.broken_links.iter().any(|b| b.id == ids[0]),
+        "已綁定的白名單列在登記後再次被竄改，必須出現在 broken_links（白名單不得掩蓋）"
+    );
+
+    cleanup_known_break_rows(&app, ids[0], &prefix).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn bind_known_breaks_dry_run_writes_nothing_and_apply_is_idempotent() {
+    let app = TestApp::spawn().await;
+    let prefix = format!("R26_TEST_BINDDRY_{}", uuid::Uuid::new_v4().simple());
+    let ids = write_two_audit_rows(&app, &prefix).await;
+
+    tamper_after_data(&app.db_pool, ids[0], "first").await;
+    sqlx::query(
+        "INSERT INTO audit_chain_known_breaks (log_id, reason, recorded_by) \
+         VALUES ($1, 'r26 bind dry-run test', 'test') ON CONFLICT (log_id) DO NOTHING",
+    )
+    .bind(ids[0])
+    .execute(&app.db_pool)
+    .await
+    .expect("insert known break");
+
+    let bound_of = |pool: sqlx::PgPool, id: uuid::Uuid| async move {
+        sqlx::query_scalar::<_, Option<String>>(
+            "SELECT bound_expected_hash FROM audit_chain_known_breaks WHERE log_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .expect("read bound hash")
+    };
+
+    // dry-run：回報「將會綁定」但不寫入。
+    let dry = AuditService::bind_known_breaks(&app.db_pool, true)
+        .await
+        .expect("dry-run");
+    assert!(
+        dry.bound.contains(&ids[0]),
+        "dry-run 應回報將綁定 id={}",
+        ids[0]
+    );
+    assert_eq!(
+        bound_of(app.db_pool.clone(), ids[0]).await,
+        None,
+        "dry-run 不得寫入"
+    );
+
+    // apply：寫入；再跑一次不得覆寫已綁定的值。
+    AuditService::bind_known_breaks(&app.db_pool, false)
+        .await
+        .expect("apply");
+    let first = bound_of(app.db_pool.clone(), ids[0]).await;
+    assert!(first.is_some(), "apply 後應已綁定");
+    let again = AuditService::bind_known_breaks(&app.db_pool, false)
+        .await
+        .expect("apply again");
+    assert!(
+        !again.bound.contains(&ids[0]) && again.already_bound >= 1,
+        "第二次執行應略過已綁定列"
+    );
+    assert_eq!(
+        bound_of(app.db_pool.clone(), ids[0]).await,
+        first,
+        "已綁定的值不得被覆寫"
+    );
+
+    cleanup_known_break_rows(&app, ids[0], &prefix).await;
+}
+
+/// CodeRabbit（#278）：`hmac_version = NULL` 的歷史列，若 canonical 與 legacy 兩種編碼都對不上，
+/// 驗鏈曾回傳 legacy 重算值；綁定它之後，legacy 不涵蓋的 `changed_fields` 再被改，重算值不變、
+/// 驗鏈看不出來。兩種都對不上時必須回傳 canonical。
+#[tokio::test]
+#[serial]
+async fn bound_null_version_break_detects_change_outside_legacy_coverage() {
+    let app = TestApp::spawn().await;
+    let prefix = format!("R26_TEST_NULLVER_{}", uuid::Uuid::new_v4().simple());
+    let from = Utc::now() - chrono::Duration::seconds(5);
+    let ids = write_two_audit_rows(&app, &prefix).await;
+
+    // 歷史列：版本欄為 NULL，且內容被改成兩種編碼都對不上。
+    update_bypassing_immutable_trigger(
+        &app.db_pool,
+        "UPDATE user_activity_logs SET hmac_version = NULL, after_data = $2 WHERE id = $1",
+        ids[0],
+        Some(json!({ "tampered": "null-version" })),
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO audit_chain_known_breaks (log_id, reason, recorded_by) \
+         VALUES ($1, 'r26 null-version test', 'test') ON CONFLICT (log_id) DO NOTHING",
+    )
+    .bind(ids[0])
+    .execute(&app.db_pool)
+    .await
+    .expect("insert known break");
+
+    let bind = AuditService::bind_known_breaks(&app.db_pool, false)
+        .await
+        .expect("bind_known_breaks");
+    assert!(
+        bind.bound.contains(&ids[0]),
+        "應綁定 id={}，實得 bound={:?}",
+        ids[0],
+        bind.bound
+    );
+
+    // 綁定後內容未變 → 不在 broken_links。
+    let to = Utc::now() + chrono::Duration::seconds(5);
+    let report = AuditService::verify_chain_range(&app.db_pool, from, to)
+        .await
+        .expect("verify_chain_range");
+    assert!(
+        !report.broken_links.iter().any(|b| b.id == ids[0]),
+        "綁定後內容未再改動，不應出現在 broken_links"
+    );
+
+    // 只改 canonical 涵蓋、legacy 不涵蓋的欄位 → 必須被看出來。
+    update_bypassing_immutable_trigger(
+        &app.db_pool,
+        "UPDATE user_activity_logs SET changed_fields = ARRAY['tampered_field']::text[] WHERE id = $1",
+        ids[0],
+        None,
+    )
+    .await;
+    let to = Utc::now() + chrono::Duration::seconds(5);
+    let report = AuditService::verify_chain_range(&app.db_pool, from, to)
+        .await
+        .expect("verify_chain_range");
+    assert!(
+        report.broken_links.iter().any(|b| b.id == ids[0]),
+        "綁定後 changed_fields 被改，必須出現在 broken_links"
+    );
+
+    cleanup_known_break_rows(&app, ids[0], &prefix).await;
+}
+
+/// CodeRabbit（#278）：本來就沒有 integrity_hash 的白名單列，驗鏈給的 expected_hash 是固定的
+/// 診斷字串，不隨內容改變；綁它會回報「已綁定」卻沒有任何內容保護。工具必須拒絕綁定並明列。
+#[tokio::test]
+#[serial]
+async fn bind_known_breaks_refuses_rows_without_integrity_hash() {
+    let app = TestApp::spawn().await;
+    let prefix = format!("R26_TEST_NOHASH_{}", uuid::Uuid::new_v4().simple());
+    let ids = write_two_audit_rows(&app, &prefix).await;
+
+    // 模擬「無金鑰寫入」：非 SECURITY 列的 integrity_hash 為 NULL。
+    update_bypassing_immutable_trigger(
+        &app.db_pool,
+        "UPDATE user_activity_logs SET integrity_hash = NULL WHERE id = $1",
+        ids[0],
+        None,
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO audit_chain_known_breaks (log_id, reason, recorded_by) \
+         VALUES ($1, 'r26 no-hash test', 'test') ON CONFLICT (log_id) DO NOTHING",
+    )
+    .bind(ids[0])
+    .execute(&app.db_pool)
+    .await
+    .expect("insert known break");
+
+    let report = AuditService::bind_known_breaks(&app.db_pool, false)
+        .await
+        .expect("bind_known_breaks");
+    assert!(
+        report.unbindable.contains(&ids[0]),
+        "沒有 integrity_hash 的白名單列應列為無法綁定，實得 unbindable={:?}",
+        report.unbindable
+    );
+    assert!(
+        !report.bound.contains(&ids[0]),
+        "沒有 integrity_hash 的列不得被綁定（綁固定診斷字串等於沒有保護）"
+    );
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT bound_expected_hash FROM audit_chain_known_breaks WHERE log_id = $1",
+    )
+    .bind(ids[0])
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("read bound hash");
+    assert_eq!(
+        stored, None,
+        "拒絕綁定的列 bound_expected_hash 必須維持 NULL"
+    );
+
+    cleanup_known_break_rows(&app, ids[0], &prefix).await;
 }
 
 // ============================================================

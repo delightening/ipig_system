@@ -174,11 +174,12 @@ async fn run_verify(pool: &PgPool, config: &Config) -> Result<()> {
     let report = AuditService::verify_chain_range(pool, from, to).await?;
 
     info!(
-        "[audit_chain_verify] 驗證完成 total={} verified={} skipped_no_hash={} acknowledged={} broken={}",
+        "[audit_chain_verify] 驗證完成 total={} verified={} skipped_no_hash={} acknowledged={} unbound={} broken={}",
         report.total_rows,
         report.verified_rows,
         report.skipped_no_hash,
         report.acknowledged_breaks,
+        report.unbound_acknowledged,
         report.broken_links.len()
     );
 
@@ -342,6 +343,7 @@ mod tests {
             verified_rows: 30,
             skipped_no_hash: 0,
             acknowledged_breaks: 0,
+            unbound_acknowledged: 0,
             broken_links: (0..25)
                 .map(|_| BrokenChainLink {
                     id: Uuid::new_v4(),

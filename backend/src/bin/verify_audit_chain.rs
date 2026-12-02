@@ -75,6 +75,10 @@ async fn main() -> anyhow::Result<()> {
         report.acknowledged_breaks
     );
     println!(
+        "  of which unbound: {} (尚未綁定重算封印，只靠 log_id 放行；bind_known_breaks --apply 後可綁定者會移出，沒有 integrity_hash 的列無法綁定、會留著，見該工具的 unbindable 清單)",
+        report.unbound_acknowledged
+    );
+    println!(
         "broken_links     : {} (未確認，觸發告警)",
         report.broken_links.len()
     );
