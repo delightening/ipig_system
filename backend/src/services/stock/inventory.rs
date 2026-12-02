@@ -17,6 +17,7 @@ use crate::{
 };
 
 use super::StockService;
+use crate::repositories::product::ALT_UOMS_SUBQUERY;
 
 /// `v_grn_line_unshelved` 查詢列，供分配時 FIFO 攤扣（最舊來源先扣）。
 #[derive(Debug, sqlx::FromRow)]
@@ -206,6 +207,8 @@ impl StockService {
         loc_id: Uuid,
     ) -> Result<Vec<InventoryOnHand>> {
         let filters = SliFilterBuilder::new(2, query);
+        // 單據明細挑品項要靠 alt_uoms 組單位下拉，見 InventoryOnHand::alt_uoms。
+        let alt = ALT_UOMS_SUBQUERY;
         let sql = format!(
             r#"
             SELECT
@@ -215,7 +218,8 @@ impl StockService {
                 p.base_uom, p.category_code,
                 sli.on_hand_qty as qty_on_hand, NULL::numeric as avg_cost,
                 sli.batch_no, sli.expiry_date, p.safety_stock, p.reorder_point,
-                sli.updated_at as last_updated_at
+                sli.updated_at as last_updated_at,
+                {alt} as alt_uoms
             FROM storage_location_inventory sli
             JOIN storage_locations sl ON sli.storage_location_id = sl.id
             JOIN warehouses w ON sl.warehouse_id = w.id
@@ -243,6 +247,8 @@ impl StockService {
         warehouse_id: Uuid,
     ) -> Result<Vec<InventoryOnHand>> {
         let filters = SliFilterBuilder::new(2, query);
+        // 單據明細挑品項要靠 alt_uoms 組單位下拉，見 InventoryOnHand::alt_uoms。
+        let alt = ALT_UOMS_SUBQUERY;
         let sql = format!(
             r#"
             SELECT
@@ -252,7 +258,8 @@ impl StockService {
                 p.base_uom, p.category_code,
                 sli.on_hand_qty as qty_on_hand, NULL::numeric as avg_cost,
                 sli.batch_no, sli.expiry_date, p.safety_stock, p.reorder_point,
-                sli.updated_at as last_updated_at
+                sli.updated_at as last_updated_at,
+                {alt} as alt_uoms
             FROM storage_location_inventory sli
             JOIN storage_locations sl ON sli.storage_location_id = sl.id
             JOIN warehouses w ON sl.warehouse_id = w.id
@@ -285,6 +292,9 @@ impl StockService {
         } else {
             ""
         };
+        // SO 跨倉挑品項走這條路徑，單位下拉同樣要靠 alt_uoms（見 InventoryOnHand::alt_uoms）。
+        // 子查詢只參照 p.id，而 p.id 已在下方 GROUP BY，所以不需要另外分組。
+        let alt = ALT_UOMS_SUBQUERY;
         let sql = format!(
             r#"
             SELECT
@@ -303,7 +313,8 @@ impl StockService {
                 AVG(sl.unit_cost) FILTER (WHERE sl.unit_cost IS NOT NULL) as avg_cost,
                 NULL::varchar as batch_no, NULL::date as expiry_date,
                 p.safety_stock, p.reorder_point,
-                MAX(sl.created_at) as last_updated_at
+                MAX(sl.created_at) as last_updated_at,
+                {alt} as alt_uoms
             FROM warehouses w
             CROSS JOIN products p
             LEFT JOIN stock_ledger sl ON w.id = sl.warehouse_id AND p.id = sl.product_id

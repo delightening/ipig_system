@@ -249,16 +249,28 @@ fn build_list_sql(query: &ProductQuery) -> String {
     // 被 `assert_lines_uom_defined` 擋成 400。這裡若照列，下拉就會出現一個後端必定拒絕的
     // 選項——「前後端判準同源」要成立，兩邊的過濾條件也必須一樣。
     [
-        "SELECT p.*, ARRAY(\
-             SELECT c.uom FROM product_uom_conversions c \
-             WHERE c.product_id = p.id AND c.factor_to_base > 0 ORDER BY c.factor_to_base\
-         )::text[] AS alt_uoms \
-         FROM products p WHERE ",
+        "SELECT p.*, ",
+        ALT_UOMS_SUBQUERY,
+        " AS alt_uoms FROM products p WHERE ",
         &where_clause,
         " ORDER BY p.sku",
     ]
     .concat()
 }
+
+/// 「這個品項還能填哪些單位」的相關子查詢（外層 SQL 必須以 `p` 為 `products` 的別名）。
+///
+/// 抽成共用常數是因為**判準必須同源**：品項清單（單據明細的單位下拉）與庫存清單
+/// （從庫存挑品項建單據明細）都要列出同一組單位，而後端 `assert_lines_uom_defined`
+/// 驗證時看的也是同一組。各自抄一份，日後改過濾條件時只改到其中一處，
+/// 下拉就會出現後端必定拒絕的選項，或漏掉可用的選項。
+///
+/// 依 `factor_to_base` 遞增排序，下拉呈現順序即「小單位→大包裝」。
+/// `factor_to_base > 0` 的理由見 `build_list_sql` 內的註解。
+pub(crate) const ALT_UOMS_SUBQUERY: &str = "ARRAY(\
+     SELECT c.uom FROM product_uom_conversions c \
+     WHERE c.product_id = p.id AND c.factor_to_base > 0 ORDER BY c.factor_to_base\
+ )::text[]";
 
 /// 依查詢條件綁定參數至 SQL query
 fn bind_list_params<'q>(
