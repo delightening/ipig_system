@@ -650,6 +650,59 @@ mod tests {
         assert!(!rows[1].track_expiry);
     }
 
+    /// 真正走過 calamine 的 .xlsx 解析路徑（其他測試只測 CSV 與周邊函式）。
+    /// 依賴 calamine 升版時，這是唯一能抓到「解析結果變了」的單元測試。
+    #[test]
+    fn test_parse_product_excel_xlsx_roundtrip() {
+        let mut wb = rust_xlsxwriter::Workbook::new();
+        let ws = wb.add_worksheet();
+        let header = [
+            "名稱",
+            "產品規格",
+            "品類代碼",
+            "子類代碼",
+            "單位",
+            "追蹤批號",
+            "追蹤效期",
+            "安全庫存",
+            "備註",
+        ];
+        for (col, h) in header.iter().enumerate() {
+            ws.write_string(0, col as u16, *h).expect("write header");
+        }
+        ws.write_string(1, 0, "酒精").expect("write cell");
+        ws.write_string(1, 1, "75%").expect("write cell");
+        ws.write_string(1, 2, "CON").expect("write cell");
+        ws.write_string(1, 4, "瓶").expect("write cell");
+        ws.write_string(1, 5, "true").expect("write cell");
+        ws.write_string(1, 6, "false").expect("write cell");
+        ws.write_number(1, 7, 10.0).expect("write cell");
+        ws.write_string(1, 8, "消毒用").expect("write cell");
+        let bytes = wb.save_to_buffer().expect("save xlsx to buffer");
+
+        let (rows, has_sku) = parse_product_excel(&bytes).expect("xlsx should parse");
+        assert!(!has_sku);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "酒精");
+        assert_eq!(rows[0].spec.as_deref(), Some("75%"));
+        assert_eq!(rows[0].category_code.as_deref(), Some("CON"));
+        assert_eq!(rows[0].base_uom, "瓶");
+        assert!(rows[0].track_batch);
+        assert!(!rows[0].track_expiry);
+        assert_eq!(
+            rows[0].safety_stock,
+            rust_decimal::Decimal::from_f64_retain(10.0)
+        );
+        assert_eq!(rows[0].remark.as_deref(), Some("消毒用"));
+    }
+
+    /// 不是試算表的內容必須回驗證錯誤，不可 panic（上傳路徑吃的是使用者給的位元組）。
+    #[test]
+    fn test_parse_product_excel_garbage_is_error_not_panic() {
+        assert!(parse_product_excel(b"this is not a workbook").is_err());
+        assert!(parse_product_excel(&[]).is_err());
+    }
+
     #[test]
     fn test_parse_product_csv_skips_empty_names() {
         let csv = "名稱,規格\n\
