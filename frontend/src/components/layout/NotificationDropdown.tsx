@@ -16,6 +16,8 @@ import {
   Bell,
   CheckCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
 } from 'lucide-react'
 
@@ -33,6 +35,8 @@ export function NotificationDropdown() {
   const { user, isInitialized } = useAuthStore()
 
   const [showDropdown, setShowDropdown] = useState(false)
+  // 沒有落點的通知：目前展開全文的那一則（一次只展開一則）
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
 
   const isLoggedIn = !!user && isInitialized
@@ -103,9 +107,17 @@ export function NotificationDropdown() {
     if (!notification.is_read) {
       markReadMutation.mutate([notification.id])
     }
-    setShowDropdown(false)
 
     const path = notificationTargetPath(notification)
+    if (!path && notification.content) {
+      // 沒有可跳轉的頁面（例如備份月度檢查：Grafana／R2 都在系統外），
+      // 內文是唯一的資訊，而列表只顯示一行 → 點擊改為在原地展開／收合全文，
+      // 選單保持開啟（與通知頁 NotificationsPage 的行為一致）。
+      setExpandedId((prev) => (prev === notification.id ? null : notification.id))
+      return
+    }
+
+    setShowDropdown(false)
     if (path) navigate(path)
   }
 
@@ -175,6 +187,10 @@ export function NotificationDropdown() {
                 // 已完成的待辦：留在這裡當「我當初處理過哪些事」的歷史。
                 // 未完成的不會出現（?entry=bell 已在後端排除），所以不再有置頂樣式。
                 const isResolvedAction = notification.kind === 'action'
+                const hasTarget = notificationTargetPath(notification) !== null
+                // 沒落點又有內文 → 可展開看全文；有落點的通知行為不變
+                const expandable = !hasTarget && !!notification.content
+                const expanded = expandable && expandedId === notification.id
                 return (
                 // 用 <button> 而非 <div onClick>：div 不可聚焦也不吃 Enter/Space，
                 // 鍵盤與螢幕閱讀器使用者打不開任何一則通知
@@ -182,6 +198,7 @@ export function NotificationDropdown() {
                   key={notification.id}
                   type="button"
                   onClick={() => handleNotificationClick(notification)}
+                  aria-expanded={expandable ? expanded : undefined}
                   className={cn(
                     "w-full text-left px-4 py-3 border-b last:border-b-0 cursor-pointer hover:bg-muted focus-visible:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset transition-colors",
                     !notification.is_read && "bg-status-info-bg"
@@ -207,7 +224,11 @@ export function NotificationDropdown() {
                         {notification.title}
                       </p>
                       {notification.content && (
-                        <p className="text-sm text-muted-foreground truncate mt-0.5">
+                        // 展開時保留內文的換行（後端以 \n 分項），收合時維持原本的單行摘要
+                        <p className={cn(
+                          "text-sm text-muted-foreground mt-0.5",
+                          expanded ? "whitespace-pre-line" : "truncate",
+                        )}>
                           {notification.content}
                         </p>
                       )}
@@ -215,8 +236,13 @@ export function NotificationDropdown() {
                         {formatNotificationTime(notification.created_at)}
                       </p>
                     </div>
-                    {notificationTargetPath(notification) && (
+                    {hasTarget && (
                       <ExternalLink className="h-4 w-4 text-muted-foreground shrink-0 mt-1" />
+                    )}
+                    {expandable && (
+                      expanded
+                        ? <ChevronUp className="h-4 w-4 text-muted-foreground shrink-0 mt-1" aria-hidden="true" />
+                        : <ChevronDown className="h-4 w-4 text-muted-foreground shrink-0 mt-1" aria-hidden="true" />
                     )}
                   </div>
                 </button>
