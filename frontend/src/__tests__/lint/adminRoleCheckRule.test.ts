@@ -53,7 +53,7 @@ describe('eslint adminRoleCheckRules regression guard', () => {
       `const isAdmin = user?.roles?.includes('ADMIN') ?? false`,
     ],
     [
-      'pre-fix ProtocolDetailPage.tsx: SYSTEM_ADMIN without legacy admin',
+      'SYSTEM_ADMIN literal in an inline role array (snippet from pre-fix ProtocolDetailPage.tsx)',
       `const isStaffOrChair = authUser?.roles?.some(r => ['IACUC_STAFF', 'IACUC_CHAIR', 'SYSTEM_ADMIN'].includes(r))`,
     ],
     [
@@ -63,6 +63,10 @@ describe('eslint adminRoleCheckRules regression guard', () => {
     [
       'pre-fix AdminRoute.tsx: hasRole("admin") excludes SYSTEM_ADMIN',
       `const hasRole = useAuthHasRole(); if (!hasRole('admin')) return null`,
+    ],
+    [
+      'pre-fix ProtocolListTab.tsx: curried useAuthHasRole()("admin") excludes SYSTEM_ADMIN',
+      `const isAdmin = useAuthHasRole()('admin')`,
     ],
     [
       'pre-fix ResearchBasicFields.tsx: store.hasRole("admin") || store.hasRole("SYSTEM_ADMIN")',
@@ -91,6 +95,7 @@ describe('eslint adminRoleCheckRules regression guard', () => {
     ['store isAdmin()', `const isAdmin = useAuthStore.getState().isAdmin()`],
     ['hasAdminRole helper', `const isAdmin = hasAdminRole(user?.roles)`],
     ['non-admin hasRole check', `const isChair = hasRole('IACUC_CHAIR')`],
+    ['non-admin curried useAuthHasRole check', `const isChair = useAuthHasRole()('IACUC_CHAIR')`],
     ['non-admin roles.includes check', `const isVet = user?.roles?.includes('VET') ?? false`],
     ['audit category unquoted key ADMIN', `const CATEGORIES = { ADMIN: 'adminUsers.audit.category.admin' }`],
   ])('allows valid pattern: %s', (_label, snippet) => {

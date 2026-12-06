@@ -21,7 +21,7 @@ const dialogWidthRule = {
 export const adminRoleCheckRules = [
   {
     selector:
-      "CallExpression:matches([callee.name='hasRole'], [callee.property.name='hasRole']) > Literal[value=/^(admin|SYSTEM_ADMIN|ADMIN)$/]",
+      "CallExpression:matches([callee.name='hasRole'], [callee.property.name='hasRole'], [callee.callee.name='useAuthHasRole']) > Literal[value=/^(admin|SYSTEM_ADMIN|ADMIN)$/]",
     message:
       "不要用 hasRole('admin' | 'SYSTEM_ADMIN' | 'ADMIN') 判斷管理員：hasRole 是精確比對，會漏掉 SYSTEM_ADMIN，且大寫 'ADMIN' 不存在。請改用 useAuthIsAdmin()、useAuthStore.getState().isAdmin() 或 hasAdminRole(roles)（@/lib/authRoles）。",
   },
