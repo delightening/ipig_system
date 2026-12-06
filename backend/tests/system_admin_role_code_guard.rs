@@ -88,6 +88,10 @@ use std::path::{Path, PathBuf};
 /// 若日後採「刪掉常數」的根治方案，這幾段要重新設計，無腦刪等於把該授權規則一併刪掉。
 const INTENTIONAL_MARKER: &str = "SYSTEM_ADMIN-ONLY";
 
+/// 逐行豁免標記（大寫 `"ADMIN"` / `'ADMIN'` 用）：非稽核 `event_category` 但確實不是角色代碼的
+/// 刻意大寫 `"ADMIN"` 字面值（一個標記只保護一個出現位置）。
+const UPPERCASE_ADMIN_MARKER: &str = "UPPERCASE-ADMIN-NON-ROLE";
+
 /// 讓一行「提到 SYSTEM_ADMIN」升級成「拿它跟什麼比對」的訊號。
 ///
 /// ⚠️ SQL 的 `IN` 不在這裡——它大小寫與空白都不固定，字面值清單表達不了，
@@ -843,5 +847,171 @@ fn function_named_is_admin_does_not_count_as_fallback() {
         violations("t.rs", src).len(),
         1,
         "函式名裡的 is_admin 不是 fallback，這個比對必須被抓到"
+    );
+}
+
+// ── 大寫 `"ADMIN"` / `'ADMIN'` 角色代碼守衛 ──
+//
+// `0b20b0f`（transfer.rs 的 `BOUNDARY_EXEMPT_ROLES` 寫死 `"ADMIN"`）與
+// `285f71a`（health.rs 的 `WHERE role = 'ADMIN'`）都發生在本檔上線之後——
+// 兩處都不含 `SYSTEM_ADMIN`，因此完全繞過了上面的掃描。
+// 正式庫沒有大寫 `ADMIN` 角色代碼（只有 `admin` 與保留常數 `SYSTEM_ADMIN`）；
+// 生產碼裡唯一合法的 `"ADMIN"` 字面值是稽核分類 `event_category`（如 `event_category: "ADMIN"`）。
+
+/// 找 `#[cfg(test)]` 區塊起點行索引（略過單元測試裡的 fixture，如 case-insensitive 測試輸入）。
+fn cfg_test_start_line(stripped: &[String]) -> usize {
+    stripped
+        .iter()
+        .position(|line| {
+            let t = line.trim();
+            t == "#[cfg(test)]" || t.starts_with("#[cfg(test)]")
+        })
+        .unwrap_or(stripped.len())
+}
+
+/// 掃描生產程式碼中所有非 `event_category` 的大寫 `"ADMIN"` / `'ADMIN'` 字面值。
+fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
+    if !text.contains("\"ADMIN\"") && !text.contains("'ADMIN'") {
+        return Vec::new();
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let stripped = strip_comments(text);
+    let prod_end = cfg_test_start_line(&stripped);
+    let comment_only: Vec<bool> = lines
+        .iter()
+        .zip(&stripped)
+        .map(|(raw, c)| c.trim().is_empty() && !raw.trim().is_empty())
+        .collect();
+
+    let mut out = Vec::new();
+    let mut consumed_markers: HashSet<usize> = HashSet::new();
+
+    for (i, line) in lines.iter().enumerate().take(prod_end) {
+        let line_code = stripped[i].as_str();
+        if !line_code.contains("\"ADMIN\"") && !line_code.contains("'ADMIN'") {
+            continue;
+        }
+        let segments = split_statements(line_code);
+        let multi = segments.len() > 1;
+
+        for code in &segments {
+            let need = code.matches("\"ADMIN\"").count() + code.matches("'ADMIN'").count();
+            if need == 0 {
+                continue;
+            }
+            // 稽核事件分類 `event_category: "ADMIN"` / `event_category == "ADMIN"` /
+            // SQL `event_category = 'ADMIN'` 屬於稽核分類而非角色代碼。
+            let is_audit_category = if multi {
+                code.contains("event_category")
+            } else {
+                let span = statement_span(&stripped, &comment_only, i);
+                stripped[span.0..span.1]
+                    .iter()
+                    .any(|l| l.contains("event_category"))
+            };
+            if is_audit_category {
+                continue;
+            }
+
+            let mut covered = 0usize;
+            let mark_lo = i.saturating_sub(3);
+            while covered < need {
+                let Some(m) = (mark_lo..i).rev().find(|m| {
+                    lines[*m].contains(UPPERCASE_ADMIN_MARKER)
+                        && !stripped[*m].contains(UPPERCASE_ADMIN_MARKER)
+                        && !consumed_markers.contains(m)
+                }) else {
+                    break;
+                };
+                consumed_markers.insert(m);
+                covered += 1;
+            }
+
+            if covered < need {
+                out.push(format!("{rel}:{}  {}", i + 1, line.trim()));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn no_uppercase_admin_role_code_in_production_src() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    rust_files(&root.join("src"), &mut files);
+    assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
+
+    let mut offenders = Vec::new();
+    for path in &files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        offenders.extend(uppercase_admin_violations(&rel, &text));
+    }
+
+    assert!(
+        offenders.is_empty(),
+        "以下位置在生產程式碼使用大寫 \"ADMIN\" / 'ADMIN' 字面值（非 event_category）：\n{}\n\n\
+         資料庫不存在大寫 ADMIN 角色代碼——有效管理員代碼只有小寫 `admin`（ROLE_ADMIN_LEGACY）\
+         與 `SYSTEM_ADMIN`（ROLE_SYSTEM_ADMIN）。\n\
+         修法：改用 `CurrentUser::is_admin()`、`constants::ROLE_ADMIN_LEGACY` + `ROLE_SYSTEM_ADMIN`，\
+         或 SQL `r.code IN ('admin', 'SYSTEM_ADMIN')`。\n\
+         若確實非角色代碼且非 event_category，於該行正上方 3 行內註解加上 `{UPPERCASE_ADMIN_MARKER}`。",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn uppercase_admin_guard_catches_transfer_and_health_regressions() {
+    // 0b20b0f~1: transfer.rs 硬編 "ADMIN"
+    let transfer_bug = r#"
+        let privileged = user_roles.iter().any(|r| {
+            ["ADMIN", crate::constants::ROLE_VET].contains(&r.as_str())
+        });
+    "#;
+    assert_eq!(
+        uppercase_admin_violations("transfer.rs", transfer_bug).len(),
+        1,
+        "應抓到 0b20b0f~1 類型的硬編大寫 \"ADMIN\" 角色陣列"
+    );
+
+    // 285f71a~1: health.rs SQL 硬編 'ADMIN'
+    let health_bug = r#"
+        let q = "SELECT email FROM users WHERE role = 'ADMIN' AND is_active = true";
+    "#;
+    assert_eq!(
+        uppercase_admin_violations("health.rs", health_bug).len(),
+        1,
+        "應抓到 285f71a~1 類型的 SQL 'ADMIN' 角色比對"
+    );
+}
+
+#[test]
+fn uppercase_admin_guard_allows_audit_event_category_and_unit_tests() {
+    let valid = r#"
+        let entry = ActivityLog {
+            event_category: "ADMIN",
+            event_type: "USER_CREATE",
+        };
+        if l.event_category == "ADMIN" || l.event_category == "SYSTEM" {
+            return true;
+        }
+        #[cfg(test)]
+        mod tests {
+            #[test]
+            fn case_insensitive_input() {
+                assert!(is_exempt(&["ADMIN"]));
+            }
+        }
+    "#;
+    assert!(
+        uppercase_admin_violations("valid.rs", valid).is_empty(),
+        "稽核 event_category 與 #[cfg(test)] 內的測試資料不應誤報"
     );
 }
