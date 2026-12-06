@@ -33,19 +33,27 @@ struct Args {
     dry_run: bool,
 }
 
-/// 真正寫入（非 dry-run）時必須有稽核 HMAC 金鑰，否則回錯誤；dry-run 原樣放行。
+/// 取得本次執行要用的稽核 HMAC 金鑰。
 ///
-/// `read_audit_hmac_key_strict` 在金鑰沒設、或短於 44 字元時回 `None`，
-/// 單純 `init_hmac_key(None)` 不會報錯，只是之後寫的稽核列都沒有雜湊——
-/// 驗鏈時這種沒有雜湊的列會被報成斷鏈，所以這裡把「沒有金鑰」變成明確的失敗。
-fn require_audit_key(dry_run: bool, key: Option<String>) -> anyhow::Result<Option<String>> {
-    if key.is_none() && !dry_run {
-        return Err(anyhow::anyhow!(
+/// - dry-run：不寫稽核列，**完全不載入金鑰**（`load` 不會被呼叫）。金鑰檔不存在或讀不到
+///   也不能讓預覽失敗，否則原本能出報告的預覽會因為一個用不到的祕密檔而中止。
+/// - 真正寫入：金鑰必須取得，取不到就回錯誤。`read_audit_hmac_key_strict` 在金鑰沒設、
+///   或短於 44 字元時回 `None`，單純 `init_hmac_key(None)` 不會報錯，只是之後寫的稽核列
+///   都沒有雜湊——驗鏈時這種列會被報成斷鏈，所以這裡把「沒有金鑰」變成明確的失敗。
+fn resolve_audit_key(
+    dry_run: bool,
+    load: impl FnOnce() -> anyhow::Result<Option<String>>,
+) -> anyhow::Result<Option<String>> {
+    if dry_run {
+        return Ok(None);
+    }
+    match load()? {
+        Some(key) => Ok(Some(key)),
+        None => Err(anyhow::anyhow!(
             "AUDIT_HMAC_KEY（或 AUDIT_HMAC_KEY_FILE）未設定或長度不足 44 字元：\
              沒有金鑰就會寫出沒有雜湊的稽核列，拒絕執行。若只想預覽請加 --dry-run"
-        ));
+        )),
     }
-    Ok(key)
 }
 
 #[tokio::main]
@@ -58,8 +66,8 @@ async fn main() -> anyhow::Result<()> {
 
     // 稽核雜湊鏈需要 AUDIT_HMAC_KEY。沒初始化時 AuditService 會悄悄略過雜湊，核准後寫出的
     // BATCH_APPROVE 稽核列就沒有 integrity_hash / previous_hash / hmac_version，驗鏈會報斷鏈。
-    // 所以真正寫入時一定要取得金鑰、取不到就在動資料庫之前退出；dry-run 不寫稽核，不強制。
-    let audit_key = require_audit_key(args.dry_run, read_audit_hmac_key_strict()?)?;
+    // 所以真正寫入時一定要取得金鑰、取不到就在動資料庫之前退出；dry-run 不寫稽核，連載入都不做。
+    let audit_key = resolve_audit_key(args.dry_run, read_audit_hmac_key_strict)?;
     AuditService::init_hmac_key(audit_key);
 
     let pool = PgPool::connect(&args.database_url).await?;
@@ -219,23 +227,43 @@ async fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::require_audit_key;
+    use super::resolve_audit_key;
+    use std::cell::Cell;
 
     #[test]
     fn write_run_without_key_is_rejected() {
-        assert!(require_audit_key(false, None).is_err());
+        assert!(resolve_audit_key(false, || Ok(None)).is_err());
     }
 
     #[test]
     fn write_run_with_key_passes_the_key_through() {
         let key = "k".repeat(44);
-        let got = require_audit_key(false, Some(key.clone())).ok().flatten();
+        let got = resolve_audit_key(false, || Ok(Some(key.clone())))
+            .ok()
+            .flatten();
         assert_eq!(got, Some(key));
     }
 
     #[test]
-    fn dry_run_without_key_is_allowed() {
-        let got = require_audit_key(true, None);
+    fn write_run_propagates_a_load_error() {
+        let got = resolve_audit_key(false, || Err(anyhow::anyhow!("key file unreadable")));
+        assert!(got.is_err());
+    }
+
+    #[test]
+    fn dry_run_never_loads_the_key() {
+        let called = Cell::new(false);
+        let got = resolve_audit_key(true, || {
+            called.set(true);
+            Ok(Some("k".repeat(44)))
+        });
+        assert!(matches!(got, Ok(None)));
+        assert!(!called.get(), "dry-run 不該載入金鑰");
+    }
+
+    #[test]
+    fn dry_run_ignores_an_unreadable_key_file() {
+        let got = resolve_audit_key(true, || Err(anyhow::anyhow!("key file unreadable")));
         assert!(matches!(got, Ok(None)));
     }
 }
