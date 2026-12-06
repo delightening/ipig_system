@@ -200,6 +200,16 @@ pub async fn logout(
     headers: HeaderMap,
     Extension(current_user): Extension<CurrentUser>,
 ) -> Result<Response> {
+    // 模擬登入期間登出的是管理員本人：模擬登入不替被模擬者建立 session 或
+    // refresh token（MED-03），要結束的 session、要撤銷的 token 都屬於管理員。
+    let (logout_user_id, logout_email) = match current_user.impersonated_by {
+        Some(admin_id) => (
+            admin_id,
+            UserService::get_by_id(&state.db, admin_id).await?.email,
+        ),
+        None => (current_user.id, current_user.email.clone()),
+    };
+
     // SEC-23: 將當前 JWT 加入黑名單，使其立即失效
     if !current_user.jti.is_empty() {
         state
@@ -211,8 +221,8 @@ pub async fn logout(
     // 記錄登出事件
     if let Err(e) = LoginTracker::log_logout(
         &state.db,
-        current_user.id,
-        &current_user.email,
+        logout_user_id,
+        &logout_email,
         Some(&extract_real_ip_with_trust(
             &headers,
             &addr,
@@ -225,11 +235,11 @@ pub async fn logout(
     }
 
     // 結束所有 sessions
-    if let Err(e) = SessionManager::end_all_sessions(&state.db, current_user.id, "logout").await {
+    if let Err(e) = SessionManager::end_all_sessions(&state.db, logout_user_id, "logout").await {
         tracing::warn!("結束所有 sessions 失敗: {e}");
     }
 
-    AuthService::logout(&state.db, current_user.id).await?;
+    AuthService::logout(&state.db, logout_user_id).await?;
 
     // R26-15: LOGOUT → user_activity_logs
     {
@@ -242,11 +252,8 @@ pub async fn logout(
             ActivityLogEntry {
                 event_category: "SECURITY",
                 event_type: "LOGOUT",
-                entity: Some(AuditEntity::new(
-                    "user",
-                    current_user.id,
-                    &current_user.email,
-                )),
+                // entity 是被登出的帳號；actor 依 SEC-11 慣例（模擬中記被模擬者 + impersonated_by）。
+                entity: Some(AuditEntity::new("user", logout_user_id, &logout_email)),
                 data_diff: None,
                 request_context: Some(RequestContext {
                     ip_address: Some(&ip),
