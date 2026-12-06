@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import api, { Document, adminApproveDocument, adminRejectDocument, createGrnFromPo, reverseDocument, reverseApproveDocument, revokeDocument } from '@/lib/api'
-import { useAuthHasRole, useAuthHasPermission, useAuthUser } from '@/stores/auth'
+import { useAuthHasRole, useAuthHasPermission, useAuthIsAdmin, useAuthUser } from '@/stores/auth'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -157,7 +157,7 @@ export function DocumentDetailPage() {
   const hasPermission = useAuthHasPermission()
   const currentUser = useAuthUser()
 
-  const isAdmin = hasRole('admin') || hasRole('SYSTEM_ADMIN')
+  const isAdmin = useAuthIsAdmin()
   const isWarehouseManager = hasRole('WAREHOUSE_MANAGER')
   // R71-8：核准/作廢按鈕 gate 補 permission token（與後端 require_permission! 對齊）；
   // 倉庫核准 vs 終審的分層保留。

@@ -1,3 +1,5 @@
+import { ADMIN_ROLE_CODES } from '@/lib/authRoles'
+
 // AUP 第 8 節人員資料的角色分類（單一來源，供 ProfileSettingsPage 與歡迎指引共用）。
 //
 // 兩個獨立的閘門：
@@ -13,8 +15,7 @@ export const TRAINING_ROLES = [
     'INTERN',
     'VET',
     'ANIMAL_CARE_STAFF',
-    'admin',
-    'SYSTEM_ADMIN',
+    ...ADMIN_ROLE_CODES,
 ] as const
 
 /** 具「AUP 第 8 節人員資料」（至少職稱）的角色：訓練角色 ∪ PI。 */

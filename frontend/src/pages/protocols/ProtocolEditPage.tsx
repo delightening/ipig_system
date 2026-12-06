@@ -18,7 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useAuthUser, useAuthIsGuest } from '@/stores/auth'
+import { useAuthIsAdmin, useAuthUser, useAuthIsGuest } from '@/stores/auth'
 import {
   ArrowLeft,
   ArrowRight,
@@ -110,7 +110,8 @@ export function ProtocolEditPage() {
 
   const { isBlocked, proceed, reset } = useUnsavedChangesGuard(isDirty)
   const { dialogState, confirm } = useConfirmDialog()
-  const isIACUCStaff = user?.roles?.some(r => ['IACUC_STAFF', 'SYSTEM_ADMIN'].includes(r))
+  const isAdmin = useAuthIsAdmin()
+  const isIACUCStaff = isAdmin || (user?.roles?.includes('IACUC_STAFF') ?? false)
 
   const { data: protocolResponse, isLoading } = useQuery({
     queryKey: ['protocol', id],
@@ -142,7 +143,7 @@ export function ProtocolEditPage() {
   //  · 客戶/外部 PI → 隱藏 SD 區塊（hidden），待執秘事後於編輯頁指派
   // GLP 鎖：GLP 計劃一旦已指派 SD 即不可變更（後端亦守一層）。
   const roles = user?.roles ?? []
-  const canAssignSd = roles.some((r) => ['IACUC_STAFF', 'SYSTEM_ADMIN', 'admin'].includes(r))
+  const canAssignSd = isAdmin || roles.includes('IACUC_STAFF')
   const isExperimentStaff = roles.includes('EXPERIMENT_STAFF')
   const sdMode: SdFieldMode = canAssignSd ? 'select' : isExperimentStaff ? 'self' : 'hidden'
   const [sdUserId, setSdUserId] = useState('')

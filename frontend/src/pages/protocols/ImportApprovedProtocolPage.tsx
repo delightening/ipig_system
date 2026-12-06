@@ -37,7 +37,7 @@ import {
 import { isStaff, userLabel, PI_OTHER, type UserOption } from './components/import-review/users'
 import { ResearchBasicFields } from './protocol-edit/ResearchBasicFields'
 import { defaultFormData } from './protocol-edit/constants'
-import { useAuthUser, useAuthHasRole } from '@/stores/auth'
+import { useAuthUser, useAuthHasRole, useAuthIsAdmin } from '@/stores/auth'
 import type { ProtocolWorkingContent } from '@/types/protocol'
 import {
   MILESTONES,
@@ -102,7 +102,8 @@ export function ImportApprovedProtocolPage() {
   // 一般匯入者只能設自己為 SD（後端 import_approved 亦強制此授權）。
   const currentUser = useAuthUser()
   const hasRole = useAuthHasRole()
-  const canSelectAllUsers = hasRole('admin') || hasRole('SYSTEM_ADMIN') || hasRole('IACUC_STAFF')
+  const isAdmin = useAuthIsAdmin()
+  const canSelectAllUsers = isAdmin || hasRole('IACUC_STAFF')
 
   const {
     data: users,

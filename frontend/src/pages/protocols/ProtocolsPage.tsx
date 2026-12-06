@@ -3,7 +3,7 @@ import { FileText, History, UserPlus, ClipboardCheck } from 'lucide-react'
 
 import { PageHeader } from '@/components/ui/page-header'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
-import { useAuthHasRole } from '@/stores/auth'
+import { useAuthIsAdmin } from '@/stores/auth'
 
 import { ProtocolListTab } from './components/ProtocolListTab'
 import { ProtocolTemplateVersionsTab } from './components/template-versions/ProtocolTemplateVersionsTab'
@@ -15,8 +15,7 @@ import { PiAccountInvitesTab } from './components/PiAccountInvitesTab'
  */
 export function ProtocolsPage() {
   const { t } = useTranslation()
-  const hasRole = useAuthHasRole()
-  const isAdmin = hasRole('SYSTEM_ADMIN') || hasRole('admin')
+  const isAdmin = useAuthIsAdmin()
 
   const tabs = [
     { value: 'list', label: t('protocols.title'), icon: FileText },

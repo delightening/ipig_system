@@ -27,7 +27,8 @@ import {
     Stethoscope,
     HeartPulse,
 } from 'lucide-react'
-import { useAuthHasPermission, useAuthHasRole } from '@/stores/auth'
+import { isAdminRole } from '@/lib/authRoles'
+import { useAuthHasPermission, useAuthHasRole, useAuthIsAdmin } from '@/stores/auth'
 import { EmptyState } from '@/components/ui/empty-state'
 
 interface ReportItem {
@@ -189,10 +190,11 @@ const SECTION_LABEL_KEYS: Record<ReportItem['section'], string> = {
 export function ReportsPage() {
     const { t } = useTranslation()
     const hasRole = useAuthHasRole()
+    const isAdmin = useAuthIsAdmin()
     const hasPermission = useAuthHasPermission()
 
     const visible = reportItems.filter((item) => {
-        if (item.role && !hasRole(item.role)) return false
+        if (item.role && !(isAdminRole(item.role) ? isAdmin : hasRole(item.role))) return false
         if (item.permission && !hasPermission(item.permission)) return false
         return true
     })

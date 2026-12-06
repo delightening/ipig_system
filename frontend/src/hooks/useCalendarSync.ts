@@ -26,9 +26,6 @@ export function useCalendarSync(activeTab: string) {
     const [conflictsPage, setConflictsPage] = useState(1)
     const queryClient = useQueryClient()
     const { user, isAdmin: isAdminFn, hasPermission } = useAuthStore()
-    // 用 store 的 isAdmin()（SYSTEM_ADMIN || legacy admin，比照後端 is_admin()），
-    // 不用 hasRole('admin')——後者是精確字串比對，會把 SYSTEM_ADMIN 排除在外，
-    // 導致真正的管理員看不到同步相關分頁。
     const isAdmin = isAdminFn()
     const canViewCalendarConfig = hasPermission('hr.calendar.config')
     const canViewCalendar = hasPermission('hr.calendar.view')
