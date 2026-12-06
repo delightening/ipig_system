@@ -13,10 +13,23 @@
 //!   服務斷線告警信從未成功寄出。
 //!
 //! 本測試直接以 `backend/migrations/*.sql`（排除 `down/`）為單一事實來源，不需連線 PostgreSQL。
+//!
+//! ## 範圍與限制（best-effort 守衛，不是完整保證）
+//!
+//! - 掃描範圍：`backend/src/` 的生產程式碼。內嵌單元測試模組（`#[cfg(test)] mod xxx {`）之後的
+//!   區段、以及整檔測試檔（`tests.rs` 或 `tests/` 目錄下）略過；掛在 `fn` / `impl` 上的
+//!   `#[cfg(test)]` 不會截斷，判斷邏輯見 `common/cfg_test_scan.rs`。
+//! - migrations 依檔名順序套用：`CREATE` 加入 relation；`DROP TABLE|VIEW` 與
+//!   `ALTER TABLE ... RENAME TO` 的舊名會被移除。
+//! - 不涵蓋：動態表名（`FROM {}` / `INTO {}`）、`QueryBuilder::push` 的續段、`concat!` 拼出的
+//!   SQL、單獨成一個字串字面值的 `DELETE FROM `、逗號 join 的第二張表、`DELETE ... USING`。
 
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+#[path = "common/cfg_test_scan.rs"]
+mod cfg_test_scan;
 
 /// 系統內建／非 migration 建立但合法的 relation（含 pg catalog 與 sqlx 內部表）。
 const BUILTIN_RELATIONS: &[&str] = &[
@@ -293,7 +306,15 @@ fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
 
     for path in files {
         let sql = fs::read_to_string(&path).expect("讀取 migration SQL 失敗");
-        let tokens = tokenize_sql(&sql);
+        apply_migration_sql(&mut schema, &sql);
+    }
+    schema
+}
+
+/// 依序套用一份 migration SQL：`CREATE` 加入、`DROP TABLE|VIEW` 與 `RENAME TO` 的舊名移除。
+fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
+    {
+        let tokens = tokenize_sql(sql);
         let mut i = 0usize;
         while i < tokens.len() {
             match tokens[i].as_str() {
@@ -337,6 +358,31 @@ fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
                         }
                     }
                 }
+                "drop" => {
+                    // DROP [MATERIALIZED] (TABLE|VIEW) [IF EXISTS] <name> [, <name> ...]
+                    let mut j = i + 1;
+                    if tokens.get(j).map(String::as_str) == Some("materialized") {
+                        j += 1;
+                    }
+                    if matches!(tokens.get(j).map(String::as_str), Some("table" | "view")) {
+                        j += 1;
+                        if tokens.get(j).map(String::as_str) == Some("if")
+                            && tokens.get(j + 1).map(String::as_str) == Some("exists")
+                        {
+                            j += 2;
+                        }
+                        while let Some((_sch, name, next)) = read_qualified_ident(&tokens, j) {
+                            schema.relations.remove(name);
+                            j = next;
+                            if tokens.get(j).map(String::as_str) != Some(",") {
+                                break;
+                            }
+                            j += 1;
+                        }
+                        i = j;
+                        continue;
+                    }
+                }
                 "alter" if tokens.get(i + 1).map(String::as_str) == Some("table") => {
                     let mut j = i + 2;
                     if tokens.get(j).map(String::as_str) == Some("if")
@@ -355,6 +401,7 @@ fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
                             if let Some((_s, new_name, after)) =
                                 read_qualified_ident(&tokens, next + 2)
                             {
+                                schema.relations.remove(tbl);
                                 schema.relations.insert(new_name.to_string());
                                 i = after;
                                 continue;
@@ -412,7 +459,6 @@ fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
             i += 1;
         }
     }
-    schema
 }
 
 /// 解析 `CREATE TABLE users ( col1 TYPE, col2 TYPE, CONSTRAINT ... )` 內的頂層欄位名稱。
@@ -950,20 +996,20 @@ fn check_nonexistent_users_columns(tokens: &[String], file_ctes: &HashSet<String
     violations
 }
 
-/// 截斷 `#[cfg(test)]` 之後的單元測試區段（避免 SQL parser 單元測試裡的 `INSERT INTO foo` 假陽性）。
+/// 截斷內嵌單元測試模組（`#[cfg(test)] mod xxx {`）之後的區段，避免 SQL parser 單元測試裡的
+/// `INSERT INTO foo` 假陽性。掛在 `fn` / `impl` / `const` 上的 `#[cfg(test)]` 不截斷，
+/// 見 [`cfg_test_scan`]。
 fn production_prefix(src: &str) -> &str {
-    let mut offset = 0usize;
-    for line in src.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if trimmed == "#[cfg(test)]" || trimmed.starts_with("#[cfg(test)]") {
-            return &src[..offset];
-        }
-        offset += line.len();
-    }
-    src
+    let lines: Vec<&str> = src.split_inclusive('\n').collect();
+    let end = cfg_test_scan::production_end_line(&lines);
+    let offset: usize = lines[..end].iter().map(|l| l.len()).sum();
+    &src[..offset]
 }
 
 fn scan_source(rel: &str, src: &str, schema: &MigrationSchema) -> (Vec<String>, Vec<String>) {
+    if cfg_test_scan::is_test_only_file(rel) {
+        return (Vec::new(), Vec::new());
+    }
     let prod = production_prefix(src);
     let literals: Vec<(usize, Vec<String>)> = extract_rust_string_literals(prod)
         .into_iter()
@@ -1162,4 +1208,116 @@ fn allows_ctes_sql_from_expressions_and_valid_admin_role_join() {
         bad.is_empty(),
         "AS is_admin 別名與 user_roles JOIN 不應誤報：{bad:?}"
     );
+}
+
+#[test]
+fn method_level_cfg_test_does_not_hide_later_production_sql() {
+    let schema = load_repo_schema();
+    let src = r###"
+        impl Repo {
+            #[cfg(test)]
+            pub fn parse_code_sequence(code: &str) -> Option<i32> {
+                None
+            }
+
+            pub async fn export(&self) {
+                let _ = sqlx::query("SELECT id FROM table_that_does_not_exist WHERE id = $1");
+                let _ = sqlx::query_scalar("SELECT email FROM users WHERE role = 'admin'");
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            fn fixture() {
+                let _ = "INSERT INTO table_only_used_by_unit_tests (id) VALUES (1)";
+            }
+        }
+    "###;
+    let (missing, bad) = scan_source("repo.rs", src, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "方法層級 #[cfg(test)] 之後的生產 SQL 仍應被掃描，且內嵌 mod tests 仍應被略過：{missing:?}"
+    );
+    assert!(
+        missing[0].contains("table_that_does_not_exist"),
+        "命中的應是生產 SQL：{missing:?}"
+    );
+    assert_eq!(
+        bad.len(),
+        1,
+        "方法層級 #[cfg(test)] 之後的 users.role 仍應被攔截：{bad:?}"
+    );
+
+    // `#[cfg(test)] mod tests;` 只是宣告，不截斷其後的生產碼；整檔測試檔 `tests.rs` 整個略過。
+    let declared = r###"
+        #[cfg(test)]
+        mod tests;
+
+        fn later() {
+            let _ = sqlx::query("DELETE FROM table_that_does_not_exist");
+        }
+    "###;
+    let (missing, _) = scan_source("auth/mod.rs", declared, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "mod tests; 之後的生產 SQL 應被掃描：{missing:?}"
+    );
+    let (missing, bad) = scan_source("auth/tests.rs", declared, &schema);
+    assert!(
+        missing.is_empty() && bad.is_empty(),
+        "tests.rs 整檔視為測試，應略過"
+    );
+}
+
+#[test]
+fn drop_table_removes_relation_from_schema() {
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(
+        &mut schema,
+        "CREATE TABLE old_a (id UUID);\n\
+         CREATE TABLE old_b (id UUID);\n\
+         CREATE TABLE keep_c (id UUID);\n\
+         DROP TABLE IF EXISTS old_a, public.old_b CASCADE;",
+    );
+    assert!(
+        !schema.relations.contains("old_a"),
+        "DROP TABLE 應移除 old_a"
+    );
+    assert!(
+        !schema.relations.contains("old_b"),
+        "DROP TABLE 的逗號清單與 schema 前綴應移除 old_b"
+    );
+    assert!(schema.relations.contains("keep_c"));
+
+    // 之後的 SQL 若仍引用被刪除的表，守衛要攔截；重新建立後則放行。
+    let src = r#"let _ = sqlx::query("SELECT id FROM old_a");"#;
+    let (missing, _) = scan_source("x.rs", src, &schema);
+    assert_eq!(missing.len(), 1, "引用已刪除的表應被攔截：{missing:?}");
+    apply_migration_sql(&mut schema, "CREATE TABLE old_a (id UUID);");
+    let (missing, _) = scan_source("x.rs", src, &schema);
+    assert!(missing.is_empty(), "重新建立後應放行：{missing:?}");
+}
+
+#[test]
+fn rename_table_removes_old_name_from_schema() {
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(
+        &mut schema,
+        "CREATE TABLE before_name (id UUID);\n\
+         ALTER TABLE before_name RENAME TO after_name;",
+    );
+    assert!(
+        !schema.relations.contains("before_name"),
+        "RENAME TO 後應移除舊名"
+    );
+    assert!(
+        schema.relations.contains("after_name"),
+        "RENAME TO 後應有新名"
+    );
+
+    let src = r#"let _ = sqlx::query("SELECT id FROM before_name");"#;
+    let (missing, _) = scan_source("x.rs", src, &schema);
+    assert_eq!(missing.len(), 1, "引用舊名應被攔截：{missing:?}");
 }

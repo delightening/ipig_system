@@ -72,6 +72,9 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "common/cfg_test_scan.rs"]
+mod cfg_test_scan;
+
 /// 逐行豁免標記：候選行的前 3 行內出現它，就視為**刻意**只比對 `SYSTEM_ADMIN`。
 ///
 /// ⚠️ **原本是用檔名清單豁免**（`src/services/user.rs` / `src/services/access.rs`），
@@ -858,19 +861,17 @@ fn function_named_is_admin_does_not_count_as_fallback() {
 // 正式庫沒有大寫 `ADMIN` 角色代碼（只有 `admin` 與保留常數 `SYSTEM_ADMIN`）；
 // 生產碼裡唯一合法的 `"ADMIN"` 字面值是稽核分類 `event_category`（如 `event_category: "ADMIN"`）。
 
-/// 找 `#[cfg(test)]` 區塊起點行索引（略過單元測試裡的 fixture，如 case-insensitive 測試輸入）。
+/// 找內嵌單元測試模組（`#[cfg(test)] mod xxx {`）的起點行索引（略過單元測試裡的 fixture，
+/// 如 case-insensitive 測試輸入）。掛在 `fn` / `impl` 上的 `#[cfg(test)]` 不算，見 [`cfg_test_scan`]。
 fn cfg_test_start_line(stripped: &[String]) -> usize {
-    stripped
-        .iter()
-        .position(|line| {
-            let t = line.trim();
-            t == "#[cfg(test)]" || t.starts_with("#[cfg(test)]")
-        })
-        .unwrap_or(stripped.len())
+    cfg_test_scan::production_end_line(stripped)
 }
 
 /// 掃描生產程式碼中所有非 `event_category` 的大寫 `"ADMIN"` / `'ADMIN'` 字面值。
 fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
+    if cfg_test_scan::is_test_only_file(rel) {
+        return Vec::new();
+    }
     if !text.contains("\"ADMIN\"") && !text.contains("'ADMIN'") {
         return Vec::new();
     }
@@ -1013,5 +1014,55 @@ fn uppercase_admin_guard_allows_audit_event_category_and_unit_tests() {
     assert!(
         uppercase_admin_violations("valid.rs", valid).is_empty(),
         "稽核 event_category 與 #[cfg(test)] 內的測試資料不應誤報"
+    );
+}
+
+#[test]
+fn method_level_cfg_test_does_not_hide_later_uppercase_admin() {
+    let src = r#"
+        impl Policy {
+            #[cfg(test)]
+            pub fn only_for_tests() -> bool {
+                true
+            }
+
+            pub fn privileged(roles: &[String]) -> bool {
+                roles.iter().any(|r| r == "ADMIN")
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            fn fixture() {
+                let _ = ["ADMIN"];
+            }
+        }
+    "#;
+    let hits = uppercase_admin_violations("policy.rs", src);
+    assert_eq!(
+        hits.len(),
+        1,
+        "方法層級 #[cfg(test)] 之後的生產碼 \"ADMIN\" 仍應被攔截，內嵌 mod tests 仍應略過：{hits:?}"
+    );
+    assert!(
+        hits[0].contains("policy.rs:9"),
+        "應指向生產碼那一行：{hits:?}"
+    );
+
+    // `#[cfg(test)] mod tests;` 只是宣告，不截斷其後的生產碼；整檔測試檔 `tests.rs` 整個略過。
+    let declared = r#"
+        #[cfg(test)]
+        mod tests;
+
+        fn later() -> &'static str { "ADMIN" }
+    "#;
+    assert_eq!(
+        uppercase_admin_violations("auth/mod.rs", declared).len(),
+        1,
+        "mod tests; 之後的生產碼應被掃描"
+    );
+    assert!(
+        uppercase_admin_violations("auth/tests.rs", declared).is_empty(),
+        "tests.rs 整檔視為測試，應略過"
     );
 }
