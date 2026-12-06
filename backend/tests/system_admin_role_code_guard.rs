@@ -867,7 +867,45 @@ fn cfg_test_start_line(stripped: &[String]) -> usize {
     cfg_test_scan::production_end_line(stripped)
 }
 
+/// `left`（字面值左側的程式碼，已去尾端空白）是否以 `event_category <op>` 結尾。
+/// `event_category` 前一個字元不得是識別字字元，`prev_event_category:` 不算。
+fn ends_with_event_category_op(left: &str, ops: &[&str]) -> bool {
+    ops.iter().any(|op| {
+        left.strip_suffix(op)
+            .and_then(|rest| rest.trim_end().strip_suffix("event_category"))
+            .is_some_and(|before| !before.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
+/// `stripped[i][col..]` 開頭的大寫 ADMIN 字面值是不是稽核分類 `event_category` 的值。
+///
+/// 只看字面值**左側緊鄰**的程式碼：同一敘述裡別處出現 `event_category`
+/// （同一個 struct literal 的另一個欄位、SELECT 欄位清單）不代表這個字面值是分類。
+/// - Rust `"ADMIN"`：左側是 `event_category:` / `==` / `!=` / `=`；左側只剩縮排時
+///   （rustfmt 把 struct 欄位的值折到下一行），改看上一個非空行是否以 `event_category:` 結尾。
+/// - SQL `'ADMIN'`：只接受同一行的 `event_category = 'ADMIN'`。
+fn is_audit_category_literal(stripped: &[String], i: usize, col: usize, lit: &str) -> bool {
+    const RUST_OPS: &[&str] = &[":", "==", "!=", "="];
+    let left = stripped[i][..col].trim_end();
+    if lit.starts_with('\'') {
+        return ends_with_event_category_op(left, &["="]);
+    }
+    if !left.is_empty() {
+        return ends_with_event_category_op(left, RUST_OPS);
+    }
+    stripped[..i]
+        .iter()
+        .rev()
+        .map(|l| l.trim_end())
+        .find(|l| !l.is_empty())
+        .is_some_and(|prev| ends_with_event_category_op(prev, &[":"]))
+}
+
 /// 掃描生產程式碼中所有非 `event_category` 的大寫 `"ADMIN"` / `'ADMIN'` 字面值。
+///
+/// 豁免逐個字面值判定（見 [`is_audit_category_literal`]）。舊版只要同一敘述內出現
+/// `event_category` 字樣就豁免整個敘述的每一個 `"ADMIN"`——又是「豁免範圍大於它要
+/// 豁免的那一件事」。
 fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
     if cfg_test_scan::is_test_only_file(rel) {
         return Vec::new();
@@ -878,59 +916,37 @@ fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     let stripped = strip_comments(text);
     let prod_end = cfg_test_start_line(&stripped);
-    let comment_only: Vec<bool> = lines
-        .iter()
-        .zip(&stripped)
-        .map(|(raw, c)| c.trim().is_empty() && !raw.trim().is_empty())
-        .collect();
 
     let mut out = Vec::new();
     let mut consumed_markers: HashSet<usize> = HashSet::new();
 
     for (i, line) in lines.iter().enumerate().take(prod_end) {
         let line_code = stripped[i].as_str();
-        if !line_code.contains("\"ADMIN\"") && !line_code.contains("'ADMIN'") {
+        let need = ["\"ADMIN\"", "'ADMIN'"]
+            .iter()
+            .flat_map(|lit| line_code.match_indices(lit))
+            .filter(|&(col, lit)| !is_audit_category_literal(&stripped, i, col, lit))
+            .count();
+        if need == 0 {
             continue;
         }
-        let segments = split_statements(line_code);
-        let multi = segments.len() > 1;
 
-        for code in &segments {
-            let need = code.matches("\"ADMIN\"").count() + code.matches("'ADMIN'").count();
-            if need == 0 {
-                continue;
-            }
-            // 稽核事件分類 `event_category: "ADMIN"` / `event_category == "ADMIN"` /
-            // SQL `event_category = 'ADMIN'` 屬於稽核分類而非角色代碼。
-            let is_audit_category = if multi {
-                code.contains("event_category")
-            } else {
-                let span = statement_span(&stripped, &comment_only, i);
-                stripped[span.0..span.1]
-                    .iter()
-                    .any(|l| l.contains("event_category"))
+        let mut covered = 0usize;
+        let mark_lo = i.saturating_sub(3);
+        while covered < need {
+            let Some(m) = (mark_lo..i).rev().find(|m| {
+                lines[*m].contains(UPPERCASE_ADMIN_MARKER)
+                    && !stripped[*m].contains(UPPERCASE_ADMIN_MARKER)
+                    && !consumed_markers.contains(m)
+            }) else {
+                break;
             };
-            if is_audit_category {
-                continue;
-            }
+            consumed_markers.insert(m);
+            covered += 1;
+        }
 
-            let mut covered = 0usize;
-            let mark_lo = i.saturating_sub(3);
-            while covered < need {
-                let Some(m) = (mark_lo..i).rev().find(|m| {
-                    lines[*m].contains(UPPERCASE_ADMIN_MARKER)
-                        && !stripped[*m].contains(UPPERCASE_ADMIN_MARKER)
-                        && !consumed_markers.contains(m)
-                }) else {
-                    break;
-                };
-                consumed_markers.insert(m);
-                covered += 1;
-            }
-
-            if covered < need {
-                out.push(format!("{rel}:{}  {}", i + 1, line.trim()));
-            }
+        if covered < need {
+            out.push(format!("{rel}:{}  {}", i + 1, line.trim()));
         }
     }
     out
@@ -950,9 +966,8 @@ fn no_uppercase_admin_role_code_in_production_src() {
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
+        let text = fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("讀取 {} 失敗：{e}", path.display()));
         offenders.extend(uppercase_admin_violations(&rel, &text));
     }
 
@@ -994,6 +1009,57 @@ fn uppercase_admin_guard_catches_transfer_and_health_regressions() {
 }
 
 #[test]
+fn event_category_elsewhere_in_statement_does_not_exempt_role_admin() {
+    // 敘述裡別處出現 `event_category`，不代表這個 "ADMIN" 是稽核分類。
+    let struct_literal = r#"
+        let entry = ActivityLog {
+            actor_role: "ADMIN",
+            event_category: "SYSTEM",
+        };
+    "#;
+    let same_line = r#"
+        let ok = r == "ADMIN" && l.event_category == "SYSTEM";
+    "#;
+    let sql_same_line = r#"
+        let q = "SELECT event_category FROM logs WHERE role_code = 'ADMIN'";
+    "#;
+    let sql_multi_line = r#"
+        let q = sqlx::query(
+            "SELECT u.id, l.event_category
+             FROM users u JOIN user_roles ur ON ur.user_id = u.id
+             JOIN roles r ON r.id = ur.role_id
+             WHERE r.code = 'ADMIN'",
+        );
+    "#;
+    let prefixed_category_field = r#"
+        let entry = Snapshot { prev_event_category: "ADMIN" };
+    "#;
+    let folded_role_value = r#"
+        let entry = ActivityLog {
+            event_category: "SYSTEM",
+            actor_role:
+                "ADMIN",
+        };
+    "#;
+    let missed: Vec<&str> = [
+        ("struct_literal", struct_literal),
+        ("same_line", same_line),
+        ("sql_same_line", sql_same_line),
+        ("sql_multi_line", sql_multi_line),
+        ("prefixed_category_field", prefixed_category_field),
+        ("folded_role_value", folded_role_value),
+    ]
+    .into_iter()
+    .filter(|(_, src)| uppercase_admin_violations("x.rs", src).len() != 1)
+    .map(|(name, _)| name)
+    .collect();
+    assert!(
+        missed.is_empty(),
+        "以下案例的角色比對 \"ADMIN\" 沒有被攔截（應各 1 筆）：{missed:?}"
+    );
+}
+
+#[test]
 fn uppercase_admin_guard_allows_audit_event_category_and_unit_tests() {
     let valid = r#"
         let entry = ActivityLog {
@@ -1003,6 +1069,13 @@ fn uppercase_admin_guard_allows_audit_event_category_and_unit_tests() {
         if l.event_category == "ADMIN" || l.event_category == "SYSTEM" {
             return true;
         }
+        let folded = ActivityLog {
+            event_category:
+                "ADMIN",
+        };
+        log.event_category = "ADMIN";
+        let skip = l.event_category != "ADMIN";
+        let q = "SELECT id FROM user_activity_logs WHERE l.event_category = 'ADMIN'";
         #[cfg(test)]
         mod tests {
             #[test]

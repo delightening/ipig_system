@@ -1067,9 +1067,8 @@ fn all_sql_relations_in_src_exist_in_migrations() {
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let Ok(src) = fs::read_to_string(path) else {
-            continue;
-        };
+        let src = fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("讀取 {} 失敗：{e}", path.display()));
         let (m, _) = scan_source(&rel, &src, &schema);
         missing.extend(m);
     }
@@ -1101,9 +1100,8 @@ fn no_nonexistent_users_role_or_is_admin_column_in_src() {
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let Ok(src) = fs::read_to_string(path) else {
-            continue;
-        };
+        let src = fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("讀取 {} 失敗：{e}", path.display()));
         let (_, b) = scan_source(&rel, &src, &schema);
         bad.extend(b);
     }
