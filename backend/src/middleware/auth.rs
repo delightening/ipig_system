@@ -18,6 +18,10 @@ pub struct Claims {
     pub permissions: Vec<String>,
     pub exp: i64,
     pub iat: i64,
+    /// 簽發時間（Unix 微秒）。`iat` 只到秒，分不出與 `tokens_valid_after` 同一秒內
+    /// 撤銷前後簽發的 token；缺此欄的舊 token 由 `issued_before_revocation` 保守處理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub iat_us: Option<i64>,
     /// JWT 唯一識別碼，用於黑名單撤銷（SEC-23）
     #[serde(default)]
     pub jti: String,
@@ -156,7 +160,7 @@ fn validate_jwt(state: &AppState, token: &str) -> Result<Claims> {
 /// CSO-r3 #3/#4：撤銷未過期 access token。
 ///
 /// 改密碼 / 重設 / 角色變更時，service 層將 `users.tokens_valid_after` 設為 `NOW()`。
-/// 此處比對 JWT `iat`（簽發秒數）< `tokens_valid_after` → 拒絕（401），使該時間點前
+/// 此處比對 token 簽發時間 < `tokens_valid_after` → 拒絕（401），使該時間點前
 /// 簽發的所有 access token（含其過時 roles 快照）即時失效。補足 SEC-23 jwt_blacklist
 /// 僅能撤銷「當前 jti」（logout）涵蓋不到的「撤銷使用者全部既發 token」場景。
 ///
@@ -179,8 +183,21 @@ async fn enforce_tokens_valid_after(state: &AppState, claims: &Claims) -> Result
 }
 
 /// token 是否簽發於 `tokens_valid_after` 之前（是 → 應拒絕）。
+///
+/// `tokens_valid_after` 由 DB `NOW()` 寫入，帶微秒；`iat` 只到秒。改密碼會在撤銷後
+/// 同一請求內重簽 token，新舊 token 常落在同一秒，所以以微秒級 `iat_us` 比較。
+/// 兩個時間分別取自 DB 與 app 的時鐘，假設兩者同步（同主機部署成立）。
+///
+/// 缺 `iat_us` 的 token（本欄位上線前簽發）只能以秒判斷：撤銷時間向上取整到下一秒，
+/// 同一秒內簽發的一律視為撤銷前。這類 token 都早於上線、壽命僅數十分鐘，不會誤殺新 token。
 fn issued_before_revocation(claims: &Claims, tva: chrono::DateTime<chrono::Utc>) -> bool {
-    claims.iat < tva.timestamp()
+    match claims.iat_us {
+        Some(iat_us) => iat_us < tva.timestamp_micros(),
+        None => {
+            let tva_ceil_secs = tva.timestamp() + i64::from(tva.timestamp_subsec_nanos() > 0);
+            claims.iat < tva_ceil_secs
+        }
+    }
 }
 
 /// 載入使用者權限 + 驗證帳號狀態。
@@ -359,6 +376,7 @@ mod tests {
             permissions: vec![],
             exp: iat + 900,
             iat,
+            iat_us: None,
             jti: String::new(),
             impersonated_by: None,
             iss: String::new(),
@@ -388,6 +406,45 @@ mod tests {
         assert!(issued_before_revocation(
             &claims_with_iat(REVOKED_SEC),
             revoked_at()
+        ));
+    }
+
+    /// 撤銷時間剛好落在整秒：該秒簽發的秒級 token 不早於撤銷，應放行。
+    #[test]
+    fn second_precision_token_at_whole_second_revocation_is_accepted() {
+        let tva = Utc
+            .timestamp_opt(REVOKED_SEC, 0)
+            .single()
+            .expect("valid timestamp");
+        assert!(!issued_before_revocation(
+            &claims_with_iat(REVOKED_SEC),
+            tva
+        ));
+    }
+
+    fn claims_issued_at_micros(iat_us: i64) -> Claims {
+        Claims {
+            iat_us: Some(iat_us),
+            ..claims_with_iat(iat_us.div_euclid(1_000_000))
+        }
+    }
+
+    #[test]
+    fn token_issued_just_before_revocation_in_same_second_is_rejected() {
+        let tva = revoked_at();
+        assert!(issued_before_revocation(
+            &claims_issued_at_micros(tva.timestamp_micros() - 1),
+            tva
+        ));
+    }
+
+    /// 改密碼後同一請求重簽的 token：與撤銷同一秒但在其後，必須放行。
+    #[test]
+    fn token_issued_just_after_revocation_in_same_second_is_accepted() {
+        let tva = revoked_at();
+        assert!(!issued_before_revocation(
+            &claims_issued_at_micros(tva.timestamp_micros() + 1),
+            tva
         ));
     }
 }

@@ -463,6 +463,7 @@ impl AuthService {
             permissions: claims_permissions,
             exp: exp.timestamp(),
             iat: now.timestamp(),
+            iat_us: Some(now.timestamp_micros()),
             jti: Uuid::new_v4().to_string(),
             impersonated_by,
             // H3: 明確設定 issuer/audience 供驗證端校驗
