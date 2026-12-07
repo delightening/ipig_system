@@ -165,7 +165,7 @@ fn validate_jwt(state: &AppState, token: &str) -> Result<Claims> {
 async fn enforce_tokens_valid_after(state: &AppState, claims: &Claims) -> Result<()> {
     let tva = crate::repositories::user::find_tokens_valid_after(&state.db, claims.sub).await?;
     if let Some(tva) = tva {
-        if claims.iat < tva.timestamp() {
+        if issued_before_revocation(claims, tva) {
             tracing::warn!(
                 "[Auth] user={} token iat={} 早於 tokens_valid_after={}，拒絕（憑證已變更）",
                 claims.sub,
@@ -176,6 +176,11 @@ async fn enforce_tokens_valid_after(state: &AppState, claims: &Claims) -> Result
         }
     }
     Ok(())
+}
+
+/// token 是否簽發於 `tokens_valid_after` 之前（是 → 應拒絕）。
+fn issued_before_revocation(claims: &Claims, tva: chrono::DateTime<chrono::Utc>) -> bool {
+    claims.iat < tva.timestamp()
 }
 
 /// 載入使用者權限 + 驗證帳號狀態。
@@ -328,4 +333,61 @@ macro_rules! require_permission {
             )));
         }
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, TimeZone, Utc};
+
+    use super::{issued_before_revocation, Claims};
+
+    /// 撤銷時間點：某一秒再過 400 ms（`NOW()` 寫入的 tokens_valid_after 帶亞秒）。
+    const REVOKED_SEC: i64 = 1_800_000_000;
+    const REVOKED_SUBSEC_NANOS: u32 = 400_000_000;
+
+    fn revoked_at() -> DateTime<Utc> {
+        Utc.timestamp_opt(REVOKED_SEC, REVOKED_SUBSEC_NANOS)
+            .single()
+            .expect("valid timestamp")
+    }
+
+    fn claims_with_iat(iat: i64) -> Claims {
+        Claims {
+            sub: uuid::Uuid::nil(),
+            email: String::new(),
+            roles: vec![],
+            permissions: vec![],
+            exp: iat + 900,
+            iat,
+            jti: String::new(),
+            impersonated_by: None,
+            iss: String::new(),
+            aud: String::new(),
+        }
+    }
+
+    #[test]
+    fn token_from_earlier_second_is_rejected() {
+        assert!(issued_before_revocation(
+            &claims_with_iat(REVOKED_SEC - 1),
+            revoked_at()
+        ));
+    }
+
+    #[test]
+    fn token_from_later_second_is_accepted() {
+        assert!(!issued_before_revocation(
+            &claims_with_iat(REVOKED_SEC + 1),
+            revoked_at()
+        ));
+    }
+
+    /// 只有秒級 iat 的 token 落在撤銷那一秒：無法證明它簽發於撤銷之後，必須拒絕。
+    #[test]
+    fn second_precision_token_in_revocation_second_is_rejected() {
+        assert!(issued_before_revocation(
+            &claims_with_iat(REVOKED_SEC),
+            revoked_at()
+        ));
+    }
 }
