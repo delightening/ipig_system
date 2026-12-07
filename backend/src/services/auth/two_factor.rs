@@ -1,12 +1,15 @@
 use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, Algorithm, Header, Validation};
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::{
     config::Config,
-    constants::TWO_FA_TEMP_EXPIRES_SECS,
+    constants::{
+        TWO_FA_ATTEMPT_LOCK_PREFIX, TWO_FA_LOCKOUT_MAX_FAILURES, TWO_FA_LOCKOUT_WINDOW_MINS,
+        TWO_FA_TEMP_EXPIRES_SECS,
+    },
     middleware::ActorContext,
     models::{audit_diff::DataDiff, User},
     services::{
@@ -179,6 +182,8 @@ impl AuthService {
     ) -> Result<()> {
         actor.require_user()?;
         let mut tx = pool.begin().await?;
+        // 與 2FA 登入共用失敗上限；嘗試鎖必須先於下方的 users 列鎖取得（見 begin_2fa_attempt）。
+        Self::begin_2fa_attempt(&mut tx, user_id).await?;
 
         let before = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1 FOR UPDATE")
             .bind(user_id)
@@ -197,10 +202,8 @@ impl AuthService {
 
         // 驗證 TOTP 或備用碼。
         //
-        // Gemini PR #168 critical 指出：外層 tx 已持 users row FOR UPDATE，呼叫
-        // `verify_backup_code(pool, ...)` 會 deadlock（helper 用 pool 新連線 UPDATE
-        // 同一 row）。disable 流程下方 UPDATE 即將把 `totp_backup_codes` 設為 NULL，
-        // 無需額外消耗單一備用碼；改用純 in-memory 比對。
+        // disable 流程下方 UPDATE 即將把 `totp_backup_codes` 設為 NULL，無需消耗單一備用碼，
+        // 故用純 in-memory 比對（Gemini PR #168）。
         //
         // TOTP 需解密（解密失敗不致命）；備用碼不需解密 → 金鑰壞時仍可用備用碼停用 2FA。
         let totp_ok = match Self::decrypt_totp_secret(config, user_id, stored) {
@@ -208,6 +211,7 @@ impl AuthService {
             Err(_) => false,
         };
         if !totp_ok && Self::find_matching_backup_code(&before.totp_backup_codes, code).is_none() {
+            Self::record_2fa_failure(tx, user_id, &before.email, ip).await?;
             return Err(AppError::Validation("驗證碼錯誤".into()));
         }
 
@@ -301,29 +305,17 @@ impl AuthService {
     ) -> Result<User> {
         let user_id = Self::decode_2fa_temp_token(config, temp_token)?;
 
+        // 失敗計數、驗證、寫失敗紀錄與消耗備用碼／TOTP step 全在同一交易與嘗試鎖內，
+        // 使用者列也在取鎖後才讀，並發請求看到的是前一個請求提交後的狀態。
+        let mut tx = pool.begin().await?;
+        Self::begin_2fa_attempt(&mut tx, user_id).await?;
+
         let user =
             sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1 AND is_active = true")
                 .bind(user_id)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *tx)
                 .await?
                 .ok_or_else(|| AppError::Validation("使用者不存在或已停用".into()))?;
-
-        // 應用層 2FA 嘗試次數限制：5 分鐘內失敗 >= 5 次即拒絕
-        let fail_count: i64 = sqlx::query_scalar(
-            r#"SELECT COUNT(*) FROM login_events
-               WHERE email = $1
-                 AND event_type = '2fa_failure'
-                 AND created_at > NOW() - INTERVAL '5 minutes'"#,
-        )
-        .bind(&user.email)
-        .fetch_one(pool)
-        .await?;
-
-        if fail_count >= 5 {
-            return Err(AppError::TooManyRequests(
-                "2FA 驗證失敗次數過多，請重新登入後再試".to_string(),
-            ));
-        }
 
         let stored = user
             .totp_secret_encrypted
@@ -339,42 +331,33 @@ impl AuthService {
             Err(_) => None,
         };
         let mut consumed_totp_step: Option<i64> = None;
-        let verify_result = match totp_step {
+        let verified = match totp_step {
             Some(step) => {
                 let step = step as i64;
-                if user.last_totp_step.is_some_and(|last| step <= last) {
-                    // 已用過的 step → 視為重放，拒絕（不消耗、不更新）
-                    Err(AppError::Validation("驗證碼錯誤或已過期".into()))
-                } else {
+                // 已用過的 step → 視為重放，拒絕（不消耗、不更新）
+                let replayed = user.last_totp_step.is_some_and(|last| step <= last);
+                if !replayed {
                     consumed_totp_step = Some(step);
-                    Ok(())
                 }
+                !replayed
             }
-            None => Self::verify_backup_code(pool, user_id, &user.totp_backup_codes, code).await,
+            None => {
+                Self::consume_backup_code(&mut tx, user_id, &user.totp_backup_codes, code).await?
+            }
         };
 
-        if verify_result.is_err() {
-            let _ = sqlx::query(
-                r#"INSERT INTO login_events (id, user_id, email, event_type, ip_address, created_at)
-                   VALUES ($1, $2, $3, '2fa_failure', $4::INET, NOW())"#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(user.id)
-            .bind(&user.email)
-            .bind(ip)
-            .execute(pool)
-            .await;
+        if !verified {
+            Self::record_2fa_failure(tx, user.id, &user.email, ip).await?;
             return Err(AppError::Validation("驗證碼錯誤或已過期".into()));
         }
 
         // 更新最後登入時間；TOTP 登入時一併記錄已用 step（防重放，CSO #3）。
-        // CSO #3b（Gemini PR #524）：原為「讀→檢查→寫」三步無鎖，並發下兩請求用同一 code
-        // 皆能通過上方 step<=last 檢查 → 防重放被繞過（TOCTOU）。改用樂觀鎖：把單調遞增條件
-        // 下放到 UPDATE 的 WHERE（last_totp_step < $2），DB 層原子保證單一 step 只成功一次。
+        // CSO #3b（Gemini PR #524）：單調遞增條件放在 UPDATE 的 WHERE（last_totp_step < $2），
+        // 由 DB 保證單一 step 只成功一次；嘗試鎖之外的保底。
         // - consumed_totp_step = Some(step)（TOTP 登入）：WHERE 需 step 嚴格大於現值；
-        //   rows_affected == 0 代表被並發搶先（重放）→ 驗證失敗。
+        //   rows_affected == 0 代表 step 已被用過（重放）→ 驗證失敗。
         // - consumed_totp_step = None（backup-code 登入）：$2 IS NULL 分支照常更新 last_login_at，
-        //   不動 last_totp_step、不受並發影響。
+        //   不動 last_totp_step。
         let rows_affected = sqlx::query(
             "UPDATE users SET last_login_at = NOW(), \
                  last_totp_step = COALESCE($2, last_totp_step) \
@@ -383,26 +366,71 @@ impl AuthService {
         )
         .bind(user.id)
         .bind(consumed_totp_step)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
 
         if rows_affected == 0 {
-            // 並發請求已搶先消耗此 TOTP step → 視為重放，拒絕（記一筆 2FA 失敗）
-            let _ = sqlx::query(
-                r#"INSERT INTO login_events (id, user_id, email, event_type, ip_address, created_at)
-                   VALUES ($1, $2, $3, '2fa_failure', $4::INET, NOW())"#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(user.id)
-            .bind(&user.email)
-            .bind(ip)
-            .execute(pool)
-            .await;
+            Self::record_2fa_failure(tx, user.id, &user.email, ip).await?;
             return Err(AppError::Validation("驗證碼錯誤或已過期".into()));
         }
 
+        tx.commit().await?;
         Ok(user)
+    }
+
+    /// 開始一次 2FA 驗證嘗試（2FA 登入與停用 2FA 共用）：在呼叫端交易內取得該使用者的
+    /// 2FA 嘗試鎖，視窗內失敗次數已達上限就拒絕。
+    ///
+    /// 鎖持有到交易結束，所以「查計數 → 驗證 → [`Self::record_2fa_failure`]」對同一使用者
+    /// 序列化，並發請求無法一起在計數未滿時通過（做法同 `verify_password_by_id`）。
+    /// 必須是交易內第一個取得的鎖，早於任何 users 列鎖：兩個入口取鎖順序一致才不會互相死鎖。
+    async fn begin_2fa_attempt(tx: &mut Transaction<'_, Postgres>, user_id: Uuid) -> Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1::text))")
+            .bind(format!("{TWO_FA_ATTEMPT_LOCK_PREFIX}:{user_id}"))
+            .execute(&mut **tx)
+            .await?;
+
+        let failures: i64 = sqlx::query_scalar(
+            r#"SELECT COUNT(*) FROM login_events
+               WHERE user_id = $1
+                 AND event_type = '2fa_failure'
+                 AND created_at > NOW() - make_interval(mins => $2::integer)"#,
+        )
+        .bind(user_id)
+        .bind(TWO_FA_LOCKOUT_WINDOW_MINS as i32)
+        .fetch_one(&mut **tx)
+        .await?;
+
+        if failures >= TWO_FA_LOCKOUT_MAX_FAILURES {
+            return Err(AppError::TooManyRequests(
+                "2FA 驗證失敗次數過多，請重新登入後再試".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 寫一筆 `2fa_failure` 並提交交易（同時釋放嘗試鎖）。
+    ///
+    /// 這筆紀錄就是失敗上限的計數來源，寫不進去就回錯，不吞掉。
+    async fn record_2fa_failure(
+        mut tx: Transaction<'_, Postgres>,
+        user_id: Uuid,
+        email: &str,
+        ip: Option<&str>,
+    ) -> Result<()> {
+        sqlx::query(
+            r#"INSERT INTO login_events (id, user_id, email, event_type, ip_address, created_at)
+               VALUES ($1, $2, $3, '2fa_failure', $4::INET, NOW())"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(user_id)
+        .bind(email)
+        .bind(ip)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// TOTP 時間步長（秒）。與 TOTP::new 第 4 參數一致。
@@ -451,12 +479,7 @@ impl AuthService {
         Err(AppError::Validation("驗證碼錯誤或已過期".into()))
     }
 
-    /// 純 in-memory 驗證一次性備用碼，回傳匹配位置（若符合）。
-    /// 不 touch DB，供 Service-driven tx 內避免死鎖使用。
-    ///
-    /// Gemini PR #168 指出：`verify_backup_code` 在 tx 內被呼叫時會 deadlock
-    /// （外層 tx 已持 users row FOR UPDATE，該 helper 用 pool 新連線 UPDATE
-    /// 同一 row → 永久等待）。本 helper 僅做密碼比對，不寫 DB。
+    /// 純 in-memory 驗證一次性備用碼，回傳匹配位置（若符合）。不寫 DB。
     fn find_matching_backup_code(stored_codes: &Option<Vec<String>>, code: &str) -> Option<usize> {
         let codes = stored_codes.as_ref()?;
         codes.iter().position(|stored| {
@@ -479,51 +502,44 @@ impl AuthService {
         })
     }
 
-    /// 驗證並消耗一次性備用碼（pool-based：供 2FA login 路徑使用）
+    /// 驗證並消耗一次性備用碼（2FA 登入用，在呼叫端交易內執行）。
+    /// 回傳 `true` 表示比對成功且已消耗；`false` 表示不符或已被用掉。DB 錯誤照常回錯。
     ///
-    /// 呼叫端必須在 tx 外使用；disable_totp 路徑改用 `find_matching_backup_code`
-    /// 純驗證 + 同 tx 內把 `totp_backup_codes` 設為 NULL（見 `disable_totp`）。
-    async fn verify_backup_code(
-        pool: &PgPool,
+    /// disable_totp 不走這裡：它用 `find_matching_backup_code` 純比對，再於同交易內把
+    /// `totp_backup_codes` 整欄設為 NULL。
+    async fn consume_backup_code(
+        conn: &mut PgConnection,
         user_id: Uuid,
         stored_codes: &Option<Vec<String>>,
         code: &str,
-    ) -> Result<()> {
-        if stored_codes.as_ref().is_none() {
-            return Err(AppError::Validation("驗證碼錯誤".into()));
-        }
-        let idx = Self::find_matching_backup_code(stored_codes, code);
-        let codes = stored_codes
-            .as_ref()
-            .ok_or_else(|| AppError::Validation("驗證碼錯誤".into()))?;
+    ) -> Result<bool> {
+        let Some(codes) = stored_codes.as_ref() else {
+            return Ok(false);
+        };
+        let Some(i) = Self::find_matching_backup_code(stored_codes, code) else {
+            return Ok(false);
+        };
 
-        match idx {
-            Some(i) => {
-                // 原子消耗：以「比對到的那筆儲存值」為鍵，單一 UPDATE 同時完成「確認還在」與「移除」。
-                // 舊寫法用呼叫前載入的清單算出剩餘再整包寫回，並發下兩個請求用同一組碼
-                // 都會通過，且後寫者會把先寫者已移除的碼寫回（一次性碼變可重複使用）。
-                // 備用碼是 argon2 加鹽雜湊，以儲存值比對是精確的。
-                // rows_affected == 0 ＝ 已被並發請求搶先消耗 → 視同驗證失敗。
-                let result = sqlx::query(
-                    "UPDATE users SET totp_backup_codes = array_remove(totp_backup_codes, $1::text) \
-                     WHERE id = $2 AND $1::text = ANY(totp_backup_codes)",
-                )
-                .bind(&codes[i])
-                .bind(user_id)
-                .execute(pool)
-                .await?;
-                if result.rows_affected() == 0 {
-                    return Err(AppError::Validation("驗證碼錯誤".into()));
-                }
-                tracing::info!(
-                    "[2FA] User {} used backup code (remaining: {})",
-                    user_id,
-                    codes.len().saturating_sub(1)
-                );
-                Ok(())
-            }
-            None => Err(AppError::Validation("驗證碼錯誤".into())),
+        // 原子消耗：以「比對到的那筆儲存值」為鍵，單一 UPDATE 同時完成「確認還在」與「移除」，
+        // 不整包寫回清單（舊寫法會讓後寫者把先寫者已移除的碼寫回，一次性碼變可重複使用）。
+        // 備用碼是 argon2 加鹽雜湊，以儲存值比對是精確的。rows_affected == 0 ＝ 已被消耗。
+        let result = sqlx::query(
+            "UPDATE users SET totp_backup_codes = array_remove(totp_backup_codes, $1::text) \
+             WHERE id = $2 AND $1::text = ANY(totp_backup_codes)",
+        )
+        .bind(&codes[i])
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+        if result.rows_affected() == 0 {
+            return Ok(false);
         }
+        tracing::info!(
+            "[2FA] User {} used backup code (remaining: {})",
+            user_id,
+            codes.len().saturating_sub(1)
+        );
+        Ok(true)
     }
 
     /// M5: 使用 Argon2id 加鹽雜湊備用碼（防止預算彩虹表）

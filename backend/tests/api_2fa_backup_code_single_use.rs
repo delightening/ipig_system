@@ -94,10 +94,10 @@ async fn same_backup_code_used_concurrently_succeeds_at_most_once() {
     let (user_id, email, original) = seed_2fa_user(&app).await;
     let temp_token = temp_token_for(&app, &email).await;
 
-    // 確定性重疊：先由測試持有使用者列的 FOR UPDATE 鎖（純 SELECT 不受影響，
-    // 兩個請求仍會各自讀到完整備用碼清單），再讓兩個請求跑到「消耗備用碼的 UPDATE」
-    // 並卡在鎖上；確認兩條 UPDATE 都在等鎖後才放鎖。這樣兩個請求保證在任何一方
-    // 提交前都已載入同一份舊清單——舊實作（讀後整包寫回）必然雙雙成功。
+    // 確定性重疊：先由測試持有使用者列的 FOR UPDATE 鎖（純 SELECT 不受影響），
+    // 再送兩個請求，確認兩個都卡住後才放鎖。沒有序列化的實作會讓兩個請求都讀到完整
+    // 備用碼清單、一起卡在「消耗備用碼的 UPDATE」上——讀後整包寫回的舊實作必然雙雙成功。
+    // 有 2FA 嘗試鎖的實作則是一個卡在 UPDATE、另一個卡在等待前者釋放的 advisory lock。
     let mut lock_tx = app.db_pool.begin().await.expect("begin lock tx");
     sqlx::query("SELECT id FROM users WHERE id = $1 FOR UPDATE")
         .bind(user_id)
@@ -112,7 +112,9 @@ async fn same_backup_code_used_concurrently_succeeds_at_most_once() {
                 "SELECT COUNT(*) FROM pg_stat_activity \
                  WHERE datname = current_database() \
                    AND wait_event_type = 'Lock' \
-                   AND query LIKE 'UPDATE users SET totp_backup_codes%'",
+                   AND pid <> pg_backend_pid() \
+                   AND (query LIKE 'UPDATE users SET totp_backup_codes%' \
+                        OR wait_event = 'advisory')",
             )
             .fetch_one(&app.db_pool)
             .await
@@ -124,7 +126,7 @@ async fn same_backup_code_used_concurrently_succeeds_at_most_once() {
         }
         // 先放鎖再斷言：斷言失敗時也不要讓兩個請求永遠卡著。
         lock_tx.commit().await.expect("release user row lock");
-        assert_eq!(blocked, 2, "兩個請求都應卡在消耗備用碼的 UPDATE 上");
+        assert_eq!(blocked, 2, "兩個請求都應卡住後才放鎖");
     };
 
     let (a, b, ()) = tokio::join!(
