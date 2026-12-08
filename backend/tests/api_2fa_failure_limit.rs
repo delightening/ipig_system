@@ -8,13 +8,17 @@
 //!   持有登入 session 的人可以無限次猜 TOTP／備用碼。
 //! - 2FA 登入的「計數 → 驗證 → 寫入失敗」是三條各自取連線的語句，沒有鎖。
 //!   並發請求全部在寫入前讀到同一個計數，一起通過門檻，實際失敗次數超過上限。
+//! - 計數與寫入改到同一個持鎖交易後，失敗紀錄用 `NOW()` 蓋章 ——
+//!   `NOW()` 是交易開始時間，不含等鎖的時間，失敗時刻被回填、提早離開視窗。
 
 mod common;
 
+use chrono::{DateTime, Utc};
 use common::TestApp;
 use serial_test::serial;
 use uuid::Uuid;
 
+use erp_backend::constants::TWO_FA_ATTEMPT_LOCK_PREFIX;
 use erp_backend::services::AuthService;
 
 const PASSWORD: &str = "iPig$ecure1";
@@ -210,5 +214,83 @@ async fn concurrent_2fa_login_failures_cannot_exceed_limit() {
     assert!(
         a == 429 || b == 429,
         "上限只剩一次時，並發的第二個請求應被擋下（實得 {a} / {b}）"
+    );
+}
+
+/// 失敗紀錄的 `created_at` 必須是實際失敗的那一刻，不是交易開始的那一刻。
+///
+/// `begin_2fa_attempt` 在交易內第一件事就是等 `pg_advisory_xact_lock`，而 PostgreSQL 的
+/// `NOW()`（= `transaction_timestamp()`）回傳的是交易開始時間，**不含等鎖的時間**
+/// （實測：等鎖 8 秒時 `statement_timestamp() - now()` = 7.70 秒）。
+/// 用 `NOW()` 蓋章會把失敗時刻回填到等鎖之前，那筆紀錄就提早離開
+/// `TWO_FA_LOCKOUT_WINDOW_MINS` 視窗，攻擊者提早拿回失敗額度 —— 視窗內的失敗次數
+/// 可以超過 `TWO_FA_LOCKOUT_MAX_FAILURES`。
+///
+/// 測法：另一條連線先搶下同一把嘗試鎖，確認請求確實卡在鎖上（證明它的交易已經開始、
+/// `NOW()` 已經定住）之後才放鎖，然後斷言寫下的 `created_at` 不早於放鎖的時刻。
+/// 寫入只可能發生在取得鎖之後，所以這個斷言在正確實作下恆真，不靠 sleep 抓時序。
+#[tokio::test]
+#[serial]
+async fn failure_timestamp_is_not_backdated_to_before_the_lock_wait() {
+    let app = TestApp::spawn().await;
+    let (user_id, email) = seed_2fa_user(&app).await;
+    let temp_token = temp_token_for(&app, &email).await;
+
+    // 先搶下該使用者的 2FA 嘗試鎖，讓接下來的請求必須排隊。
+    let mut lock_tx = app.db_pool.begin().await.expect("begin lock tx");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1::text))")
+        .bind(format!("{TWO_FA_ATTEMPT_LOCK_PREFIX}:{user_id}"))
+        .execute(&mut *lock_tx)
+        .await
+        .expect("acquire 2fa attempt lock");
+
+    let release = async {
+        // 等到請求真的卡在 advisory lock 上，紅綠才有分辨力：
+        // 卡住代表它的交易已開始，放鎖時刻必晚於它的交易開始時刻。
+        let mut waiting = 0_i64;
+        for _ in 0..200 {
+            waiting = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM pg_locks \
+                 WHERE locktype = 'advisory' AND NOT granted \
+                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+            )
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("query pg_locks");
+            if waiting >= 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // 放鎖時刻取自 DB 時鐘（`clock_timestamp()` 不受交易開始時間影響），
+        // 與 `created_at` 同一個時鐘才可比。
+        let released_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&mut *lock_tx)
+            .await
+            .expect("read db clock");
+        // 先放鎖再斷言：斷言失敗時也不要讓請求永遠卡著。
+        lock_tx.commit().await.expect("release 2fa attempt lock");
+        assert!(waiting >= 1, "請求應先卡在 2FA 嘗試鎖上，才有等鎖時間可言");
+        released_at
+    };
+
+    let (res, released_at) = tokio::join!(verify_2fa(&app, &temp_token, WRONG_CODE), release);
+    assert_eq!(res.status().as_u16(), 400, "錯誤驗證碼應回 400");
+
+    let created_at: DateTime<Utc> = sqlx::query_scalar(
+        "SELECT created_at FROM login_events \
+         WHERE user_id = $1 AND event_type = '2fa_failure' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("read 2fa_failure created_at");
+
+    assert!(
+        created_at >= released_at,
+        "2fa_failure 的 created_at 被回填到等鎖之前：created_at={created_at}、\
+         放鎖於 {released_at}（早了 {:?}）",
+        released_at - created_at
     );
 }
