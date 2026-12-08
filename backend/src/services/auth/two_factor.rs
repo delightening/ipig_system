@@ -391,11 +391,17 @@ impl AuthService {
             .execute(&mut **tx)
             .await?;
 
+        // 視窗基準用 statement_timestamp()（本語句開始的時刻）而非 NOW()
+        // （= transaction_timestamp()，交易開始時刻、**不含**上面等鎖的時間）：
+        // 等鎖 N 秒時 NOW() 會讓視窗往前挪 N 秒，算進早該出窗的失敗，鎖定比設計的
+        // TWO_FA_LOCKOUT_WINDOW_MINS 更久。與 record_2fa_failure 的寫入時間戳同一基準。
+        // 這裡不用 clock_timestamp()（它 volatile、逐列求值，會讓同一次查詢的各列
+        // 用到不同的截止點）；statement_timestamp() 在單一語句內固定。
         let failures: i64 = sqlx::query_scalar(
             r#"SELECT COUNT(*) FROM login_events
                WHERE user_id = $1
                  AND event_type = '2fa_failure'
-                 AND created_at > NOW() - make_interval(mins => $2::integer)"#,
+                 AND created_at > statement_timestamp() - make_interval(mins => $2::integer)"#,
         )
         .bind(user_id)
         .bind(TWO_FA_LOCKOUT_WINDOW_MINS as i32)
@@ -413,6 +419,12 @@ impl AuthService {
     /// 寫一筆 `2fa_failure` 並提交交易（同時釋放嘗試鎖）。
     ///
     /// 這筆紀錄就是失敗上限的計數來源，寫不進去就回錯，不吞掉。
+    ///
+    /// `created_at` 用 `statement_timestamp()`，**不是 `NOW()`**（也不能靠欄位預設值，
+    /// 它同樣是 `now()`）：`NOW()` = `transaction_timestamp()`，回傳交易開始時刻，
+    /// 不含 [`Self::begin_2fa_attempt`] 等 `pg_advisory_xact_lock` 的時間。等鎖 N 秒就把
+    /// 失敗時刻回填 N 秒，那筆紀錄提早 N 秒離開視窗，攻擊者提早拿回失敗額度 →
+    /// 視窗內的實際失敗次數可超過 `TWO_FA_LOCKOUT_MAX_FAILURES`。
     async fn record_2fa_failure(
         mut tx: Transaction<'_, Postgres>,
         user_id: Uuid,
@@ -421,7 +433,7 @@ impl AuthService {
     ) -> Result<()> {
         sqlx::query(
             r#"INSERT INTO login_events (id, user_id, email, event_type, ip_address, created_at)
-               VALUES ($1, $2, $3, '2fa_failure', $4::INET, NOW())"#,
+               VALUES ($1, $2, $3, '2fa_failure', $4::INET, statement_timestamp())"#,
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
