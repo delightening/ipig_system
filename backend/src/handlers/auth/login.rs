@@ -11,6 +11,7 @@ use crate::error::ErrorResponse;
 use crate::{
     middleware::{extract_real_ip_with_trust, ActorContext, CurrentUser},
     models::{
+        audit_diff::{AuditRedact, DataDiff},
         LoginRequest, LoginResponse, TwoFactorRequiredResponse, UpdateUserRequest, UserResponse,
     },
     services::{
@@ -183,6 +184,19 @@ pub async fn login(
     login_response_with_cookies(&response, &state.config)
 }
 
+/// 模擬登入期間登出時，寫進稽核 `after_data` 的註記。
+///
+/// actor 記管理員本人（見 [`logout`]），模擬關係靠這份註記保留：`note` 給人看，
+/// `impersonated_user_id` 供查詢（`after_data->>'impersonated_user_id'`）。
+/// 兩者都隨 after_data 進 HMAC 鏈，竄改驗得出來。
+#[derive(serde::Serialize)]
+struct ImpersonationLogoutNote<'a> {
+    note: &'a str,
+    impersonated_user_id: uuid::Uuid,
+}
+
+impl AuditRedact for ImpersonationLogoutNote<'_> {}
+
 /// 登出
 #[utoipa::path(
     post,
@@ -245,16 +259,41 @@ pub async fn logout(
     {
         let ip = extract_real_ip_with_trust(&headers, &addr, state.config.trust_proxy_headers);
         let ua = headers.get("user-agent").and_then(|v| v.to_str().ok());
-        let actor = ActorContext::User(current_user.clone());
+        // actor 一律是真正按下登出的人（使用者 2026-12-09 裁定）：模擬期間登出
+        // 結束的是管理員本人的 session，故 actor 記管理員，模擬關係改由下面的
+        // 註記承載。
+        //
+        // impersonated_by 刻意留空：該欄位的定義是「actor_user_id 是被誰模擬的」
+        // （002_schema.sql `COMMENT ON COLUMN ... impersonated_by_user_id`），
+        // actor 已是管理員本人時沒有這層關係，填上去會變成「自己模擬自己」。
+        let actor = ActorContext::User(CurrentUser {
+            id: logout_user_id,
+            email: logout_email.clone(),
+            roles: vec![],
+            permissions: vec![],
+            jti: String::new(),
+            exp: 0,
+            impersonated_by: None,
+        });
+        // 模擬期間登出才帶註記；一般登出沒有 after_data。
+        let note = current_user
+            .impersonated_by
+            .map(|_| format!("模擬 {} 期間登出", current_user.email));
+        let data_diff = note.as_deref().map(|note| {
+            DataDiff::create_only(&ImpersonationLogoutNote {
+                note,
+                impersonated_user_id: current_user.id,
+            })
+        });
         AuditService::log_activity_oneshot(
             &state.db,
             &actor,
             ActivityLogEntry {
                 event_category: "SECURITY",
                 event_type: "LOGOUT",
-                // entity 是被登出的帳號；actor 依 SEC-11 慣例（模擬中記被模擬者 + impersonated_by）。
+                // entity 是被登出的帳號（模擬期間＝管理員本人）。
                 entity: Some(AuditEntity::new("user", logout_user_id, &logout_email)),
-                data_diff: None,
+                data_diff,
                 request_context: Some(RequestContext {
                     ip_address: Some(&ip),
                     user_agent: ua,

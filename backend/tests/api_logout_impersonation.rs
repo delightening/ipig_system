@@ -2,6 +2,9 @@
 //!
 //! 模擬登入期間登出時，結束的應是管理員本人的 session 與 refresh token；
 //! 被模擬者自己的 session 與 refresh token 不受影響。一般登出的行為不變。
+//!
+//! 稽核紀錄的操作者（`actor_user_id`）記管理員本人，模擬關係改記在 `after_data`
+//! 的註記裡（使用者 2026-12-09 裁定）。
 
 mod common;
 
@@ -132,13 +135,27 @@ async fn logout_event_count_since(
     .expect("count logout events")
 }
 
-/// 回傳 `since` 之後 LOGOUT 稽核列的 (entity_id, impersonated_by_user_id)。
+/// LOGOUT 稽核列中與「誰登出、是否在模擬期間」有關的欄位。
+#[derive(Debug, PartialEq, sqlx::FromRow)]
+struct LogoutAuditRow {
+    actor_user_id: Option<Uuid>,
+    entity_id: Option<Uuid>,
+    impersonated_by_user_id: Option<Uuid>,
+    /// 模擬期間登出才有的註記（取自 `after_data`）；一般登出為 None。
+    impersonated_user_id: Option<String>,
+    note: Option<String>,
+}
+
+/// 回傳 `since` 之後的 LOGOUT 稽核列。
 async fn logout_audit_rows_since(
     app: &common::TestApp,
     since: chrono::DateTime<chrono::Utc>,
-) -> Vec<(Option<Uuid>, Option<Uuid>)> {
+) -> Vec<LogoutAuditRow> {
     sqlx::query_as(
-        "SELECT entity_id, impersonated_by_user_id FROM user_activity_logs \
+        "SELECT actor_user_id, entity_id, impersonated_by_user_id, \
+                after_data->>'impersonated_user_id' AS impersonated_user_id, \
+                after_data->>'note' AS note \
+         FROM user_activity_logs \
          WHERE event_type = 'LOGOUT' AND created_at >= $1 ORDER BY created_at",
     )
     .bind(since)
@@ -228,10 +245,33 @@ async fn logout_during_impersonation_ends_admin_session_and_keeps_target_session
         0,
         "no logout event is recorded for the impersonated user"
     );
+    let rows = logout_audit_rows_since(&app, since).await;
+    assert_eq!(rows.len(), 1, "exactly one LOGOUT audit row");
+    let row = &rows[0];
     assert_eq!(
-        logout_audit_rows_since(&app, since).await,
-        vec![(Some(admin.user_id), Some(admin.user_id))],
-        "LOGOUT audit names the admin's account and keeps the impersonation marker"
+        row.actor_user_id,
+        Some(admin.user_id),
+        "LOGOUT audit actor is the administrator, not the impersonated user"
+    );
+    assert_eq!(
+        row.entity_id,
+        Some(admin.user_id),
+        "entity is the account that was logged out"
+    );
+    assert_eq!(
+        row.impersonated_by_user_id, None,
+        "actor is already the real operator, so no SEC-11 marker applies"
+    );
+    let target_id = target.user_id.to_string();
+    assert_eq!(
+        row.impersonated_user_id.as_deref(),
+        Some(target_id.as_str()),
+        "the note keeps the impersonated user's id"
+    );
+    let note = row.note.as_deref().unwrap_or_default();
+    assert!(
+        note.contains(&target_email),
+        "the note must name the impersonated user, got {note:?}"
     );
 }
 
@@ -263,6 +303,12 @@ async fn logout_without_impersonation_ends_only_own_session() {
     );
     assert_eq!(
         logout_audit_rows_since(&app, since).await,
-        vec![(Some(admin.user_id), None)]
+        vec![LogoutAuditRow {
+            actor_user_id: Some(admin.user_id),
+            entity_id: Some(admin.user_id),
+            impersonated_by_user_id: None,
+            impersonated_user_id: None,
+            note: None,
+        }]
     );
 }
