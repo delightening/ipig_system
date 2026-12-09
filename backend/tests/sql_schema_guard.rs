@@ -16,13 +16,19 @@
 //!
 //! ## 範圍與限制（best-effort 守衛，不是完整保證）
 //!
-//! - 掃描範圍：`backend/src/` 的生產程式碼。內嵌單元測試模組（`#[cfg(test)] mod xxx {`）之後的
-//!   區段、以及整檔測試檔（`tests.rs` 或 `tests/` 目錄下）略過；掛在 `fn` / `impl` 上的
-//!   `#[cfg(test)]` 不會截斷，判斷邏輯見 `common/cfg_test_scan.rs`。
+//! - 掃描範圍：`backend/src/` 的生產程式碼。內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）
+//!   **那幾行**、以及整檔測試檔（`tests.rs` 或 `tests/` 目錄下）略過；模組**後面**的生產碼照掃，
+//!   掛在 `fn` / `impl` 上的 `#[cfg(test)]` 也不略過，判斷邏輯見 `common/cfg_test_scan.rs`。
+//! - 檔案與 migration 的列舉錯誤一律讓測試失敗，不靜默略過（見 `common/fs_scan.rs`）：
+//!   部分掃描下回報全綠，比沒有守衛更糟。
 //! - migrations 依檔名順序套用：`CREATE` 加入 relation；`DROP TABLE|VIEW` 與
-//!   `ALTER TABLE ... RENAME TO` 的舊名會被移除。
+//!   `ALTER TABLE ... RENAME TO` 的舊名會被移除；`ALTER TABLE IF EXISTS` 的 rename
+//!   只在來源確實存在時才改名（PostgreSQL 在來源不存在時整段跳過）。
 //! - 不涵蓋：動態表名（`FROM {}` / `INTO {}`）、`QueryBuilder::push` 的續段、`concat!` 拼出的
 //!   SQL、單獨成一個字串字面值的 `DELETE FROM `、逗號 join 的第二張表、`DELETE ... USING`。
+//! - 已知限制（CodeRabbit 於 #308 指出，刻意不修）：relation 一律只記**未限定的名字**，
+//!   `a.foo` 與 `b.foo` 視為同一張表，跨 schema 同名表分不開；`users` 欄位的未限定判定
+//!   在多表查詢與投影別名上也有豁免，各自標在程式碼旁。
 
 use std::collections::HashSet;
 use std::fs;
@@ -30,6 +36,8 @@ use std::path::{Path, PathBuf};
 
 #[path = "common/cfg_test_scan.rs"]
 mod cfg_test_scan;
+#[path = "common/fs_scan.rs"]
+mod fs_scan;
 
 /// 系統內建／非 migration 建立但合法的 relation（含 pg catalog 與 sqlx 內部表）。
 const BUILTIN_RELATIONS: &[&str] = &[
@@ -108,18 +116,11 @@ struct MigrationSchema {
     users_columns: HashSet<String>,
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
+/// `backend/src/` 下所有 `.rs` 檔；列舉失敗就讓測試失敗（見 `fs_scan` 的說明）。
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    fs_scan::collect_rust_files(dir, &mut out).unwrap_or_else(|e| panic!("{e}"));
+    out
 }
 
 /// 剝除 SQL 註解（`-- ...` 與可巢狀的 `/* ... */`），保留單引號字串原樣。
@@ -295,11 +296,13 @@ fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
         schema.relations.insert((*b).to_string());
     }
 
-    let mut files: Vec<PathBuf> = fs::read_dir(migrations_dir)
-        .expect("讀取 backend/migrations 失敗")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("sql"))
+    // 先把 entries **可失敗地**收齊，再排序套用。原本是 `read_dir(...).flatten()`：
+    // 逐筆錯誤被吞掉，漏掉的 migration 若 `DROP` 了某張表，守衛會誤留該表，
+    // 於是引用已刪除表的過期查詢被放行（CodeRabbit 於 #308 指出）。
+    let mut files: Vec<PathBuf> = fs_scan::read_dir_paths(migrations_dir)
+        .unwrap_or_else(|e| panic!("{e}"))
+        .into_iter()
+        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql") && p.is_file())
         .collect();
     files.sort();
     assert!(!files.is_empty(), "backend/migrations 找不到任何 .sql 檔");
@@ -342,6 +345,7 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                             j += 3;
                         }
                         if let Some((_sch, name, next)) = read_qualified_ident(&tokens, j) {
+                            // 已知限制（#308，不修）：只記未限定的名字，`a.foo` 與 `b.foo` 同名互通。
                             schema.relations.insert(name.to_string());
                             if kind == Some("table")
                                 && name == "users"
@@ -385,9 +389,10 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                 }
                 "alter" if tokens.get(i + 1).map(String::as_str) == Some("table") => {
                     let mut j = i + 2;
-                    if tokens.get(j).map(String::as_str) == Some("if")
-                        && tokens.get(j + 1).map(String::as_str) == Some("exists")
-                    {
+                    // `IF EXISTS` 讓整段 ALTER 變成條件式：來源不存在時 PostgreSQL 直接跳過。
+                    let conditional = tokens.get(j).map(String::as_str) == Some("if")
+                        && tokens.get(j + 1).map(String::as_str) == Some("exists");
+                    if conditional {
                         j += 2;
                     }
                     if tokens.get(j).map(String::as_str) == Some("only") {
@@ -401,8 +406,13 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                             if let Some((_s, new_name, after)) =
                                 read_qualified_ident(&tokens, next + 2)
                             {
-                                schema.relations.remove(tbl);
-                                schema.relations.insert(new_name.to_string());
+                                // `ALTER TABLE IF EXISTS old RENAME TO new`：old 不存在時整段
+                                // 不執行，資料庫裡**不會**有 new。守衛若無條件插入 new，
+                                // 之後 `SELECT * FROM new` 就被放行（CodeRabbit 於 #308 指出）。
+                                if !conditional || schema.relations.contains(tbl) {
+                                    schema.relations.remove(tbl);
+                                    schema.relations.insert(new_name.to_string());
+                                }
                                 i = after;
                                 continue;
                             }
@@ -972,10 +982,14 @@ fn check_nonexistent_users_columns(tokens: &[String], file_ctes: &HashSet<String
     // 2. 未限定寫法：`SELECT is_admin FROM users` / `SELECT id, is_admin FROM users` /
     //    `SELECT email FROM users WHERE role = 'ADMIN'`
     //    排除別名定義 `AS is_admin` / `AS role`（及由同查詢 CTE 定義 `AS is_admin` 後於外層取用的情況）。
+    // 已知限制（#308，不修）：多表查詢時未限定的 `role` 不判定——它可能屬於 JOIN 進來的
+    // 其他表（`roles.role`），在這裡分不出歸屬，寧可漏報也不誤報。
     let only_users_table = referenced.iter().all(|r| r == "users");
     let defines_is_admin_alias = tokens
         .windows(2)
         .any(|w| w[0] == "as" && w[1] == "is_admin");
+    // 已知限制（#308，不修）：整條查詢只要有一個 `AS role` 投影別名，該查詢所有未限定的
+    // `role` 都一併豁免（含 `WHERE role = …`）；別名與取用處的範圍沒有分開追。
     let defines_role_alias = tokens.windows(2).any(|w| w[0] == "as" && w[1] == "role");
     for (idx, tok) in tokens.iter().enumerate() {
         let prev = idx
@@ -996,22 +1010,36 @@ fn check_nonexistent_users_columns(tokens: &[String], file_ctes: &HashSet<String
     violations
 }
 
-/// 截斷內嵌單元測試模組（`#[cfg(test)] mod xxx {`）之後的區段，避免 SQL parser 單元測試裡的
-/// `INSERT INTO foo` 假陽性。掛在 `fn` / `impl` / `const` 上的 `#[cfg(test)]` 不截斷，
-/// 見 [`cfg_test_scan`]。
-fn production_prefix(src: &str) -> &str {
+/// 把內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）**佔用的那幾行**換成空行，避免
+/// SQL parser 單元測試裡的 `INSERT INTO foo` 假陽性。掛在 `fn` / `impl` / `const` 上的
+/// `#[cfg(test)]` 不略過，見 [`cfg_test_scan`]。
+///
+/// ⚠️ 原本是「截斷模組起點之後的全部內容」。測試模組不必擺在檔尾，正式函式寫在它
+/// **後面**時那整段生產 SQL 一行都不掃，而守衛照樣全綠（CodeRabbit 於 #308 指出）。
+///
+/// 換成空行而不是刪行：行號要跟原始碼對齊，違規訊息才指得到正確的行。
+fn production_source(src: &str) -> String {
     let lines: Vec<&str> = src.split_inclusive('\n').collect();
-    let end = cfg_test_scan::production_end_line(&lines);
-    let offset: usize = lines[..end].iter().map(|l| l.len()).sum();
-    &src[..offset]
+    let test_spans = cfg_test_scan::test_mod_spans(&lines);
+    let mut out = String::with_capacity(src.len());
+    for (i, line) in lines.iter().enumerate() {
+        if test_spans.iter().any(|span| span.contains(&i)) {
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 fn scan_source(rel: &str, src: &str, schema: &MigrationSchema) -> (Vec<String>, Vec<String>) {
     if cfg_test_scan::is_test_only_file(rel) {
         return (Vec::new(), Vec::new());
     }
-    let prod = production_prefix(src);
-    let literals: Vec<(usize, Vec<String>)> = extract_rust_string_literals(prod)
+    let prod = production_source(src);
+    let literals: Vec<(usize, Vec<String>)> = extract_rust_string_literals(&prod)
         .into_iter()
         .map(|lit| (lit.line, tokenize_sql(&lit.value)))
         .collect();
@@ -1056,8 +1084,7 @@ fn all_sql_relations_in_src_exist_in_migrations() {
         "migrations 解析異常：未找到基礎資料表 users / user_roles"
     );
 
-    let mut files = Vec::new();
-    rust_files(&root.join("src"), &mut files);
+    let files = rust_files(&root.join("src"));
     assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
 
     let mut missing = Vec::new();
@@ -1090,8 +1117,8 @@ fn no_nonexistent_users_role_or_is_admin_column_in_src() {
         "若未來真的在 users 表新增了 is_admin 或 role 欄位，請同步更新本守衛"
     );
 
-    let mut files = Vec::new();
-    rust_files(&root.join("src"), &mut files);
+    let files = rust_files(&root.join("src"));
+    assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
 
     let mut bad = Vec::new();
     for path in &files {
@@ -1318,4 +1345,100 @@ fn rename_table_removes_old_name_from_schema() {
     let src = r#"let _ = sqlx::query("SELECT id FROM before_name");"#;
     let (missing, _) = scan_source("x.rs", src, &schema);
     assert_eq!(missing.len(), 1, "引用舊名應被攔截：{missing:?}");
+}
+
+#[test]
+fn conditional_rename_of_missing_source_does_not_create_the_target() {
+    // `ALTER TABLE IF EXISTS old RENAME TO new`：old 不存在時 PostgreSQL 整段跳過，
+    // 資料庫裡不會有 new。守衛若無條件插入 new，之後引用 new 的查詢就被放行。
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(
+        &mut schema,
+        "CREATE TABLE keep_c (id UUID);\n\
+         ALTER TABLE IF EXISTS never_created RENAME TO phantom_target;",
+    );
+    assert!(
+        !schema.relations.contains("phantom_target"),
+        "來源不存在的條件式 rename 不該建出目的地：{:?}",
+        schema.relations
+    );
+
+    let src = r#"let _ = sqlx::query("SELECT * FROM phantom_target");"#;
+    let (missing, _) = scan_source("x.rs", src, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "引用從未存在的 rename 目的地應被攔截：{missing:?}"
+    );
+}
+
+#[test]
+fn conditional_rename_of_existing_source_still_renames() {
+    // 對照組：來源存在時 `IF EXISTS` 的 rename 照常生效（舊名移除、新名加入）。
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(
+        &mut schema,
+        "CREATE TABLE real_source (id UUID);\n\
+         ALTER TABLE IF EXISTS real_source RENAME TO real_target;",
+    );
+    assert!(
+        !schema.relations.contains("real_source"),
+        "舊名應移除：{:?}",
+        schema.relations
+    );
+    assert!(
+        schema.relations.contains("real_target"),
+        "新名應加入：{:?}",
+        schema.relations
+    );
+
+    let (missing, _) = scan_source(
+        "x.rs",
+        r#"let _ = sqlx::query("SELECT id FROM real_target");"#,
+        &schema,
+    );
+    assert!(missing.is_empty(), "改名後的新名應放行：{missing:?}");
+}
+
+#[test]
+fn production_sql_after_inline_test_module_is_still_scanned() {
+    // 測試模組不必擺在檔尾。舊版把模組起點當成生產碼終點，於是模組**之後**的
+    // 生產 SQL 一行都不掃，而守衛照樣全綠（CodeRabbit 於 #308 指出）。
+    let schema = load_repo_schema();
+    let src = r###"
+        pub fn before_tests() {
+            let _ = sqlx::query("SELECT id FROM users WHERE id = $1");
+        }
+
+        #[cfg(test)]
+        mod tests {
+            fn fixture() -> &'static str {
+                "INSERT INTO table_only_used_by_unit_tests (id) VALUES (1)"
+            }
+
+            #[test]
+            fn braces_in_fixture_do_not_end_the_module() {
+                let _ = "a } b { c";
+            }
+        }
+
+        pub fn after_tests() {
+            let _ = sqlx::query("SELECT id FROM table_after_the_test_module WHERE id = $1");
+        }
+    "###;
+    let (missing, _) = scan_source("repo.rs", src, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "模組內的 fixture 要略過，模組之後的生產 SQL 要抓到：{missing:?}"
+    );
+    assert!(
+        missing[0].contains("table_after_the_test_module"),
+        "命中的應是測試模組之後那一行：{missing:?}"
+    );
+    // 行號要對齊原始碼（換空行而非刪行）：`after_tests` 的查詢在第 19 行。
+    assert!(
+        missing[0].contains("repo.rs:19"),
+        "違規訊息的行號應與原始碼對齊：{missing:?}"
+    );
 }
