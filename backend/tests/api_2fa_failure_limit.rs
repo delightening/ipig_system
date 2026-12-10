@@ -103,6 +103,41 @@ async fn failure_count(app: &TestApp, user_id: Uuid) -> i64 {
     .expect("count 2fa failures")
 }
 
+/// 等到「被 `blocker_pid` 這條連線（直接或間接）卡住」的 session 數達到 `want`，回傳實際數字。
+///
+/// 只數這條鎖持有者造成的等待鏈：用 `pg_blocking_pids` 一層層往外追，所以同一顆測試庫裡
+/// 其他 test binary 的等待者算不進來。先前的寫法數的是「本資料庫所有 `wait_event = 'advisory'`
+/// 的等待者」，不相干的等待者會讓這裡提早放鎖：並行測試的兩個請求因此可能根本沒重疊，
+/// 時間戳測試則可能在受測請求的交易還沒開始前就放鎖——那一刻起 `NOW()` 的錯誤實作也會
+/// 蓋出晚於放鎖時刻的 `created_at`，測試照樣綠。
+///
+/// `UNION`（非 `UNION ALL`）負責去重，等待圖萬一成環也會收斂。
+async fn wait_for_sessions_blocked_by(app: &TestApp, blocker_pid: i32, want: i64) -> i64 {
+    let mut blocked = 0_i64;
+    for _ in 0..300 {
+        blocked = sqlx::query_scalar(
+            "WITH RECURSIVE chain(pid) AS ( \
+                 SELECT $1::int \
+               UNION \
+                 SELECT a.pid FROM pg_stat_activity a JOIN chain c \
+                      ON c.pid = ANY (pg_blocking_pids(a.pid)) \
+                  WHERE a.datname = current_database() \
+                    AND a.wait_event_type = 'Lock' \
+             ) \
+             SELECT COUNT(*) FROM chain WHERE pid <> $1::int",
+        )
+        .bind(blocker_pid)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("query blocked session chain");
+        if blocked >= want {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    blocked
+}
+
 async fn totp_enabled(app: &TestApp, user_id: Uuid) -> bool {
     sqlx::query_scalar("SELECT totp_enabled FROM users WHERE id = $1")
         .bind(user_id)
@@ -175,28 +210,19 @@ async fn concurrent_2fa_login_failures_cannot_exceed_limit() {
         .execute(&mut *lock_tx)
         .await
         .expect("lock login_events");
+    // 等待鏈的根：只數「被這條連線卡住」的 session，排除同一顆測試庫裡其他測試的等待者。
+    let lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock_tx)
+        .await
+        .expect("lock tx backend pid");
 
     let release = async {
-        let mut blocked = 0_i64;
-        for _ in 0..300 {
-            blocked = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() \
-                   AND wait_event_type = 'Lock' \
-                   AND pid <> pg_backend_pid() \
-                   AND (query LIKE '%2fa_failure%' OR wait_event = 'advisory')",
-            )
-            .fetch_one(&app.db_pool)
-            .await
-            .expect("query pg_stat_activity");
-            if blocked >= 2 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        // 預期的等待鏈恰好兩層：一個請求卡在寫 `2fa_failure`（被本測試的 SHARE 鎖擋住），
+        // 另一個卡在等前者釋放的 2FA 嘗試鎖（被前者擋住）。
+        let blocked = wait_for_sessions_blocked_by(&app, lock_pid, 2).await;
         // 先放鎖再斷言：斷言失敗時也不要讓兩個請求永遠卡著。
         lock_tx.commit().await.expect("release login_events lock");
-        assert_eq!(blocked, 2, "兩個請求都應卡住後才放鎖");
+        assert_eq!(blocked, 2, "兩個請求都應卡在本測試的鎖鏈上後才放鎖");
     };
 
     let (a, b, ()) = tokio::join!(
@@ -243,25 +269,16 @@ async fn failure_timestamp_is_not_backdated_to_before_the_lock_wait() {
         .execute(&mut *lock_tx)
         .await
         .expect("acquire 2fa attempt lock");
+    // 等待鏈的根：這條連線只持有上面那把嘗試鎖，所以「被它卡住」就等於「卡在這把鎖上」。
+    let lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock_tx)
+        .await
+        .expect("lock tx backend pid");
 
     let release = async {
-        // 等到請求真的卡在 advisory lock 上，紅綠才有分辨力：
+        // 等到請求真的卡在**本測試這把**嘗試鎖上，紅綠才有分辨力：
         // 卡住代表它的交易已開始，放鎖時刻必晚於它的交易開始時刻。
-        let mut waiting = 0_i64;
-        for _ in 0..200 {
-            waiting = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM pg_locks \
-                 WHERE locktype = 'advisory' AND NOT granted \
-                   AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
-            )
-            .fetch_one(&app.db_pool)
-            .await
-            .expect("query pg_locks");
-            if waiting >= 1 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        let waiting = wait_for_sessions_blocked_by(&app, lock_pid, 1).await;
         // 放鎖時刻取自 DB 時鐘（`clock_timestamp()` 不受交易開始時間影響），
         // 與 `created_at` 同一個時鐘才可比。
         let released_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
@@ -270,7 +287,10 @@ async fn failure_timestamp_is_not_backdated_to_before_the_lock_wait() {
             .expect("read db clock");
         // 先放鎖再斷言：斷言失敗時也不要讓請求永遠卡著。
         lock_tx.commit().await.expect("release 2fa attempt lock");
-        assert!(waiting >= 1, "請求應先卡在 2FA 嘗試鎖上，才有等鎖時間可言");
+        assert!(
+            waiting >= 1,
+            "請求應先卡在本測試這把 2FA 嘗試鎖上，才有等鎖時間可言"
+        );
         released_at
     };
 

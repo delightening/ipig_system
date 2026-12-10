@@ -79,6 +79,40 @@ async fn verify_2fa(app: &TestApp, temp_token: &str, code: &str) -> u16 {
         .as_u16()
 }
 
+/// 等到「被 `blocker_pid` 這條連線（直接或間接）卡住」的 session 數達到 `want`，回傳實際數字。
+///
+/// 只數這條鎖持有者造成的等待鏈：用 `pg_blocking_pids` 一層層往外追，所以同一顆測試庫裡
+/// 其他 test binary 的等待者算不進來。先前的寫法數的是「本資料庫所有 `wait_event = 'advisory'`
+/// 或正在跑那條 UPDATE 的等待者」，不相干的等待者會讓這裡提早放鎖，兩個請求因此沒有真的
+/// 重疊，後面「恰一次成功」的斷言就連序列執行也能通過，證明不了序列化。
+///
+/// `UNION`（非 `UNION ALL`）負責去重，等待圖萬一成環也會收斂。
+async fn wait_for_sessions_blocked_by(app: &TestApp, blocker_pid: i32, want: i64) -> i64 {
+    let mut blocked = 0_i64;
+    for _ in 0..300 {
+        blocked = sqlx::query_scalar(
+            "WITH RECURSIVE chain(pid) AS ( \
+                 SELECT $1::int \
+               UNION \
+                 SELECT a.pid FROM pg_stat_activity a JOIN chain c \
+                      ON c.pid = ANY (pg_blocking_pids(a.pid)) \
+                  WHERE a.datname = current_database() \
+                    AND a.wait_event_type = 'Lock' \
+             ) \
+             SELECT COUNT(*) FROM chain WHERE pid <> $1::int",
+        )
+        .bind(blocker_pid)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("query blocked session chain");
+        if blocked >= want {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    blocked
+}
+
 async fn stored_codes(app: &TestApp, user_id: Uuid) -> Vec<String> {
     sqlx::query_scalar("SELECT totp_backup_codes FROM users WHERE id = $1")
         .bind(user_id)
@@ -104,29 +138,19 @@ async fn same_backup_code_used_concurrently_succeeds_at_most_once() {
         .fetch_one(&mut *lock_tx)
         .await
         .expect("lock user row");
+    // 等待鏈的根：只數「被這條連線卡住」的 session，排除同一顆測試庫裡其他測試的等待者。
+    let lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock_tx)
+        .await
+        .expect("lock tx backend pid");
 
     let release = async {
-        let mut blocked = 0_i64;
-        for _ in 0..300 {
-            blocked = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM pg_stat_activity \
-                 WHERE datname = current_database() \
-                   AND wait_event_type = 'Lock' \
-                   AND pid <> pg_backend_pid() \
-                   AND (query LIKE 'UPDATE users SET totp_backup_codes%' \
-                        OR wait_event = 'advisory')",
-            )
-            .fetch_one(&app.db_pool)
-            .await
-            .expect("query pg_stat_activity");
-            if blocked >= 2 {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
+        // 預期的等待鏈恰好兩層：一個請求卡在「消耗備用碼的 UPDATE」（被本測試的
+        // FOR UPDATE 擋住），另一個卡在等前者釋放的 2FA 嘗試鎖（被前者擋住）。
+        let blocked = wait_for_sessions_blocked_by(&app, lock_pid, 2).await;
         // 先放鎖再斷言：斷言失敗時也不要讓兩個請求永遠卡著。
         lock_tx.commit().await.expect("release user row lock");
-        assert_eq!(blocked, 2, "兩個請求都應卡住後才放鎖");
+        assert_eq!(blocked, 2, "兩個請求都應卡在本測試的鎖鏈上後才放鎖");
     };
 
     let (a, b, ()) = tokio::join!(

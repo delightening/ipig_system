@@ -331,6 +331,7 @@ impl AuthService {
             Err(_) => None,
         };
         let mut consumed_totp_step: Option<i64> = None;
+        let mut consumed_backup_code_remaining: Option<usize> = None;
         let verified = match totp_step {
             Some(step) => {
                 let step = step as i64;
@@ -342,7 +343,10 @@ impl AuthService {
                 !replayed
             }
             None => {
-                Self::consume_backup_code(&mut tx, user_id, &user.totp_backup_codes, code).await?
+                consumed_backup_code_remaining =
+                    Self::consume_backup_code(&mut tx, user_id, &user.totp_backup_codes, code)
+                        .await?;
+                consumed_backup_code_remaining.is_some()
             }
         };
 
@@ -376,6 +380,17 @@ impl AuthService {
         }
 
         tx.commit().await?;
+
+        // 備用碼「已使用」日誌只能寫在 commit 成功之後：消耗備用碼是這個交易內的一次
+        // UPDATE，上面任何一步（last-login UPDATE、commit 本身）失敗都會回滾、把備用碼
+        // 原封不動還原，先寫日誌就會留下一筆「已使用」卻其實還能用的碼。
+        if let Some(remaining) = consumed_backup_code_remaining {
+            tracing::info!(
+                "[2FA] User {} used backup code (remaining: {})",
+                user.id,
+                remaining
+            );
+        }
         Ok(user)
     }
 
@@ -515,7 +530,12 @@ impl AuthService {
     }
 
     /// 驗證並消耗一次性備用碼（2FA 登入用，在呼叫端交易內執行）。
-    /// 回傳 `true` 表示比對成功且已消耗；`false` 表示不符或已被用掉。DB 錯誤照常回錯。
+    /// 回傳 `Some(剩餘碼數)` 表示比對成功且已消耗；`None` 表示不符或已被用掉。
+    /// DB 錯誤照常回錯。
+    ///
+    /// **不在這裡寫「已使用」日誌**：消耗只是呼叫端交易內的一次 UPDATE，交易回滾時
+    /// 備用碼會原封不動還原。日誌由呼叫端在 `tx.commit()` 成功之後才寫，剩餘碼數就是
+    /// 這裡的回傳值。
     ///
     /// disable_totp 不走這裡：它用 `find_matching_backup_code` 純比對，再於同交易內把
     /// `totp_backup_codes` 整欄設為 NULL。
@@ -524,12 +544,12 @@ impl AuthService {
         user_id: Uuid,
         stored_codes: &Option<Vec<String>>,
         code: &str,
-    ) -> Result<bool> {
+    ) -> Result<Option<usize>> {
         let Some(codes) = stored_codes.as_ref() else {
-            return Ok(false);
+            return Ok(None);
         };
         let Some(i) = Self::find_matching_backup_code(stored_codes, code) else {
-            return Ok(false);
+            return Ok(None);
         };
 
         // 原子消耗：以「比對到的那筆儲存值」為鍵，單一 UPDATE 同時完成「確認還在」與「移除」，
@@ -544,14 +564,9 @@ impl AuthService {
         .execute(conn)
         .await?;
         if result.rows_affected() == 0 {
-            return Ok(false);
+            return Ok(None);
         }
-        tracing::info!(
-            "[2FA] User {} used backup code (remaining: {})",
-            user_id,
-            codes.len().saturating_sub(1)
-        );
-        Ok(true)
+        Ok(Some(codes.len().saturating_sub(1)))
     }
 
     /// M5: 使用 Argon2id 加鹽雜湊備用碼（防止預算彩虹表）
