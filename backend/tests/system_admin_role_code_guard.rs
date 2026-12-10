@@ -70,6 +70,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[path = "common/cfg_test_scan.rs"]
@@ -569,24 +570,96 @@ fn count_fallbacks_in(code: &str) -> usize {
         + code.matches(".is_admin()").count()
 }
 
+/// [`scan_files`] 在真實原始碼上用的讀檔器。
+///
+/// 包一層是因為 `fs::read_to_string` 對路徑型別是泛型的，直接當 `Fn(&Path)` 傳進去
+/// 推不出 higher-ranked lifetime（`implementation of Fn is not general enough`）。
+fn read_source(path: &Path) -> io::Result<String> {
+    fs::read_to_string(path)
+}
+
+/// 逐檔掃一份清單：讀內容、算違規、累加。**任何一檔讀不到就整個失敗**，訊息帶該檔路徑。
+///
+/// ⚠️ 本函式存在的理由是一個缺口：兩支守衛的掃描迴圈各寫一份，
+/// 其中 `no_system_admin_comparison_without_legacy_fallback` 的那份是
+/// `let Ok(text) = fs::read_to_string(path) else { continue; };`
+/// ——讀不到的檔案**靜默跳過**，而 `!files.is_empty()` 檢查靠其他檔就過了，
+/// 於是守衛在部分掃描下回報全綠。這跟 `common/fs_scan.rs` 修掉的列舉層是同一個形狀：
+/// 守衛分不出「沒看到」與「看過了沒問題」。另一份（大寫 ADMIN）本來就 panic，
+/// 兩種拼法併存正是這次漂移的來源，所以把迴圈收成這一份共用的。
+///
+/// 讀檔動作由 `read` 注入而不是直接呼叫 [`fs::read_to_string`]，是為了可測：
+/// 不必在測試裡動檔案權限（Windows 上也動不了）就能注入「這一檔讀不到」。
+/// 同理由見 `common/fs_scan.rs` 的 `collect_paths` 為什麼吃 iterator。
+fn scan_files<R, V>(
+    root: &Path,
+    files: &[PathBuf],
+    read: R,
+    violations_of: V,
+) -> Result<Vec<String>, String>
+where
+    R: Fn(&Path) -> io::Result<String>,
+    V: Fn(&str, &str) -> Vec<String>,
+{
+    let mut offenders: Vec<String> = Vec::new();
+    for path in files {
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = read(path)
+            .map_err(|e| format!("讀取 {} 失敗，守衛無法確認該檔：{e}", path.display()))?;
+        offenders.extend(violations_of(&rel, &text));
+    }
+    Ok(offenders)
+}
+
+#[test]
+fn unreadable_source_file_fails_the_scan_instead_of_being_skipped() {
+    let root = Path::new("backend");
+    let files = [
+        root.join("src/a.rs"),
+        root.join("src/unreadable.rs"),
+        root.join("src/b.rs"),
+    ];
+    let reader = |path: &Path| -> io::Result<String> {
+        if path.ends_with("unreadable.rs") {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "boom"))
+        } else {
+            // 乾淨內容：只「提到」常數，不是比對，所以零違規。
+            Ok("use crate::constants::ROLE_SYSTEM_ADMIN;\n".to_string())
+        }
+    };
+
+    // 舊版的 `let Ok(text) = ... else { continue; }` 會回 `Ok([])`＝全綠，
+    // 而實際上三個檔只掃到兩個。
+    let err = scan_files(root, &files, reader, violations)
+        .expect_err("讀不到的檔案必須讓守衛失敗，不能靜默跳過");
+    assert!(
+        err.contains("unreadable.rs"),
+        "錯誤訊息要帶受影響的路徑，否則看不出哪一個檔沒掃到：{err}"
+    );
+
+    // 反面：讀得到時照樣逐檔累加違規——別讓「讀不到就失敗」退化成「什麼都沒掃」。
+    let offenders = scan_files(
+        root,
+        &files[..1],
+        |_| Ok("if code == ROLE_SYSTEM_ADMIN {}\n".to_string()),
+        violations,
+    )
+    .expect("讀得到時不該失敗");
+    assert_eq!(offenders.len(), 1, "{offenders:?}");
+}
+
 #[test]
 fn no_system_admin_comparison_without_legacy_fallback() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let files = rust_files(&root.join("src"));
     assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
 
-    let mut offenders: Vec<String> = Vec::new();
-    for path in &files {
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        offenders.extend(violations(&rel, &text));
-    }
+    let offenders =
+        scan_files(root, &files, read_source, violations).unwrap_or_else(|e| panic!("{e}"));
 
     assert!(
         offenders.is_empty(),
@@ -982,17 +1055,8 @@ fn no_uppercase_admin_role_code_in_production_src() {
     let files = rust_files(&root.join("src"));
     assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
 
-    let mut offenders = Vec::new();
-    for path in &files {
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let text = fs::read_to_string(path)
-            .unwrap_or_else(|e| panic!("讀取 {} 失敗：{e}", path.display()));
-        offenders.extend(uppercase_admin_violations(&rel, &text));
-    }
+    let offenders = scan_files(root, &files, read_source, uppercase_admin_violations)
+        .unwrap_or_else(|e| panic!("{e}"));
 
     assert!(
         offenders.is_empty(),
