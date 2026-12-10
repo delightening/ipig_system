@@ -56,6 +56,7 @@ fn init_logging() {
 /// 載入 Config + 建 pool + 註冊 adapters + signal handlers。
 async fn init_runtime() -> Result<(sqlx::PgPool, Arc<ChannelRegistry>, CancellationToken)> {
     let config = Config::from_env().context("loading config from env")?;
+    erp_backend::startup::ensure_audit_hmac_key(&config)?;
     // pool >= CONCURRENCY + reset_stuck cron + mark_failed tx 同時 — 預留 5 個緩衝
     let pool = PgPoolOptions::new()
         .max_connections(15)

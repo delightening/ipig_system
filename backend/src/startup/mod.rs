@@ -10,6 +10,7 @@
 // - 啟動配置完整性檢查
 // - 伺服器組裝與 Graceful Shutdown
 
+mod audit_key_check;
 mod config_check;
 mod database;
 mod db_self_test;
@@ -20,6 +21,7 @@ mod seed;
 pub mod server;
 mod tracing;
 
+pub use audit_key_check::ensure_audit_hmac_key;
 pub use config_check::log_startup_config_check;
 pub use database::create_database_pool_with_retry;
 pub use db_self_test::run_db_self_test;
