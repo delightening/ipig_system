@@ -234,11 +234,18 @@ impl AuthService {
 
         // 與登入鎖定一致：只計最後一筆解鎖標記之後的失敗。密碼一換，先前對舊密碼的
         // 猜測值即失效，不該再擋住合法使用者的敏感操作；管理員手動解鎖亦同。
+        //
+        // 視窗基準用 statement_timestamp()（本語句開始的時刻）而非 NOW()
+        //（= transaction_timestamp()，交易開始時刻、**不含**上面等鎖的時間）：
+        // 等鎖 N 秒時 NOW() 會讓視窗往前挪 N 秒，算進早該出窗的失敗，鎖定比設計的
+        // STEP_UP_LOCKOUT_WINDOW_MINS 更久。與下面失敗寫入的時間戳同一基準。
+        // 這裡不用 clock_timestamp()（它 volatile、逐列求值，會讓同一次查詢的各列
+        // 用到不同的截止點）；statement_timestamp() 在單一語句內固定。
         let recent_reauth_failures: i64 = sqlx::query_scalar(
             r#"SELECT COUNT(*) FROM login_events
                WHERE user_id = $1
                  AND event_type = 'reauth_failure'
-                 AND created_at > NOW() - make_interval(mins => $2::integer)
+                 AND created_at > statement_timestamp() - make_interval(mins => $2::integer)
                  AND created_at > COALESCE(
                        (SELECT MAX(created_at) FROM login_events
                          WHERE user_id = $1 AND event_type IN ($3, $4)),
@@ -269,9 +276,15 @@ impl AuthService {
         if !Self::verify_password(password, &user.password_hash)? {
             // 失敗事件在同一 advisory-locked tx 內寫入，確保與 count 觀測一致；
             // best-effort 記錄，寫入失敗只告警、不改變「密碼錯誤」的回應。
+            //
+            // created_at 用 statement_timestamp()，**不是 NOW()**（也不能靠欄位預設值，
+            // 它同樣是 now()）：NOW() = transaction_timestamp()，回傳交易開始時刻，
+            // 不含上面等 pg_advisory_xact_lock 的時間。等鎖 N 秒就把失敗時刻回填 N 秒，
+            // 那筆紀錄提早 N 秒離開視窗，攻擊者提早拿回失敗額度 → 視窗內的實際失敗
+            // 次數可超過 STEP_UP_LOCKOUT_MAX_ATTEMPTS。
             if let Err(e) = sqlx::query(
                 r#"INSERT INTO login_events (id, user_id, email, event_type, failure_reason, created_at)
-                   VALUES ($1, $2, $3, 'reauth_failure', $4, NOW())"#,
+                   VALUES ($1, $2, $3, 'reauth_failure', $4, statement_timestamp())"#,
             )
             .bind(Uuid::new_v4())
             .bind(user.id)
