@@ -178,6 +178,14 @@ impl AuthService {
     /// 在現有事務中插入登入失敗事件（極簡版本）
     /// 供帳號鎖定計數的原子性記錄使用，完整的 GeoIP/異常偵測
     /// 由 LoginTracker::log_failure 在 handler 層非同步處理。
+    ///
+    /// `created_at` 用 `statement_timestamp()`，**不是 `NOW()`**（也不能靠欄位預設值，
+    /// 它同樣是 `now()`）：`NOW()` = `transaction_timestamp()`，回傳交易開始時刻，
+    /// 不含 [`Self::validate_credentials`] 等 `pg_advisory_xact_lock` 與跑 Argon2 的時間。
+    /// 等鎖 N 秒就把失敗時刻回填 N 秒，那筆紀錄提早 N 秒離開
+    /// `account_lockout_duration_minutes` 視窗，攻擊者提早拿回失敗額度 → 視窗內的實際
+    /// 失敗次數可超過 `account_lockout_max_attempts`。與 [`Self::count_active_failures`]
+    /// 的視窗基準同一個時間函式。
     async fn insert_failure_event_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         user_id: Option<Uuid>,
@@ -186,7 +194,7 @@ impl AuthService {
     ) -> Result<()> {
         sqlx::query(
             r#"INSERT INTO login_events (id, user_id, email, event_type, ip_address, created_at)
-               VALUES ($1, $2, $3, 'login_failure', $4::INET, NOW())"#,
+               VALUES ($1, $2, $3, 'login_failure', $4::INET, statement_timestamp())"#,
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
