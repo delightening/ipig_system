@@ -126,18 +126,16 @@ impl AuthService {
         user_agent: Option<&str>,
     ) -> Result<LoginResponse> {
         actor.require_user()?;
-        let user =
-            sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1 AND is_active = true")
-                .bind(user_id)
-                .fetch_optional(pool)
-                .await?
-                .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
-
-        if !Self::verify_password(current_password, &user.password_hash)? {
-            return Err(AppError::Validation(
-                "Current password is incorrect".to_string(),
-            ));
-        }
+        // 與其他 step-up 重驗共用 `reauth_failure` 計數與鎖定。密碼錯誤維持 400：
+        // 本端點回 401 會讓前端 refresh 後重送同一組密碼。
+        let user = Self::verify_password_by_id(pool, user_id, current_password)
+            .await
+            .map_err(|e| match e {
+                AppError::Unauthorized => {
+                    AppError::Validation("Current password is incorrect".to_string())
+                }
+                other => other,
+            })?;
 
         Self::validate_password_strength(new_password)?;
         let new_password_hash = Self::hash_password(new_password)?;

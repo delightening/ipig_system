@@ -544,3 +544,28 @@ C/edCMRM78P8eQTBCDUTK1ywSYaszvQZvneiW6gNtWEJndSreEcyyUdVvg==\n\
         .expect("PI role must exist after startup migrations")
     }
 }
+
+/// 在單一交易內暫停 `trg_user_activity_logs_immutable` 執行 `mutate`，完成後立刻重啟並提交。
+///
+/// 模擬「取得資料庫寫入權的攻擊者直接竄改審計表」時使用：
+/// - `DISABLE TRIGGER`、`mutate`、`ENABLE TRIGGER` 綁在同一交易內；若 `mutate` 失敗或 panic，
+///   交易自動回滾，trigger 不會停在停用狀態而污染共用測試資料庫。
+/// - 呼叫方測試（含透過本地 helper 間接呼叫者）**必須**標註 `#[serial]`
+///   （由 `tests/trigger_toggle_guard.rs` 靜態強制）。
+pub async fn with_audit_immutable_trigger_disabled<F, Fut>(pool: &PgPool, mutate: F)
+where
+    F: FnOnce(sqlx::Transaction<'static, sqlx::Postgres>) -> Fut,
+    Fut: std::future::Future<Output = sqlx::Transaction<'static, sqlx::Postgres>>,
+{
+    let mut tx = pool.begin().await.expect("begin trigger-toggle tx");
+    sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
+        .execute(&mut *tx)
+        .await
+        .expect("disable trg_user_activity_logs_immutable");
+    let mut tx = mutate(tx).await;
+    sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
+        .execute(&mut *tx)
+        .await
+        .expect("enable trg_user_activity_logs_immutable");
+    tx.commit().await.expect("commit trigger-toggle tx");
+}

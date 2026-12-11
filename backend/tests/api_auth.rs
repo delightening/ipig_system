@@ -339,6 +339,117 @@ async fn refresh_token_reuse_within_race_window_does_not_revoke_family() {
     );
 }
 
+async fn refresh(app: &common::TestApp, refresh_token: &str) -> (u16, String) {
+    let res = app
+        .client
+        .post(app.url("/api/v1/auth/refresh"))
+        .json(&serde_json::json!({ "refresh_token": refresh_token }))
+        .send()
+        .await
+        .expect("HTTP request failed");
+    let status = res.status().as_u16();
+    let body = res.text().await.expect("read refresh body");
+    (status, body)
+}
+
+/// 同一個 refresh token 並發使用兩次，只能換到一組新 token；
+/// 落敗的請求也不得連帶撤銷勝出者拿到的新 token。
+#[tokio::test]
+#[serial]
+async fn concurrent_refresh_with_same_token_succeeds_only_once() {
+    const PASSWORD: &str = "Refresh$Race1";
+    let app = common::TestApp::spawn().await;
+
+    let email = format!(
+        "refresh-race-{}@test.local",
+        &uuid::Uuid::new_v4().simple().to_string()[..8]
+    );
+    let hash = erp_backend::services::AuthService::hash_password(PASSWORD)
+        .expect("hash password for test user");
+    sqlx::query(
+        "INSERT INTO users (id, email, password_hash, display_name, is_internal, is_active, must_change_password) \
+         VALUES ($1, $2, $3, 'refresh race test', true, true, false)",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(&email)
+    .bind(&hash)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert test user");
+
+    let login_res = app
+        .client
+        .post(app.url("/api/v1/auth/login"))
+        .json(&serde_json::json!({ "email": email, "password": PASSWORD }))
+        .send()
+        .await
+        .expect("HTTP request failed");
+    assert_eq!(login_res.status(), 200);
+    let login_body: serde_json::Value = login_res.json().await.expect("login body");
+    let t1 = login_body["refresh_token"]
+        .as_str()
+        .expect("T1")
+        .to_string();
+
+    // 確定性重疊：測試先持有 T1 那一列的鎖（純 SELECT 不受影響，兩個請求都會讀到有效的 T1），
+    // 等兩條撤銷 T1 的 UPDATE 都卡在鎖上才放鎖。
+    let mut lock_tx = app.db_pool.begin().await.expect("begin lock tx");
+    sqlx::query(
+        "SELECT id FROM refresh_tokens \
+         WHERE token_hash = encode(sha256(convert_to($1, 'UTF8')), 'hex') \
+         FOR UPDATE",
+    )
+    .bind(&t1)
+    .fetch_one(&mut *lock_tx)
+    .await
+    .expect("lock T1 row");
+
+    let release = async {
+        let mut blocked = 0_i64;
+        for _ in 0..300 {
+            blocked = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM pg_stat_activity \
+                 WHERE datname = current_database() \
+                   AND wait_event_type = 'Lock' \
+                   AND query LIKE 'UPDATE refresh_tokens%'",
+            )
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("query pg_stat_activity");
+            if blocked >= 2 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // 先放鎖再斷言：斷言失敗時也不要讓兩個請求永遠卡著。
+        lock_tx.rollback().await.expect("release T1 row lock");
+        assert_eq!(blocked, 2, "兩個請求都應卡在撤銷 T1 的 UPDATE 上");
+    };
+
+    let (a, b, ()) = tokio::join!(refresh(&app, &t1), refresh(&app, &t1), release);
+
+    let winners: Vec<&str> = [&a, &b]
+        .into_iter()
+        .filter(|(status, _)| *status == 200)
+        .map(|(_, body)| body.as_str())
+        .collect();
+    assert_eq!(
+        winners.len(),
+        1,
+        "同一個 refresh token 並發使用兩次，應恰一次成功（實得 {} / {}）",
+        a.0,
+        b.0
+    );
+
+    let winner: serde_json::Value = serde_json::from_str(winners[0]).expect("winner body");
+    let t2 = winner["refresh_token"].as_str().expect("T2");
+    assert_eq!(
+        refresh(&app, t2).await.0,
+        200,
+        "勝出者拿到的新 token 必須仍可使用"
+    );
+}
+
 // ── Logout ───────────────────────────────────────────────────
 
 #[tokio::test]

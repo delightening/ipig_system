@@ -107,6 +107,50 @@ async fn access_token_rejected_after_tokens_valid_after() {
     );
 }
 
+// ── #3：改自己密碼 → 舊 token 立即失效，回應帶回的新 token 立即可用 ──
+// 登入、改密碼、重簽通常落在同一個牆鐘秒內：秒級比較會放行舊 token，
+// 單純把撤銷時間進位到下一秒又會擋掉剛重簽的新 token。兩個方向都要成立。
+#[tokio::test]
+#[serial]
+async fn self_password_change_revokes_old_token_and_keeps_new_token() {
+    let app = TestApp::spawn().await;
+    let pw = "iPig$ecure1";
+    let new_pw = "iPig$ecure7New";
+    let (_user_id, email) = seed_login_user(&app, "selfchg", pw).await;
+    let old_token = app.login(&email, pw).await.expect("login 應成功");
+
+    let res = app
+        .auth_put(
+            "/api/v1/me/password",
+            &serde_json::json!({
+                "current_password": pw,
+                "new_password": new_pw,
+                "new_password_confirmation": new_pw,
+            }),
+            &old_token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 200, "改自己密碼應成功");
+    let body: serde_json::Value = res.json().await.expect("parse change-password body");
+    let new_token = body["access_token"]
+        .as_str()
+        .expect("回應應帶新 access_token")
+        .to_string();
+
+    let res = app.auth_get("/api/v1/me", &new_token).await;
+    assert_eq!(
+        res.status().as_u16(),
+        200,
+        "改密碼後重簽的新 token 必須立即可用"
+    );
+    let res = app.auth_get("/api/v1/me", &old_token).await;
+    assert_eq!(
+        res.status().as_u16(),
+        401,
+        "改密碼前簽發的舊 token 必須立即失效（即使與撤銷同一秒）"
+    );
+}
+
 // ── #3：admin 重設密碼會設定 tokens_valid_after ──
 #[tokio::test]
 #[serial]

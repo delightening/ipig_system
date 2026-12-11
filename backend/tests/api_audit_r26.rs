@@ -256,27 +256,18 @@ async fn hmac_chain_broken_detected_by_verify() {
     tx.commit().await.expect("commit");
 
     // Phase 2: 篡改中間那筆的 after_data（導致重算 HMAC ≠ 儲存的 integrity_hash）
-    //
-    // 需先 DISABLE `trg_user_activity_logs_immutable` trigger 才能 UPDATE。
-    // 該 trigger 是 GLP §11.10 immutability 保護（RAISE EXCEPTION on any
-    // payload modification）。測試模擬的是「攻擊者取得 superuser 後繞過
-    // trigger 直接改 DB」的威脅模型，正是 verify_chain_range 該偵測的場景。
-    sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&app.db_pool)
-        .await
-        .expect("disable immutability trigger for tamper simulation");
-
-    sqlx::query("UPDATE user_activity_logs SET after_data = $1 WHERE id = $2")
-        .bind(json!({ "tampered": true }))
-        .bind(ids[1])
-        .execute(&app.db_pool)
-        .await
-        .expect("tamper row");
-
-    sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&app.db_pool)
-        .await
-        .expect("re-enable immutability trigger");
+    // 模擬攻擊者取得 superuser 繞過 GLP §11.10 immutability trigger 直改 DB。
+    let tamper_id = ids[1];
+    common::with_audit_immutable_trigger_disabled(&app.db_pool, |mut tx| async move {
+        sqlx::query("UPDATE user_activity_logs SET after_data = $1 WHERE id = $2")
+            .bind(json!({ "tampered": true }))
+            .bind(tamper_id)
+            .execute(&mut *tx)
+            .await
+            .expect("tamper row");
+        tx
+    })
+    .await;
 
     // Phase 3: 驗證 chain — 應偵測到至少 1 個 broken_link
     let to = Utc::now() + chrono::Duration::seconds(5);
@@ -336,22 +327,19 @@ async fn known_break_acknowledged_real_break_still_flagged() {
     tx.commit().await.expect("commit");
 
     // 篡改兩筆（繞過 immutable trigger，模擬 superuser 直改 DB）
-    sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&app.db_pool)
-        .await
-        .expect("disable trigger");
-    for id in &ids {
-        sqlx::query("UPDATE user_activity_logs SET after_data = $1 WHERE id = $2")
-            .bind(json!({ "tampered": true }))
-            .bind(id)
-            .execute(&app.db_pool)
-            .await
-            .expect("tamper");
-    }
-    sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&app.db_pool)
-        .await
-        .expect("enable trigger");
+    let tamper_ids = ids.clone();
+    common::with_audit_immutable_trigger_disabled(&app.db_pool, |mut tx| async move {
+        for id in tamper_ids {
+            sqlx::query("UPDATE user_activity_logs SET after_data = $1 WHERE id = $2")
+                .bind(json!({ "tampered": true }))
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .expect("tamper");
+        }
+        tx
+    })
+    .await;
 
     // 只把 ids[0] 登記為「已知斷鏈」白名單
     sqlx::query(
@@ -405,9 +393,6 @@ async fn known_break_acknowledged_real_break_still_flagged() {
 // ============================================================
 
 /// 繞過 immutable trigger 改寫某筆審計列（模擬取得資料庫寫入權的攻擊者）。
-///
-/// 關閉 trigger、改動、重開 trigger 放在**同一個交易**：改動失敗時整段回滾，
-/// trigger 不會停在關閉狀態而影響後面的測試（CodeRabbit #278）。
 /// `sql` 以 `$1` 取列 id；有 `extra` 時以 `$2` 取一個 jsonb 值。
 async fn update_bypassing_immutable_trigger(
     pool: &sqlx::PgPool,
@@ -415,21 +400,15 @@ async fn update_bypassing_immutable_trigger(
     id: uuid::Uuid,
     extra: Option<serde_json::Value>,
 ) {
-    let mut tx = pool.begin().await.expect("begin tx");
-    sqlx::query("ALTER TABLE user_activity_logs DISABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&mut *tx)
-        .await
-        .expect("disable trigger");
-    let mut q = sqlx::query(sql).bind(id);
-    if let Some(v) = extra {
-        q = q.bind(v);
-    }
-    q.execute(&mut *tx).await.expect("mutate row");
-    sqlx::query("ALTER TABLE user_activity_logs ENABLE TRIGGER trg_user_activity_logs_immutable")
-        .execute(&mut *tx)
-        .await
-        .expect("enable trigger");
-    tx.commit().await.expect("commit tamper tx");
+    common::with_audit_immutable_trigger_disabled(pool, |mut tx| async move {
+        let mut q = sqlx::query(sql).bind(id);
+        if let Some(v) = extra {
+            q = q.bind(v);
+        }
+        q.execute(&mut *tx).await.expect("mutate row");
+        tx
+    })
+    .await;
 }
 
 /// 改寫某筆審計的 after_data。
