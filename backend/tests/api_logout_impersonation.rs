@@ -268,10 +268,13 @@ async fn logout_during_impersonation_ends_admin_session_and_keeps_target_session
         Some(target_id.as_str()),
         "the note keeps the impersonated user's id"
     );
-    let note = row.note.as_deref().unwrap_or_default();
-    assert!(
-        note.contains(&target_email),
-        "the note must name the impersonated user, got {note:?}"
+    // 文字照使用者 2026-12-11 的要求：讀起來是「管理員模擬 A 登出」，
+    // 與登入側的「管理員 → 模擬登入 → A」對稱。整句比對，換掉措辭會紅。
+    let expected_note = format!("管理員模擬 {target_email} 登出");
+    assert_eq!(
+        row.note.as_deref(),
+        Some(expected_note.as_str()),
+        "the note must read as the administrator logging out while impersonating"
     );
 }
 

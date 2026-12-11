@@ -276,9 +276,11 @@ pub async fn logout(
             impersonated_by: None,
         });
         // 模擬期間登出才帶註記；一般登出沒有 after_data。
+        // 措辭與登入側對稱（IMPERSONATE_START 讀作「管理員 → 模擬登入 → A」），
+        // 讓這列讀作「管理員模擬 A 登出」。整句被整合測試比對，改字會紅。
         let note = current_user
             .impersonated_by
-            .map(|_| format!("模擬 {} 期間登出", current_user.email));
+            .map(|_| format!("管理員模擬 {} 登出", current_user.email));
         let data_diff = note.as_deref().map(|note| {
             DataDiff::create_only(&ImpersonationLogoutNote {
                 note,
