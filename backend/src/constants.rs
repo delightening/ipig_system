@@ -72,6 +72,11 @@ pub const REAUTH_EXPIRES_SECS: i64 = 300; // 5 分鐘
 pub const STEP_UP_LOCKOUT_MAX_ATTEMPTS: i64 = 5;
 pub const STEP_UP_LOCKOUT_WINDOW_MINS: i64 = 15;
 
+/// 2FA 驗證碼（TOTP／備用碼）的失敗上限：視窗內 `2fa_failure` 達門檻即拒絕。
+/// 2FA 登入與停用 2FA 共用同一個計數，兩個入口合計受此上限約束。
+pub const TWO_FA_LOCKOUT_MAX_FAILURES: i64 = 5;
+pub const TWO_FA_LOCKOUT_WINDOW_MINS: i64 = 5;
+
 /// 預設時區（HR 打卡、報表等）
 pub const DEFAULT_TIMEZONE: &str = "Asia/Taipei";
 /// UTC+8 偏移秒數（台灣時區）
@@ -327,6 +332,12 @@ pub const STAGE_TODO_SYNC_LOCK_PREFIX: &str = "stage_todo";
 /// 避免 lock key 命名空間膨脹。
 /// `pg_advisory_xact_lock(hashtext($1))` by `storage_location.rs::acquire_code_lock`.
 pub const STORAGE_LOCATION_CODE_LOCK_KEY: &str = "storage_location_code_gen";
+
+/// 2FA 驗證嘗試鎖（per-user 前綴，實際 key 為 `2fa_attempt:{user_id}`）。
+/// 序列化同一使用者的「查失敗計數 → 驗證 → 寫失敗紀錄」，讓並發請求無法一起
+/// 在計數未滿時闖過上限。2FA 登入與停用 2FA 共用。
+/// `pg_advisory_xact_lock(hashtext($1))` by `auth/two_factor.rs::begin_2fa_attempt`.
+pub const TWO_FA_ATTEMPT_LOCK_PREFIX: &str = "2fa_attempt";
 
 // 補充說明：per-email login attempt lock 不在此列舉，因 key 是 email 本身
 // （`pg_advisory_xact_lock(hashtext($email))`）— 由 `auth/login.rs::validate_credentials`
