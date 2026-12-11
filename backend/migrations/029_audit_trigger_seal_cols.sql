@@ -1,10 +1,8 @@
 -- ============================================================================
--- PENDING（未編號草稿）：user_activity_logs immutable trigger 補封 HMAC 欄位
+-- 029_audit_trigger_seal_cols.sql
+-- user_activity_logs immutable trigger 補封 HMAC 欄位
 -- ============================================================================
--- 這是草稿，不是 migration：副檔名 .draft、放在 _draft/ 子目錄，sqlx::migrate!("./migrations")
--- 只掃 migrations/ 頂層的 <版號>_<描述>.sql，不會撿到。定號後再 git mv 成
--- backend/migrations/<NNN>_audit_trigger_seal_cols.sql 並移除本段檔頭的 PENDING 字樣。
--- 編號由使用者裁定（RULES_BACKEND §9：下一號被佔用時不可自己跳號）。
+-- 編號：029。使用者 2026-12-11 指示取 029；028 為 audit_known_breaks_bound_hash（#278）。
 --
 -- 對應：稽核修復計畫 P0-1。
 -- 影響物件：public.check_user_activity_logs_immutable()（函式本體）。
@@ -46,8 +44,10 @@
 --
 -- ## 回滾
 --
--- 套用 PENDING_audit_trigger_seal_cols.down.sql.draft（還原成 002_schema.sql 的舊函式本體，
--- 逐字相同；驗證方式見該檔檔頭）。回滾只還原函式本體，不影響已寫入的資料。
+-- 手動套用本檔最後面「Down（手動）」區塊（還原成 002_schema.sql 的舊函式本體，逐字相同）。
+-- 驗證方式：套用 up 之前先取 pg_get_functiondef('public.check_user_activity_logs_immutable'::regproc)
+-- 存檔；套用 down 之後再取一次，兩者必須逐字相同。回滾只還原函式本體，不影響已寫入的資料。
+-- 注意：還原後 P0-1 的漏洞重新出現（封印欄與 impersonated_by_user_id 不受保護）。
 --
 -- ## 已知殘留風險（本 migration 不處理）
 --
@@ -108,3 +108,46 @@ $$;
 
 COMMENT ON FUNCTION public.check_user_activity_logs_immutable() IS
     'GLP §11.10(e) 稽核不可竄改：封印欄（integrity_hash/previous_hash/hmac_version/extra_input）僅允許 NULL→值 一次，之後不可變；其餘欄位整列 jsonb 比對、一律不可改（fail-closed，新增欄位自動納入）。';
+
+-- ============================================================================
+-- Down（手動，勿隨 migration 自動執行；以下全為註解）
+-- ============================================================================
+-- CREATE OR REPLACE FUNCTION public.check_user_activity_logs_immutable() RETURNS trigger
+--     LANGUAGE plpgsql
+--     AS $$
+-- BEGIN
+--     IF OLD.id IS DISTINCT FROM NEW.id
+--        OR OLD.actor_user_id IS DISTINCT FROM NEW.actor_user_id
+--        OR OLD.actor_email IS DISTINCT FROM NEW.actor_email
+--        OR OLD.actor_display_name IS DISTINCT FROM NEW.actor_display_name
+--        OR (OLD.actor_roles IS DISTINCT FROM NEW.actor_roles)
+--        OR OLD.session_id IS DISTINCT FROM NEW.session_id
+--        OR OLD.session_started_at IS DISTINCT FROM NEW.session_started_at
+--        OR OLD.event_category IS DISTINCT FROM NEW.event_category
+--        OR OLD.event_type IS DISTINCT FROM NEW.event_type
+--        OR OLD.event_severity IS DISTINCT FROM NEW.event_severity
+--        OR OLD.entity_type IS DISTINCT FROM NEW.entity_type
+--        OR OLD.entity_id IS DISTINCT FROM NEW.entity_id
+--        OR OLD.entity_display_name IS DISTINCT FROM NEW.entity_display_name
+--        OR (OLD.before_data IS DISTINCT FROM NEW.before_data)
+--        OR (OLD.after_data IS DISTINCT FROM NEW.after_data)
+--        OR (OLD.changed_fields IS DISTINCT FROM NEW.changed_fields)
+--        OR OLD.ip_address IS DISTINCT FROM NEW.ip_address
+--        OR OLD.user_agent IS DISTINCT FROM NEW.user_agent
+--        OR OLD.request_path IS DISTINCT FROM NEW.request_path
+--        OR OLD.request_method IS DISTINCT FROM NEW.request_method
+--        OR OLD.response_status IS DISTINCT FROM NEW.response_status
+--        OR OLD.geo_country IS DISTINCT FROM NEW.geo_country
+--        OR OLD.geo_city IS DISTINCT FROM NEW.geo_city
+--        OR OLD.is_suspicious IS DISTINCT FROM NEW.is_suspicious
+--        OR OLD.suspicious_reason IS DISTINCT FROM NEW.suspicious_reason
+--        OR OLD.created_at IS DISTINCT FROM NEW.created_at
+--        OR OLD.partition_date IS DISTINCT FROM NEW.partition_date
+--     THEN
+--         RAISE EXCEPTION 'user_activity_logs: direct modification of log payload is not allowed (integrity enforcement)';
+--     END IF;
+--     RETURN NEW;
+-- END;
+-- $$;
+--
+-- COMMENT ON FUNCTION public.check_user_activity_logs_immutable() IS NULL;

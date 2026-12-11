@@ -1,12 +1,9 @@
 //! P0-1 回歸測試：`user_activity_logs` immutable trigger 對 HMAC 封印欄與其餘欄位的保護。
 //!
-//! ## 狀態：待 P0-1 migration 定號落地後才會綠
+//! ## 對應 migration
 //!
-//! 對應草稿：`backend/migrations/_draft/PENDING_audit_trigger_seal_cols.sql.draft`
-//! （尚未編號、sqlx 不會撿到）。測試庫目前只有 002 的舊函式本體（逐欄列舉、漏 5 欄），
-//! 所以本檔全部測試先標 `#[ignore]`，以免 CI 變紅。**測試內刻意不自己 CREATE 函式**——
-//! 否則測的是測試自己建的函式，不是 migration。
-//! migration 定號落地後：移除各測試的 `#[ignore]`，整檔必須全綠。
+//! `backend/migrations/029_audit_trigger_seal_cols.sql`。測試庫由 `sqlx::migrate!` 套用到 029，
+//! **測試內刻意不自己 CREATE 函式**——否則測的是測試自己建的函式，不是 migration。
 //!
 //! ## 驗證的不變量
 //!
@@ -138,7 +135,6 @@ fn assert_blocked(err: &sqlx::Error, expected_cols: &[&str], ctx: &str) {
 /// (b) 合法流程：INSERT 後（封印欄皆 NULL）同時設四欄成功；同值再 UPDATE 視為未改動，放行。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn seal_cols_allow_null_to_value_once() {
     let pool = setup_pool().await;
     let id = seed_unsealed_row(&pool, "ONCE").await;
@@ -163,7 +159,6 @@ async fn seal_cols_allow_null_to_value_once() {
 /// 其餘封印欄仍為 NULL；之後該欄即封印。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn seal_cols_allow_single_column_backfill_once() {
     let pool = setup_pool().await;
     let id = seed_unsealed_row(&pool, "BACKFILL").await;
@@ -186,7 +181,6 @@ async fn seal_cols_allow_single_column_backfill_once() {
 /// (a) 有值之後改成另一個值：四欄各自被擋，且值未被改動。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn seal_cols_reject_changing_existing_value() {
     let pool = setup_pool().await;
     let id = seed_unsealed_row(&pool, "CHANGE").await;
@@ -214,7 +208,6 @@ async fn seal_cols_reject_changing_existing_value() {
 /// (c) 有值之後改回 NULL：四欄各自被擋，且值未被改動。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn seal_cols_reject_reset_to_null() {
     let pool = setup_pool().await;
     let id = seed_unsealed_row(&pool, "RESET").await;
@@ -243,7 +236,6 @@ async fn seal_cols_reject_reset_to_null() {
 /// BEFORE trigger 先於 FK 檢查觸發，故用任意 UUID 即可，不需要真實使用者。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn impersonated_by_user_id_change_is_blocked() {
     let pool = setup_pool().await;
     let id = seed_unsealed_row(&pool, "IMPERSONATE").await;
@@ -277,7 +269,6 @@ async fn impersonated_by_user_id_change_is_blocked() {
 /// 整句仍被擋（封印欄不得被寫入），訊息只點名真正被改的 after_data。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn after_data_change_still_blocked() {
     let pool = setup_pool().await;
     let id = seed_unsealed_row(&pool, "AFTERDATA").await;
@@ -312,7 +303,6 @@ async fn after_data_change_still_blocked() {
 /// 開頭與結尾都 `DROP COLUMN IF EXISTS`，上一次中途 panic 殘留的欄位不會影響下一次。
 #[tokio::test]
 #[serial]
-#[ignore = "待 P0-1 migration 定號"]
 async fn newly_added_column_is_protected() {
     let pool = setup_pool().await;
     sqlx::query("ALTER TABLE user_activity_logs DROP COLUMN IF EXISTS seal_probe_col")
