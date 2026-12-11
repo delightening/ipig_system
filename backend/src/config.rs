@@ -92,7 +92,7 @@ pub fn read_secret_strict(key: &str) -> anyhow::Result<String> {
 /// `pub` 供伺服器啟動設定（`Config::from_env`）使用；一次性寫入型 bin 工具請改用
 /// `read_audit_hmac_key_strict`（見下）避免 `_FILE` 讀取失敗時靜默落回裸 env 的錯誤 key。
 pub fn read_audit_hmac_key() -> Option<String> {
-    read_secret("AUDIT_HMAC_KEY").filter(|s| s.len() >= 44)
+    read_secret("AUDIT_HMAC_KEY").filter(|s| s.len() >= crate::constants::AUDIT_HMAC_KEY_MIN_LEN)
 }
 
 /// 嚴格版 `AUDIT_HMAC_KEY` 讀取，供會寫入 audit 的一次性 bin 工具（backfill/import/patch/
@@ -115,7 +115,7 @@ pub fn read_audit_hmac_key_strict() -> anyhow::Result<Option<String>> {
             .ok()
             .filter(|s| !s.is_empty())
     };
-    Ok(raw.filter(|s| s.len() >= 44))
+    Ok(raw.filter(|s| s.len() >= crate::constants::AUDIT_HMAC_KEY_MIN_LEN))
 }
 
 /// R121：Google 帳號登入設定（含本機模擬用的假 Google 開關），規則見子模組文件。
