@@ -28,8 +28,9 @@ impl AuthService {
     /// 3. row 存在但 revoked_at IS NOT NULL → **reuse detected**，
     ///    觸發整 family revoke + security_alert + 回 Invalid
     /// 4. row 存在但 expires_at <= NOW() → 過期，回 Invalid（無 alert）
-    /// 5. row 存在且 active → 正常 rotation：
-    ///    - 標記舊 token revoked_reason='normal_rotation'
+    /// 5. row 存在且 active → 正常 rotation（同一交易）：
+    ///    - 標記舊 token revoked_reason='normal_rotation'，僅限仍未撤銷者；
+    ///      更新 0 列代表讀取後已被其他請求撤銷，改以撤銷後的狀態走步驟 3
     ///    - 在同 family_id 下發新 token
     pub async fn refresh_token(
         pool: &PgPool,
@@ -71,37 +72,53 @@ impl AuthService {
                 .await?
                 .ok_or_else(|| AppError::Validation("User not found or inactive".to_string()))?;
 
+        // 獲取角色和權限
+        let (roles, permissions) = Self::get_user_roles_permissions(pool, user.id).await?;
+        let (access_token, expires_in) =
+            Self::generate_access_token(config, &user, &roles, &permissions, None)?;
+
         // R35-15 / R46-1/2: 標記舊 token revoked + 原因 + rotation metadata
-        // （rotated_at / last_ip / last_user_agent 用於後續 reuse detection 啟發式）
-        sqlx::query(
+        // （rotated_at / last_ip / last_user_agent 用於後續 reuse detection 啟發式）。
+        // `revoked_at IS NULL` 讓每個 token 只能輪替一次；撤銷與發新 token 同一交易。
+        let mut tx = pool.begin().await?;
+        let rotated = sqlx::query(
             "UPDATE refresh_tokens
              SET revoked_at = NOW(),
                  revoked_reason = $2,
                  rotated_at = NOW(),
                  last_ip = $3,
                  last_user_agent = $4
-             WHERE id = $1",
+             WHERE id = $1 AND revoked_at IS NULL",
         )
         .bind(token_record.id)
         .bind(REFRESH_TOKEN_REVOKED_NORMAL_ROTATION)
         .bind(client_ip)
         .bind(user_agent)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
 
-        // 獲取角色和權限
-        let (roles, permissions) = Self::get_user_roles_permissions(pool, user.id).await?;
+        if rotated.rows_affected() == 0 {
+            tx.rollback().await?;
+            let current =
+                sqlx::query_as::<_, RefreshToken>("SELECT * FROM refresh_tokens WHERE id = $1")
+                    .bind(token_record.id)
+                    .fetch_optional(pool)
+                    .await?;
+            if let Some(current) = current {
+                Self::handle_refresh_token_reuse(pool, &current, client_ip, user_agent).await?;
+            }
+            return Err(AppError::Validation("Invalid refresh token".to_string()));
+        }
 
-        // 生成新的 tokens — R35-15: 新 token 加入既有 family，rotation 鏈一致
-        let (access_token, expires_in) =
-            Self::generate_access_token(config, &user, &roles, &permissions, None)?;
+        // R35-15: 新 token 加入既有 family，rotation 鏈一致
         let new_refresh_token = Self::generate_refresh_token_with_family(
-            pool,
+            &mut *tx,
             user.id,
             config,
             Some(token_record.family_id),
         )
         .await?;
+        tx.commit().await?;
 
         // observability for cross-tab refresh race investigation —
         // 每次成功 rotation log 一行 INFO，便於 Loki / docker logs grep 觀察
@@ -463,6 +480,7 @@ impl AuthService {
             permissions: claims_permissions,
             exp: exp.timestamp(),
             iat: now.timestamp(),
+            iat_us: Some(now.timestamp_micros()),
             jti: Uuid::new_v4().to_string(),
             impersonated_by,
             // H3: 明確設定 issuer/audience 供驗證端校驗
@@ -491,7 +509,7 @@ impl AuthService {
 
     /// R35-15: 生成 Refresh Token（rotation — 沿用既有 family；新登入 — 傳 None 建新 family）
     pub(super) async fn generate_refresh_token_with_family(
-        pool: &PgPool,
+        executor: impl sqlx::PgExecutor<'_>,
         user_id: Uuid,
         config: &Config,
         family_id: Option<Uuid>,
@@ -518,7 +536,7 @@ impl AuthService {
         .bind(&token_hash)
         .bind(expires_at)
         .bind(family)
-        .execute(pool)
+        .execute(executor)
         .await?;
 
         Ok(token)

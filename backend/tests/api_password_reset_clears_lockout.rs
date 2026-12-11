@@ -15,6 +15,8 @@
 //! 3. 本人修改密碼 → 解除登入鎖定。
 //! 4. 重設後的**新**失敗仍會重新累積並鎖定（標記不是永久免鎖金牌）。
 //! 5. 密碼重設一併解除 step-up（`reauth_failure`）鎖定。
+//! 6. 本人修改密碼時的目前密碼驗證與其他 step-up 重驗共用 `reauth_failure` 計數與鎖定：
+//!    達門檻後即使目前密碼正確也不變更；未達門檻時正確密碼仍可變更。
 //!
 //! 不涵蓋：`2fa_failure` 刻意**不**重置（TOTP secret 未隨密碼變更，
 //! 重置等於削弱 2FA 暴力防護），故無對應解除測試。
@@ -38,6 +40,7 @@ use erp_backend::AppError;
 
 const OLD_PASSWORD: &str = "iPig$ecure1";
 const NEW_PASSWORD: &str = "iPigN3wPass9";
+const WRONG_PASSWORD: &str = "Wr0ngPassword9";
 const MAX_ATTEMPTS: i64 = 5;
 
 async fn setup() -> (PgPool, Config, Uuid, String) {
@@ -104,6 +107,38 @@ async fn assert_locked(pool: &PgPool, config: &Config, email: &str, password: &s
         }
         other => panic!("達門檻後應被鎖定，實際: {other:?}"),
     }
+}
+
+/// 以本人身分修改密碼（新密碼固定為 `NEW_PASSWORD`）。
+/// actor 即本人：稽核鏈的 actor_user_id 有 FK 指向 users。
+async fn change_own(
+    pool: &PgPool,
+    config: &Config,
+    user_id: Uuid,
+    email: &str,
+    current_password: &str,
+) -> Result<(), AppError> {
+    let actor = ActorContext::User(CurrentUser {
+        id: user_id,
+        email: email.to_string(),
+        roles: vec![],
+        permissions: vec![],
+        jti: String::new(),
+        exp: 0,
+        impersonated_by: None,
+    });
+    AuthService::change_own_password(
+        pool,
+        config,
+        &actor,
+        user_id,
+        current_password,
+        NEW_PASSWORD,
+        None,
+        None,
+    )
+    .await
+    .map(|_| ())
 }
 
 /// 走「忘記密碼」信件 token 重設密碼（使用者 2026-07-29 實際走的路徑）
@@ -175,28 +210,10 @@ async fn self_change_password_clears_login_lockout() {
     seed_failures(&pool, user_id, &email, "login_failure", MAX_ATTEMPTS).await;
     assert_locked(&pool, &config, &email, OLD_PASSWORD).await;
 
-    // 本人改密碼走的是已登入狀態下的路徑（驗舊密碼、不經鎖定閘）
-    let actor = ActorContext::User(CurrentUser {
-        id: user_id,
-        email: email.clone(),
-        roles: vec![],
-        permissions: vec![],
-        jti: String::new(),
-        exp: 0,
-        impersonated_by: None,
-    });
-    AuthService::change_own_password(
-        &pool,
-        &config,
-        &actor,
-        user_id,
-        OLD_PASSWORD,
-        NEW_PASSWORD,
-        None,
-        None,
-    )
-    .await
-    .expect("本人修改密碼應成功");
+    // 本人改密碼走的是已登入狀態下的路徑（驗舊密碼，只計 step-up 重驗失敗，不經登入鎖定閘）
+    change_own(&pool, &config, user_id, &email, OLD_PASSWORD)
+        .await
+        .expect("本人修改密碼應成功");
 
     AuthService::validate_credentials(&pool, &config, &login_req(&email, NEW_PASSWORD), None)
         .await
@@ -240,4 +257,58 @@ async fn password_reset_clears_step_up_lockout() {
     AuthService::verify_password_by_id(&pool, user_id, NEW_PASSWORD)
         .await
         .expect("密碼重設後 step-up 重驗鎖定應一併解除");
+}
+
+#[tokio::test]
+#[serial]
+async fn self_change_password_locks_after_reauth_failure_threshold() {
+    let (pool, config, user_id, email) = setup().await;
+
+    // 目前密碼錯誤維持 400 Validation（401 會讓前端把它當成 session 失效）
+    for _ in 0..STEP_UP_LOCKOUT_MAX_ATTEMPTS {
+        match change_own(&pool, &config, user_id, &email, WRONG_PASSWORD).await {
+            Err(AppError::Validation(msg)) => assert_eq!(msg, "Current password is incorrect"),
+            other => panic!("目前密碼錯誤應回 Validation，實際: {other:?}"),
+        }
+    }
+
+    match change_own(&pool, &config, user_id, &email, OLD_PASSWORD).await {
+        Err(AppError::Validation(msg)) => assert!(
+            msg.contains("次數過多"),
+            "達門檻後即使目前密碼正確也應被鎖定，實際訊息: {msg}"
+        ),
+        other => panic!("達門檻後修改密碼應被鎖定，實際: {other:?}"),
+    }
+
+    // 與其他 step-up 重驗共用同一份計數
+    match AuthService::verify_password_by_id(&pool, user_id, OLD_PASSWORD).await {
+        Err(AppError::Validation(msg)) => assert!(
+            msg.contains("次數過多"),
+            "step-up 重驗應一併被鎖定，實際訊息: {msg}"
+        ),
+        other => panic!("達門檻後 step-up 重驗應被鎖定，實際: {other:?}"),
+    }
+
+    AuthService::validate_credentials(&pool, &config, &login_req(&email, OLD_PASSWORD), None)
+        .await
+        .expect("鎖定期間密碼不應被變更，且 step-up 鎖定不影響登入");
+}
+
+#[tokio::test]
+#[serial]
+async fn self_change_password_allowed_under_reauth_failure_threshold() {
+    let (pool, config, user_id, email) = setup().await;
+
+    for _ in 0..STEP_UP_LOCKOUT_MAX_ATTEMPTS - 1 {
+        change_own(&pool, &config, user_id, &email, WRONG_PASSWORD)
+            .await
+            .expect_err("目前密碼錯誤應被拒");
+    }
+
+    change_own(&pool, &config, user_id, &email, OLD_PASSWORD)
+        .await
+        .expect("未達門檻且目前密碼正確時應可修改密碼");
+    AuthService::validate_credentials(&pool, &config, &login_req(&email, NEW_PASSWORD), None)
+        .await
+        .expect("修改後應能以新密碼登入");
 }
