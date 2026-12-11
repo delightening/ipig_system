@@ -70,7 +70,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+
+#[path = "common/cfg_test_scan.rs"]
+mod cfg_test_scan;
+#[path = "common/fs_scan.rs"]
+mod fs_scan;
 
 /// 逐行豁免標記：候選行的前 3 行內出現它，就視為**刻意**只比對 `SYSTEM_ADMIN`。
 ///
@@ -87,6 +93,10 @@ use std::path::{Path, PathBuf};
 /// 惰性的但無害——legacy admin 分支才是實際生效的那條。
 /// 若日後採「刪掉常數」的根治方案，這幾段要重新設計，無腦刪等於把該授權規則一併刪掉。
 const INTENTIONAL_MARKER: &str = "SYSTEM_ADMIN-ONLY";
+
+/// 逐行豁免標記（大寫 `"ADMIN"` / `'ADMIN'` 用）：非稽核 `event_category` 但確實不是角色代碼的
+/// 刻意大寫 `"ADMIN"` 字面值（一個標記只保護一個出現位置）。
+const UPPERCASE_ADMIN_MARKER: &str = "UPPERCASE-ADMIN-NON-ROLE";
 
 /// 讓一行「提到 SYSTEM_ADMIN」升級成「拿它跟什麼比對」的訊號。
 ///
@@ -207,6 +217,10 @@ fn char_literal_end(b: &[u8], start: usize) -> Option<usize> {
 /// **raw string（`r#"…"#`）內若含單獨的 `"` 會讓引號配對錯位**，此時該行的 `//`
 /// 可能被誤剝。方向是**少看程式碼**＝可能漏報而非誤報。本守衛掃的是 `backend/src`，
 /// 該處目前沒有這種寫法（新增後若掃真實原始碼那支測試仍綠、但你確信該行該被抓，先查這裡）。
+///
+/// 已知限制（CodeRabbit 於 #308 指出，刻意不修）：**多行 raw string 內的 `/*`** 會被當成
+/// 區塊註解起點（raw string 不被辨識，跨行字串又讓 `in_str` 在行首歸零），
+/// 從那裡到下一個 `*/` 的程式碼都被剝掉＝漏報。同上，`backend/src` 目前沒有這種寫法。
 fn strip_comments(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     // Rust 的區塊註解可巢狀（`/* /* */ */`），所以要記深度不是布林。
@@ -376,18 +390,43 @@ fn is_self(path: &Path) -> bool {
         .is_some_and(|n| n == "system_admin_role_code_guard.rs")
 }
 
-fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
+/// 要掃的 `.rs` 檔；列舉失敗就讓測試失敗。
+///
+/// ⚠️ 原本是 `let Ok(entries) = read_dir(dir) else { return; }` 加 `entries.flatten()`：
+/// 某個子樹列不出來時整段靜默略過，而「掃到的檔案非空」檢查靠其他子樹就過了
+/// ——守衛在部分掃描下回報全綠（CodeRabbit 於 #308 指出）。讀檔那層的錯誤處理抓不到它：
+/// 漏掉的檔案根本沒進清單。細節見 `common/fs_scan.rs`。
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    fs_scan::collect_rust_files(dir, &mut out).unwrap_or_else(|e| panic!("{e}"));
+    out.retain(|path| !is_self(path));
+    out
+}
+
+/// 消耗候選行正上方 3 行內、**還沒被用過**的一個註解標記；有就回傳 true。
+///
+/// ⚠️ **由最舊的可用標記先消耗**（CodeRabbit 於 #308 指出）。原本是 `.rev()`＝最新的先用，
+/// 於是：標記在第 1、2 行、候選在第 3、5 行時，第 3 行拿走第 2 行的標記，
+/// 第 5 行的 3 行視窗（第 2–4 行）已經沒有未消耗的標記，於是誤報——
+/// 由最舊的先用則兩個候選各拿一個，全數覆蓋。「一個標記只保護一個候選」不變。
+///
+/// 標記必須**真的在註解裡**：判準是「raw 有、stripped（無註解版）沒有」，
+/// 否則 `let note = "SYSTEM_ADMIN-ONLY";` 這種字串字面值也會被當成刻意標記。
+fn consume_marker(
+    lines: &[&str],
+    stripped: &[String],
+    marker: &str,
+    consumed: &mut HashSet<usize>,
+    line_idx: usize,
+) -> bool {
+    let lo = line_idx.saturating_sub(3);
+    let Some(m) = (lo..line_idx).find(|m| {
+        lines[*m].contains(marker) && !stripped[*m].contains(marker) && !consumed.contains(m)
+    }) else {
+        return false;
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            rust_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") && !is_self(&path) {
-            out.push(path);
-        }
-    }
+    consumed.insert(m);
+    true
 }
 
 /// 一個檔案裡所有「比對了 `SYSTEM_ADMIN` 卻沒有 legacy fallback」的位置。
@@ -459,23 +498,17 @@ fn violations(rel: &str, text: &str) -> Vec<String> {
             let need = code.matches("SYSTEM_ADMIN").count();
             let mut covered = 0usize;
 
-            // ① 逐行標記，**且每個標記只能用一次**。往上最多 3 行找還沒被消耗的。
-            //
-            // ⚠️ 標記必須**真的在註解裡**（CodeRabbit 於 #32 第 6 輪指出，v6b）：
-            // 只檢查 raw line 含不含這個子字串，`let note = "SYSTEM_ADMIN-ONLY";`
-            // 這種字串字面值也會命中，把它當成刻意標記去豁免旁邊真的未防護的比對。
-            // 判準是「raw 有、stripped（無註解版）沒有」——代表這段文字是被
-            // strip_comments 剝掉的註解，不是留在程式碼裡的字串內容。
-            let mark_lo = i.saturating_sub(3);
-            while covered < need {
-                let Some(m) = (mark_lo..i).rev().find(|m| {
-                    lines[*m].contains(INTENTIONAL_MARKER)
-                        && !stripped[*m].contains(INTENTIONAL_MARKER)
-                        && !consumed_markers.contains(m)
-                }) else {
-                    break;
-                };
-                consumed_markers.insert(m);
+            // ① 逐行標記，**且每個標記只能用一次**。往上最多 3 行找還沒被消耗的，
+            // 由最舊的先用——理由與判準見 [`consume_marker`]。
+            while covered < need
+                && consume_marker(
+                    &lines,
+                    &stripped,
+                    INTENTIONAL_MARKER,
+                    &mut consumed_markers,
+                    i,
+                )
+            {
                 covered += 1;
             }
 
@@ -537,25 +570,96 @@ fn count_fallbacks_in(code: &str) -> usize {
         + code.matches(".is_admin()").count()
 }
 
-#[test]
-fn no_system_admin_comparison_without_legacy_fallback() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = Vec::new();
-    rust_files(&root.join("src"), &mut files);
-    assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
+/// [`scan_files`] 在真實原始碼上用的讀檔器。
+///
+/// 包一層是因為 `fs::read_to_string` 對路徑型別是泛型的，直接當 `Fn(&Path)` 傳進去
+/// 推不出 higher-ranked lifetime（`implementation of Fn is not general enough`）。
+fn read_source(path: &Path) -> io::Result<String> {
+    fs::read_to_string(path)
+}
 
+/// 逐檔掃一份清單：讀內容、算違規、累加。**任何一檔讀不到就整個失敗**，訊息帶該檔路徑。
+///
+/// ⚠️ 本函式存在的理由是一個缺口：兩支守衛的掃描迴圈各寫一份，
+/// 其中 `no_system_admin_comparison_without_legacy_fallback` 的那份是
+/// `let Ok(text) = fs::read_to_string(path) else { continue; };`
+/// ——讀不到的檔案**靜默跳過**，而 `!files.is_empty()` 檢查靠其他檔就過了，
+/// 於是守衛在部分掃描下回報全綠。這跟 `common/fs_scan.rs` 修掉的列舉層是同一個形狀：
+/// 守衛分不出「沒看到」與「看過了沒問題」。另一份（大寫 ADMIN）本來就 panic，
+/// 兩種拼法併存正是這次漂移的來源，所以把迴圈收成這一份共用的。
+///
+/// 讀檔動作由 `read` 注入而不是直接呼叫 [`fs::read_to_string`]，是為了可測：
+/// 不必在測試裡動檔案權限（Windows 上也動不了）就能注入「這一檔讀不到」。
+/// 同理由見 `common/fs_scan.rs` 的 `collect_paths` 為什麼吃 iterator。
+fn scan_files<R, V>(
+    root: &Path,
+    files: &[PathBuf],
+    read: R,
+    violations_of: V,
+) -> Result<Vec<String>, String>
+where
+    R: Fn(&Path) -> io::Result<String>,
+    V: Fn(&str, &str) -> Vec<String>,
+{
     let mut offenders: Vec<String> = Vec::new();
-    for path in &files {
+    for path in files {
         let rel = path
             .strip_prefix(root)
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let Ok(text) = fs::read_to_string(path) else {
-            continue;
-        };
-        offenders.extend(violations(&rel, &text));
+        let text = read(path)
+            .map_err(|e| format!("讀取 {} 失敗，守衛無法確認該檔：{e}", path.display()))?;
+        offenders.extend(violations_of(&rel, &text));
     }
+    Ok(offenders)
+}
+
+#[test]
+fn unreadable_source_file_fails_the_scan_instead_of_being_skipped() {
+    let root = Path::new("backend");
+    let files = [
+        root.join("src/a.rs"),
+        root.join("src/unreadable.rs"),
+        root.join("src/b.rs"),
+    ];
+    let reader = |path: &Path| -> io::Result<String> {
+        if path.ends_with("unreadable.rs") {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "boom"))
+        } else {
+            // 乾淨內容：只「提到」常數，不是比對，所以零違規。
+            Ok("use crate::constants::ROLE_SYSTEM_ADMIN;\n".to_string())
+        }
+    };
+
+    // 舊版的 `let Ok(text) = ... else { continue; }` 會回 `Ok([])`＝全綠，
+    // 而實際上三個檔只掃到兩個。
+    let err = scan_files(root, &files, reader, violations)
+        .expect_err("讀不到的檔案必須讓守衛失敗，不能靜默跳過");
+    assert!(
+        err.contains("unreadable.rs"),
+        "錯誤訊息要帶受影響的路徑，否則看不出哪一個檔沒掃到：{err}"
+    );
+
+    // 反面：讀得到時照樣逐檔累加違規——別讓「讀不到就失敗」退化成「什麼都沒掃」。
+    let offenders = scan_files(
+        root,
+        &files[..1],
+        |_| Ok("if code == ROLE_SYSTEM_ADMIN {}\n".to_string()),
+        violations,
+    )
+    .expect("讀得到時不該失敗");
+    assert_eq!(offenders.len(), 1, "{offenders:?}");
+}
+
+#[test]
+fn no_system_admin_comparison_without_legacy_fallback() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = rust_files(&root.join("src"));
+    assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
+
+    let offenders =
+        scan_files(root, &files, read_source, violations).unwrap_or_else(|e| panic!("{e}"));
 
     assert!(
         offenders.is_empty(),
@@ -844,4 +948,345 @@ fn function_named_is_admin_does_not_count_as_fallback() {
         1,
         "函式名裡的 is_admin 不是 fallback，這個比對必須被抓到"
     );
+}
+
+// ── 大寫 `"ADMIN"` / `'ADMIN'` 角色代碼守衛 ──
+//
+// `0b20b0f`（transfer.rs 的 `BOUNDARY_EXEMPT_ROLES` 寫死 `"ADMIN"`）與
+// `285f71a`（health.rs 的 `WHERE role = 'ADMIN'`）都發生在本檔上線之後——
+// 兩處都不含 `SYSTEM_ADMIN`，因此完全繞過了上面的掃描。
+// 正式庫沒有大寫 `ADMIN` 角色代碼（只有 `admin` 與保留常數 `SYSTEM_ADMIN`）；
+// 生產碼裡唯一合法的 `"ADMIN"` 字面值是稽核分類 `event_category`（如 `event_category: "ADMIN"`）。
+
+/// `left`（字面值左側的程式碼，已去尾端空白）是否以 `event_category <op>` 結尾。
+/// `event_category` 前一個字元不得是識別字字元，`prev_event_category:` 不算。
+fn ends_with_event_category_op(left: &str, ops: &[&str]) -> bool {
+    ops.iter().any(|op| {
+        left.strip_suffix(op)
+            .and_then(|rest| rest.trim_end().strip_suffix("event_category"))
+            .is_some_and(|before| !before.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
+    })
+}
+
+/// `stripped[i][col..]` 開頭的大寫 ADMIN 字面值是不是稽核分類 `event_category` 的值。
+///
+/// 只看字面值**左側緊鄰**的程式碼：同一敘述裡別處出現 `event_category`
+/// （同一個 struct literal 的另一個欄位、SELECT 欄位清單）不代表這個字面值是分類。
+/// - Rust `"ADMIN"`：左側是 `event_category:` / `==` / `!=` / `=`；左側只剩縮排時
+///   （rustfmt 把 struct 欄位的值折到下一行），改看上一個非空行是否以 `event_category:` 結尾。
+/// - SQL `'ADMIN'`：只接受同一行的 `event_category = 'ADMIN'`。
+fn is_audit_category_literal(stripped: &[String], i: usize, col: usize, lit: &str) -> bool {
+    const RUST_OPS: &[&str] = &[":", "==", "!=", "="];
+    let left = stripped[i][..col].trim_end();
+    if lit.starts_with('\'') {
+        return ends_with_event_category_op(left, &["="]);
+    }
+    if !left.is_empty() {
+        return ends_with_event_category_op(left, RUST_OPS);
+    }
+    stripped[..i]
+        .iter()
+        .rev()
+        .map(|l| l.trim_end())
+        .find(|l| !l.is_empty())
+        .is_some_and(|prev| ends_with_event_category_op(prev, &[":"]))
+}
+
+/// 掃描生產程式碼中所有非 `event_category` 的大寫 `"ADMIN"` / `'ADMIN'` 字面值。
+///
+/// 豁免逐個字面值判定（見 [`is_audit_category_literal`]）。舊版只要同一敘述內出現
+/// `event_category` 字樣就豁免整個敘述的每一個 `"ADMIN"`——又是「豁免範圍大於它要
+/// 豁免的那一件事」。
+///
+/// 內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）只跳過**模組自己那幾行**。
+/// 原本是把模組起點當成 `.take(n)` 的生產碼終點，模組後面的生產碼整段不掃
+/// （CodeRabbit 於 #308 指出）。
+fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
+    if cfg_test_scan::is_test_only_file(rel) {
+        return Vec::new();
+    }
+    if !text.contains("\"ADMIN\"") && !text.contains("'ADMIN'") {
+        return Vec::new();
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let stripped = strip_comments(text);
+    let test_spans = cfg_test_scan::test_mod_spans(&stripped);
+
+    let mut out = Vec::new();
+    let mut consumed_markers: HashSet<usize> = HashSet::new();
+
+    for (i, line) in lines.iter().enumerate() {
+        if test_spans.iter().any(|span| span.contains(&i)) {
+            continue;
+        }
+        let line_code = stripped[i].as_str();
+        let need = ["\"ADMIN\"", "'ADMIN'"]
+            .iter()
+            .flat_map(|lit| line_code.match_indices(lit))
+            .filter(|&(col, lit)| !is_audit_category_literal(&stripped, i, col, lit))
+            .count();
+        if need == 0 {
+            continue;
+        }
+
+        let mut covered = 0usize;
+        while covered < need
+            && consume_marker(
+                &lines,
+                &stripped,
+                UPPERCASE_ADMIN_MARKER,
+                &mut consumed_markers,
+                i,
+            )
+        {
+            covered += 1;
+        }
+
+        if covered < need {
+            out.push(format!("{rel}:{}  {}", i + 1, line.trim()));
+        }
+    }
+    out
+}
+
+#[test]
+fn no_uppercase_admin_role_code_in_production_src() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = rust_files(&root.join("src"));
+    assert!(!files.is_empty(), "沒掃到任何 .rs，路徑設定有問題");
+
+    let offenders = scan_files(root, &files, read_source, uppercase_admin_violations)
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    assert!(
+        offenders.is_empty(),
+        "以下位置在生產程式碼使用大寫 \"ADMIN\" / 'ADMIN' 字面值（非 event_category）：\n{}\n\n\
+         資料庫不存在大寫 ADMIN 角色代碼——有效管理員代碼只有小寫 `admin`（ROLE_ADMIN_LEGACY）\
+         與 `SYSTEM_ADMIN`（ROLE_SYSTEM_ADMIN）。\n\
+         修法：改用 `CurrentUser::is_admin()`、`constants::ROLE_ADMIN_LEGACY` + `ROLE_SYSTEM_ADMIN`，\
+         或 SQL `r.code IN ('admin', 'SYSTEM_ADMIN')`。\n\
+         若確實非角色代碼且非 event_category，於該行正上方 3 行內註解加上 `{UPPERCASE_ADMIN_MARKER}`。",
+        offenders.join("\n")
+    );
+}
+
+#[test]
+fn uppercase_admin_guard_catches_transfer_and_health_regressions() {
+    // 0b20b0f~1: transfer.rs 硬編 "ADMIN"
+    let transfer_bug = r#"
+        let privileged = user_roles.iter().any(|r| {
+            ["ADMIN", crate::constants::ROLE_VET].contains(&r.as_str())
+        });
+    "#;
+    assert_eq!(
+        uppercase_admin_violations("transfer.rs", transfer_bug).len(),
+        1,
+        "應抓到 0b20b0f~1 類型的硬編大寫 \"ADMIN\" 角色陣列"
+    );
+
+    // 285f71a~1: health.rs SQL 硬編 'ADMIN'
+    let health_bug = r#"
+        let q = "SELECT email FROM users WHERE role = 'ADMIN' AND is_active = true";
+    "#;
+    assert_eq!(
+        uppercase_admin_violations("health.rs", health_bug).len(),
+        1,
+        "應抓到 285f71a~1 類型的 SQL 'ADMIN' 角色比對"
+    );
+}
+
+#[test]
+fn event_category_elsewhere_in_statement_does_not_exempt_role_admin() {
+    // 敘述裡別處出現 `event_category`，不代表這個 "ADMIN" 是稽核分類。
+    let struct_literal = r#"
+        let entry = ActivityLog {
+            actor_role: "ADMIN",
+            event_category: "SYSTEM",
+        };
+    "#;
+    let same_line = r#"
+        let ok = r == "ADMIN" && l.event_category == "SYSTEM";
+    "#;
+    let sql_same_line = r#"
+        let q = "SELECT event_category FROM logs WHERE role_code = 'ADMIN'";
+    "#;
+    let sql_multi_line = r#"
+        let q = sqlx::query(
+            "SELECT u.id, l.event_category
+             FROM users u JOIN user_roles ur ON ur.user_id = u.id
+             JOIN roles r ON r.id = ur.role_id
+             WHERE r.code = 'ADMIN'",
+        );
+    "#;
+    let prefixed_category_field = r#"
+        let entry = Snapshot { prev_event_category: "ADMIN" };
+    "#;
+    let folded_role_value = r#"
+        let entry = ActivityLog {
+            event_category: "SYSTEM",
+            actor_role:
+                "ADMIN",
+        };
+    "#;
+    let missed: Vec<&str> = [
+        ("struct_literal", struct_literal),
+        ("same_line", same_line),
+        ("sql_same_line", sql_same_line),
+        ("sql_multi_line", sql_multi_line),
+        ("prefixed_category_field", prefixed_category_field),
+        ("folded_role_value", folded_role_value),
+    ]
+    .into_iter()
+    .filter(|(_, src)| uppercase_admin_violations("x.rs", src).len() != 1)
+    .map(|(name, _)| name)
+    .collect();
+    assert!(
+        missed.is_empty(),
+        "以下案例的角色比對 \"ADMIN\" 沒有被攔截（應各 1 筆）：{missed:?}"
+    );
+}
+
+#[test]
+fn uppercase_admin_guard_allows_audit_event_category_and_unit_tests() {
+    let valid = r#"
+        let entry = ActivityLog {
+            event_category: "ADMIN",
+            event_type: "USER_CREATE",
+        };
+        if l.event_category == "ADMIN" || l.event_category == "SYSTEM" {
+            return true;
+        }
+        let folded = ActivityLog {
+            event_category:
+                "ADMIN",
+        };
+        log.event_category = "ADMIN";
+        let skip = l.event_category != "ADMIN";
+        let q = "SELECT id FROM user_activity_logs WHERE l.event_category = 'ADMIN'";
+        #[cfg(test)]
+        mod tests {
+            #[test]
+            fn case_insensitive_input() {
+                assert!(is_exempt(&["ADMIN"]));
+            }
+        }
+    "#;
+    assert!(
+        uppercase_admin_violations("valid.rs", valid).is_empty(),
+        "稽核 event_category 與 #[cfg(test)] 內的測試資料不應誤報"
+    );
+}
+
+#[test]
+fn method_level_cfg_test_does_not_hide_later_uppercase_admin() {
+    let src = r#"
+        impl Policy {
+            #[cfg(test)]
+            pub fn only_for_tests() -> bool {
+                true
+            }
+
+            pub fn privileged(roles: &[String]) -> bool {
+                roles.iter().any(|r| r == "ADMIN")
+            }
+        }
+
+        #[cfg(test)]
+        mod tests {
+            fn fixture() {
+                let _ = ["ADMIN"];
+            }
+        }
+    "#;
+    let hits = uppercase_admin_violations("policy.rs", src);
+    assert_eq!(
+        hits.len(),
+        1,
+        "方法層級 #[cfg(test)] 之後的生產碼 \"ADMIN\" 仍應被攔截，內嵌 mod tests 仍應略過：{hits:?}"
+    );
+    assert!(
+        hits[0].contains("policy.rs:9"),
+        "應指向生產碼那一行：{hits:?}"
+    );
+
+    // `#[cfg(test)] mod tests;` 只是宣告，不截斷其後的生產碼；整檔測試檔 `tests.rs` 整個略過。
+    let declared = r#"
+        #[cfg(test)]
+        mod tests;
+
+        fn later() -> &'static str { "ADMIN" }
+    "#;
+    assert_eq!(
+        uppercase_admin_violations("auth/mod.rs", declared).len(),
+        1,
+        "mod tests; 之後的生產碼應被掃描"
+    );
+    assert!(
+        uppercase_admin_violations("auth/tests.rs", declared).is_empty(),
+        "tests.rs 整檔視為測試，應略過"
+    );
+}
+
+#[test]
+fn production_uppercase_admin_after_inline_test_module_is_still_caught() {
+    // 測試模組不必擺在檔尾。舊版把模組起點當成 `.take(n)` 的生產碼終點，
+    // 於是模組**之後**的生產碼一行都不掃，而守衛照樣全綠（CodeRabbit 於 #308 指出）。
+    let src = r#"
+        pub fn before_tests() -> bool {
+            true
+        }
+
+        #[cfg(test)]
+        mod tests {
+            fn fixture() -> Vec<&'static str> {
+                vec!["ADMIN"]
+            }
+
+            #[test]
+            fn braces_in_fixture_do_not_end_the_module() {
+                let _ = "a } b { c";
+            }
+        }
+
+        pub fn privileged(roles: &[String]) -> bool {
+            roles.iter().any(|r| r == "ADMIN")
+        }
+    "#;
+    let hits = uppercase_admin_violations("policy.rs", src);
+    assert_eq!(
+        hits.len(),
+        1,
+        "模組內的 fixture 要略過，模組之後的生產碼 \"ADMIN\" 要抓到：{hits:?}"
+    );
+    assert!(
+        hits[0].contains("policy.rs:19"),
+        "應指向測試模組之後那一行：{hits:?}"
+    );
+}
+
+#[test]
+fn oldest_uppercase_admin_marker_is_consumed_first() {
+    // 標記在第 1、2 行，候選在第 3、5 行。由最新的先用時，第 3 行會拿走第 2 行的標記，
+    // 第 5 行的視窗（第 2–4 行）就沒有未消耗的標記，於是誤報——兩個標記本可全覆蓋。
+    let src = "        // UPPERCASE-ADMIN-NON-ROLE：外部系統的分類代碼，不是角色（一）
+        // UPPERCASE-ADMIN-NON-ROLE：外部系統的分類代碼，不是角色（二）
+        let a = external_bucket(\"ADMIN\");
+        let spacer = 0;
+        let b = external_bucket(\"ADMIN\");
+";
+    let hits = uppercase_admin_violations("t.rs", src);
+    assert!(hits.is_empty(), "兩個標記應各覆蓋一個候選：{hits:?}");
+}
+
+#[test]
+fn oldest_intentional_marker_is_consumed_first() {
+    // 同上，換成 SYSTEM_ADMIN 比對的標記——兩個出口共用 `consume_marker`，一併驗。
+    let src = "        // SYSTEM_ADMIN-ONLY：刻意只認 SYSTEM_ADMIN（一）
+        // SYSTEM_ADMIN-ONLY：刻意只認 SYSTEM_ADMIN（二）
+        let a = codes.iter().any(|c| c == ROLE_SYSTEM_ADMIN);
+        let spacer = 0;
+        let b = other.iter().any(|c| c == ROLE_SYSTEM_ADMIN);
+";
+    let hits = violations("t.rs", src);
+    assert!(hits.is_empty(), "兩個標記應各覆蓋一個比對：{hits:?}");
 }
