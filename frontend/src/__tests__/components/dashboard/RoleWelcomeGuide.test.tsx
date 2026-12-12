@@ -15,7 +15,7 @@ vi.mock('@/stores/auth', () => ({
     permissions: [],
     trainings: [],
   }),
-  useAuthHasRole: () => (role: string) => role === 'admin',
+  useAuthIsAdmin: () => true,
 }))
 
 vi.mock('react-i18next', () => ({

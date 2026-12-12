@@ -1,6 +1,7 @@
 import { Navigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import { useAuthHasPermission, useAuthHasRole, useAuthIsGuest, useAuthStore } from '@/stores/auth'
+import { useAuthHasPermission, useAuthHasRole, useAuthIsAdmin, useAuthIsGuest, useAuthStore } from '@/stores/auth'
+import { isAdminRole } from '@/lib/authRoles'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -37,10 +38,14 @@ export function RequirePermission({
     const { t } = useTranslation()
     const hasPermission = useAuthHasPermission()
     const hasRole = useAuthHasRole()
+    const isAdmin = useAuthIsAdmin()
     const isGuest = useAuthIsGuest()
     // auth 尚未初始化（checkAuth /me 尚未回來）時，權限清單可能還沒載入。
     // 此時先顯示載入中，避免在權限就緒前誤判「無權限」而卡住（尤其模擬登入 reload 後）。
     const isInitialized = useAuthStore((s) => s.isInitialized)
+
+    const matchesRole = (requiredRole: string) =>
+        isAdminRole(requiredRole) ? isAdmin : hasRole(requiredRole)
 
     // 檢查權限
     const checkAccess = (): boolean => {
@@ -51,7 +56,7 @@ export function RequirePermission({
         if (anyOf && anyOf.length > 0) {
             return anyOf.some(item => {
                 if (item.permission && hasPermission(item.permission)) return true
-                if (item.role && hasRole(item.role)) return true
+                if (item.role && matchesRole(item.role)) return true
                 return false
             })
         }
@@ -59,7 +64,7 @@ export function RequirePermission({
         // 檢查單一權限
         if (permission && hasPermission(permission)) return true
         // 檢查單一角色
-        if (role && hasRole(role)) return true
+        if (role && matchesRole(role)) return true
         // 如果沒有指定任何條件，預設有權限
         if (!permission && !role && (!anyOf || anyOf.length === 0)) return true
 

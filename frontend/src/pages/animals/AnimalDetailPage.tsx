@@ -9,7 +9,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ExportDialog } from '@/components/animal/ExportDialog'
 import { EmergencyMedicationDialog } from '@/components/animal/EmergencyMedicationDialog'
 import { EuthanasiaOrderDialog } from '@/components/animal/EuthanasiaOrderDialog'
-import { useAuthHasRole } from '@/stores/auth'
+import { useAuthIsAdmin } from '@/stores/auth'
 import { useUIPreferences } from '@/stores/uiPreferences'
 import { GuestHide } from '@/components/ui/guest-hide'
 import { Can } from '@/components/auth'
@@ -32,7 +32,7 @@ export function AnimalDetailPage() {
   const { t } = useTranslation()
   const animalId = id!
 
-  const hasRole = useAuthHasRole()
+  const isAdmin = useAuthIsAdmin()
   const { developerMode, toggleDeveloperMode } = useUIPreferences()
 
   const tabParam = searchParams.get('tab')
@@ -174,7 +174,7 @@ export function AnimalDetailPage() {
           transfers: queries.transfers,
           iacucEvents: queries.iacucEvents,
         }}
-        hasAdminRole={hasRole('admin')}
+        hasAdminRole={isAdmin}
         developerMode={developerMode}
         toggleDeveloperMode={toggleDeveloperMode}
         setActiveTab={setActiveTab}

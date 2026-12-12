@@ -58,7 +58,7 @@ function DelayedFallback({ delay = 300 }: { delay?: number }) {
 }
 
 export function MainLayout() {
-  const { user, hasRole, isGuest, isImpersonating, stopImpersonating } = useAuthStore()
+  const { user, isAdmin, isGuest, isImpersonating, stopImpersonating } = useAuthStore()
   const { t, i18n } = useTranslation()
   useSecurityAlerts()
   // 頁面捲軸就是下面這個 <main>（不是 window）。監聽掛在它身上並以事件委派處理其下所有
@@ -90,7 +90,7 @@ export function MainLayout() {
       const res = await api.get<{ warnings: { level: string; title: string; detail: string | null }[]; warn_count: number }>('/admin/config-warnings')
       return res.data
     },
-    enabled: hasRole('admin') && !sessionStorage.getItem(configWarningsSessionKey),
+    enabled: isAdmin() && !sessionStorage.getItem(configWarningsSessionKey),
     staleTime: Infinity,
     retry: false,
   })

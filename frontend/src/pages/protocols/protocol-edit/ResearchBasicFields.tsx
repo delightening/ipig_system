@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
-import { useAuthStore } from '@/stores/auth'
+import { useAuthHasRole, useAuthIsAdmin } from '@/stores/auth'
 import {
   PROJECT_TYPE_KEYS,
   PROJECT_CATEGORY_KEYS,
@@ -68,11 +68,9 @@ export function ResearchBasicFields({
   const handleContactSameAsPi = (checked: boolean) => {
     onUpdate('sponsor.contact_same_as_pi', checked)
   }
-  // 角色鍵與 ProtocolEditPage 對齊（含 SYSTEM_ADMIN），避免僅有 SYSTEM_ADMIN 者被鎖出設施欄位
-  const isAdminOrIacuc =
-    useAuthStore.getState().hasRole('admin') ||
-    useAuthStore.getState().hasRole('SYSTEM_ADMIN') ||
-    useAuthStore.getState().hasRole('IACUC_STAFF')
+  const isAdmin = useAuthIsAdmin()
+  const hasRole = useAuthHasRole()
+  const isAdminOrIacuc = isAdmin || hasRole('IACUC_STAFF')
 
   const toggleArray = (path: string, current: string[], option: string, checked: boolean) =>
     onUpdate(path, checked ? [...current, option] : current.filter((s) => s !== option))

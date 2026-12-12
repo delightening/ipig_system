@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { AlertCircle, Sparkles, X as XIcon } from 'lucide-react'
 
-import { useAuthUser, useAuthHasRole } from '@/stores/auth'
+import { useAuthUser, useAuthIsAdmin } from '@/stores/auth'
 import { useWelcomeGuidePref } from '@/hooks/useWelcomeGuidePref'
 import { TRAINING_ROLES, hasAnyRole } from '@/lib/constants'
 import { getGuidesForRoles } from './roleGuideConfig'
@@ -21,7 +21,7 @@ const SESSION_KEY = 'dashboard-welcome-dismissed'
 export function RoleWelcomeGuide() {
   const { t } = useTranslation()
   const user = useAuthUser()
-  const hasRole = useAuthHasRole()
+  const isAdmin = useAuthIsAdmin()
   const [sessionDismissed, setSessionDismissed] = useState(
     () => !!sessionStorage.getItem(SESSION_KEY),
   )
@@ -33,7 +33,6 @@ export function RoleWelcomeGuide() {
   // DashboardPage 另以同一個 pending 狀態壓住網格（顯示骨架），讓橫幅與網格同時定案、只繪製一次。
   if (!user || sessionDismissed || isPrefPending || !prefEnabled) return null
 
-  const isAdmin = hasRole('admin')
   const userRoles = user.roles || []
   const guides = getGuidesForRoles(userRoles)
 

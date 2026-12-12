@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { usePdfServiceHealth } from '@/hooks/usePdfServiceHealth'
-import { useAuthHasPermission, useAuthUser, useAuthHasRole } from '@/stores/auth'
+import { useAuthHasPermission, useAuthUser, useAuthIsAdmin } from '@/stores/auth'
 import {
     Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
@@ -86,8 +86,7 @@ export default function VetPatrolReportListPage() {
     const isVet = useAuthHasPermission()('animal.vet.recommend')
     // 撤回/刪除的顯示條件用：建立者本人（created_by）或 admin（比照後端 is_admin 短路）
     const currentUserId = useAuthUser()?.id ?? null
-    const hasRole = useAuthHasRole()
-    const isAdmin = hasRole('admin') || hasRole('SYSTEM_ADMIN')
+    const isAdmin = useAuthIsAdmin()
     const [filter, setFilter] = useState<StatusFilter>('all')
     // 檢視範圍：'relevant'=與我相關（預設）；'all'=全系統所有人的報告（僅 admin，後端亦 gate）
     const [scope, setScope] = useState<'relevant' | 'all'>('relevant')

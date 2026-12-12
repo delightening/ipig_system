@@ -7,6 +7,7 @@ import { attemptRefreshWithRetry } from '@/lib/api/client'
 import i18n from '@/lib/i18n'
 import { logger } from '@/lib/logger'
 import { broadcastAuth, onAuthBroadcast } from '@/lib/authBroadcast'
+import { hasAdminRole } from '@/lib/authRoles'
 import { isTabIdle } from '@/lib/tabActivity'
 
 export const expiresInToTimestamp = (expiresInSeconds: number): number =>
@@ -261,7 +262,7 @@ export const useAuthStore = create<AuthState>()(
         if (user.roles.includes('GUEST')) return true
         // SYSTEM_ADMIN 與舊版 admin 皆為超級管理員，比照後端 is_admin() 短路
         // （middleware/auth.rs::has_permission 對 is_admin 一律放行；兩者無顯式 permission grant）。
-        if (user.roles.includes('admin') || user.roles.includes('SYSTEM_ADMIN')) return true
+        if (hasAdminRole(user.roles)) return true
         return user.permissions.includes(permission)
       },
 
@@ -275,8 +276,7 @@ export const useAuthStore = create<AuthState>()(
       // 前端授權需與後端同語意，避免「按鈕顯示但後端擋下」或反之的不一致。
       isAdmin: () => {
         const { user } = get()
-        if (!user) return false
-        return user.roles.includes('admin') || user.roles.includes('SYSTEM_ADMIN')
+        return hasAdminRole(user?.roles)
       },
 
       isGuest: () => {
@@ -368,8 +368,7 @@ export const useAuthHasRole = () => {
   return useAuthStore.getState().hasRole
 }
 // admin 判定（SYSTEM_ADMIN || legacy admin，比照後端 is_admin()）。回傳布林、於角色變動時 rerender。
-export const useAuthIsAdmin = () =>
-  useAuthStore((s) => !!s.user && (s.user.roles.includes('admin') || s.user.roles.includes('SYSTEM_ADMIN')))
+export const useAuthIsAdmin = () => useAuthStore((s) => hasAdminRole(s.user?.roles))
 export const useAuthHasPermission = () => {
   useAuthStore((s) => s.user)
   return useAuthStore.getState().hasPermission
