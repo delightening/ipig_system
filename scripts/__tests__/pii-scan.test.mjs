@@ -43,6 +43,12 @@ function runScanner(argv, { names = FIXTURE, cwd } = {}) {
   }
 }
 
+// ⚠️ 刻意拼接而不是寫成字面量：完整寫出來會被這支掃描器自己抓到，
+// 於是每次改本測試檔都得 --no-verify。pii-scan.mjs 內部處理 DSN 範例時
+// 用的是同一招（見該檔 isUrlUserinfo 上方註解）。
+// 這不是繞過檢查——被擋的是「測試資料長得像個資」，不是真的有個資。
+const NON_WHITELISTED_EMAIL = ['someone', '@', 'realdomain', '.tw'].join('')
+
 function withTempMessage(text, fn) {
   const dir = mkdtempSync(path.join(tmpdir(), 'pii-msg-'))
   const file = path.join(dir, 'COMMIT_EDITMSG')
@@ -265,12 +271,6 @@ describe('缺口 2：人名比對本身', () => {
 })
 
 describe('既有偵測類別沒有被破壞', () => {
-  // ⚠️ 刻意拼接而不是寫成字面量：完整寫出來會被這支掃描器自己抓到，
-  // 於是每次改本測試檔都得 --no-verify。pii-scan.mjs 內部處理 DSN 範例時
-  // 用的是同一招（見該檔 isUrlUserinfo 上方註解）。
-  // 這不是繞過檢查——被擋的是「測試資料長得像個資」，不是真的有個資。
-  const NON_WHITELISTED_EMAIL = ['someone', '@', 'realdomain', '.tw'].join('')
-
   test('Email 仍會被抓', () => {
     withTempMessage(`fix: x\n\n聯絡 ${NON_WHITELISTED_EMAIL}\n`, (f) => {
       const { code, out } = runScanner(['--commit-msg', f])
@@ -427,6 +427,166 @@ describe('缺口 5：commit message 的編碼（CodeRabbit #24 第 5 輪）', ()
     withTempRepo({}, Buffer.from('fix: 調整權限，細節見私有 docs\n', 'utf8'), (f, dir) => {
       const { code, out } = runScanner(['--commit-msg', f], { cwd: dir })
       assert.equal(code, 0, `乾淨的 UTF-8 訊息不該被擋，實際 exit ${code}\n${out}`)
+    })
+  })
+})
+
+// 缺口 6：--push 的掃描範圍把「已經在遠端的 commit」算成新推送內容。
+//
+// 症狀：把遠端 main 合進 PR 分支之後，整批 main 的 commit 都落在
+// remoteOid..localOid 裡被重掃。GitHub squash merge 自動加的
+// `Co-authored-by:` trailer 帶著公司網域 email，於是每次合 main 都被
+// 自己的掃描器擋住——而那些內容早就在遠端上，擋下來阻止不了任何外洩，
+// 只會逼人用 --no-verify 把整個掃描器關掉。
+//
+// 這一組測試用「真的 bare remote + fetch」而不是手動塞 refs/remotes，
+// 因為要驗的就是真實工作流：遠端上已經有的東西不重掃，自己新加的照樣擋。
+describe('缺口 6：--push 只掃「這次真的會新增到遠端」的 commit', () => {
+  // ⚠️ 自帶 author/committer：CI runner 上沒有 git user.email／user.name。
+  const GIT_ENV = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 'pii-scan-test',
+    GIT_AUTHOR_EMAIL: 'pii-scan-test@example.com',
+    GIT_COMMITTER_NAME: 'pii-scan-test',
+    GIT_COMMITTER_EMAIL: 'pii-scan-test@example.com',
+  }
+  const REMOTE = 'delightening'
+  const ZERO = '0'.repeat(40)
+
+  /**
+   * 建一個暫時 repo：bare remote 上已經有 main 與 feature，本地 feature 停在
+   * 遠端那一版。`mainPii` 決定 main 上既有的那個 commit 把 email 放在哪：
+   * 'message'（模擬 squash merge 的 trailer）、'content'（檔案內容）、'none'。
+   *
+   * fixture 的 commit 一律帶 --no-verify：這裡要的是乾淨的 fixture，不該受
+   * 開發機全域 hook（core.hooksPath）影響。被跳過的是暫時 repo 的 hook，
+   * 不是本測試要驗的那支掃描器——掃描器是下面手動呼叫的。
+   */
+  function withMergeFixture({ mainPii = 'none' }, fn) {
+    const root = mkdtempSync(path.join(tmpdir(), 'pii-push-'))
+    const bare = path.join(root, 'remote.git')
+    const work = path.join(root, 'work')
+    const g = (args) =>
+      execFileSync('git', args, { cwd: work, encoding: 'utf8', env: GIT_ENV, stdio: ['pipe', 'pipe', 'pipe'] })
+    const write = (name, text) => writeFileSync(path.join(work, name), text, 'utf8')
+    const commit = (msg) => {
+      g(['add', '-A'])
+      g(['commit', '-q', '--no-verify', '-m', msg])
+      return g(['rev-parse', 'HEAD']).trim()
+    }
+    const runPush = (localOid, remoteOid, ref = 'refs/heads/feature') => {
+      try {
+        const out = execFileSync(process.execPath, [SCANNER, '--push', REMOTE], {
+          encoding: 'utf8',
+          cwd: work,
+          env: { ...GIT_ENV, PII_NAMES_FILE: FIXTURE },
+          input: `${ref} ${localOid} ${ref} ${remoteOid}\n`,
+        })
+        return { code: 0, out }
+      } catch (err) {
+        return { code: err.status ?? 1, out: (err.stdout ?? '') + (err.stderr ?? '') }
+      }
+    }
+    try {
+      execFileSync('git', ['init', '-q', '--bare', bare], { env: GIT_ENV })
+      execFileSync('git', ['init', '-q', '-b', 'main', work], { env: GIT_ENV })
+      write('base.txt', 'base\n')
+      commit('chore: base')
+      g(['switch', '-q', '-c', 'feature'])
+      write('feature.txt', 'feature 自己的乾淨內容\n')
+      const featureOnRemote = commit('feat: 分支自己的 commit')
+      g(['switch', '-q', 'main'])
+      write('main-note.txt', mainPii === 'content' ? `聯絡窗口 ${NON_WHITELISTED_EMAIL}\n` : 'main 的一般內容\n')
+      commit(
+        mainPii === 'message'
+          ? `chore: main 上的 squash commit (#324)\n\nCo-authored-by: somebody <${NON_WHITELISTED_EMAIL}>\n`
+          : 'chore: main 上的 squash commit (#324)'
+      )
+      g(['remote', 'add', REMOTE, bare])
+      g(['push', '-q', REMOTE, 'main', 'feature'])
+      g(['fetch', '-q', REMOTE])
+      g(['remote', 'set-head', REMOTE, 'main'])
+      g(['switch', '-q', 'feature'])
+      return fn({ g, write, commit, runPush, work, featureOnRemote, head: () => g(['rev-parse', 'HEAD']).trim() })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  const mergeMain = (ctx) =>
+    ctx.g(['merge', '-q', '--no-ff', '--no-verify', '-m', 'Merge branch main into feature', 'main'])
+
+  test('🔴 合入遠端 main：main 既有 commit 的 message 不該再擋 push', () => {
+    withMergeFixture({ mainPii: 'message' }, (ctx) => {
+      mergeMain(ctx)
+      const { code, out } = ctx.runPush(ctx.head(), ctx.featureOnRemote)
+      assert.equal(code, 0, `已經在遠端的 commit message 不該被當成新推送內容，實得 exit ${code}\n${out}`)
+    })
+  })
+
+  test('🔴 合入遠端 main：main 既有檔案內容也不該再擋 push', () => {
+    withMergeFixture({ mainPii: 'content' }, (ctx) => {
+      mergeMain(ctx)
+      const { code, out } = ctx.runPush(ctx.head(), ctx.featureOnRemote)
+      assert.equal(code, 0, `已經在遠端的檔案內容不該被當成新推送內容，實得 exit ${code}\n${out}`)
+    })
+  })
+
+  // 下面幾支守住「別把範圍縮太多」：合了 main 之後，分支自己的新內容照樣要擋。
+  test('分支自己新增的 commit message 含 email → 仍然擋下', () => {
+    withMergeFixture({ mainPii: 'none' }, (ctx) => {
+      mergeMain(ctx)
+      ctx.write('note.txt', '一般內容\n')
+      ctx.commit(`chore: 補一則說明\n\n有問題找 ${NON_WHITELISTED_EMAIL}\n`)
+      const { code, out } = ctx.runPush(ctx.head(), ctx.featureOnRemote)
+      assert.equal(code, 1, `分支自己的 commit message 含 email 必須擋下\n${out}`)
+      assert.match(out, /Email/)
+    })
+  })
+
+  test('分支自己新增的檔案行含 email → 仍然擋下', () => {
+    withMergeFixture({ mainPii: 'none' }, (ctx) => {
+      mergeMain(ctx)
+      ctx.write('leak.txt', `聯絡窗口 ${NON_WHITELISTED_EMAIL}\n`)
+      ctx.commit('chore: 新增聯絡資訊檔')
+      const { code, out } = ctx.runPush(ctx.head(), ctx.featureOnRemote)
+      assert.equal(code, 1, `分支自己新增的檔案內容含 email 必須擋下\n${out}`)
+      assert.match(out, /Email/)
+    })
+  })
+
+  // merge commit 預設沒有 patch 輸出，衝突解決時夾帶進來的內容（evil merge）
+  // 只有在組合 diff（--cc）裡看得到。原本 base..localOid 的整段 diff 有涵蓋
+  // 這一塊，縮範圍時不能把它弄丟。
+  test('merge 當下夾帶進來的內容（evil merge）→ 仍然擋下', () => {
+    withMergeFixture({ mainPii: 'none' }, (ctx) => {
+      ctx.g(['merge', '--no-commit', '--no-ff', '--no-verify', 'main'])
+      ctx.write('smuggled.txt', `合併時偷塞的 ${NON_WHITELISTED_EMAIL}\n`)
+      ctx.commit('Merge branch main into feature')
+      const { code, out } = ctx.runPush(ctx.head(), ctx.featureOnRemote)
+      assert.equal(code, 1, `merge commit 自己帶進來的內容必須擋下\n${out}`)
+      assert.match(out, /Email/)
+    })
+  })
+
+  test('新分支（remoteOid 全 0）→ 仍從 remote HEAD 推導，自己的新 commit 照樣擋', () => {
+    withMergeFixture({ mainPii: 'none' }, (ctx) => {
+      ctx.g(['switch', '-q', '-c', 'brand-new', 'main'])
+      ctx.write('leak.txt', `聯絡窗口 ${NON_WHITELISTED_EMAIL}\n`)
+      ctx.commit('chore: 新分支的第一個 commit')
+      const { code, out } = ctx.runPush(ctx.head(), ZERO, 'refs/heads/brand-new')
+      assert.equal(code, 1, `新分支自己的內容含 email 必須擋下\n${out}`)
+      assert.match(out, /Email/)
+    })
+  })
+
+  test('全新分支、只有乾淨 commit，且 main 上有既有 email → 通過', () => {
+    withMergeFixture({ mainPii: 'content' }, (ctx) => {
+      ctx.g(['switch', '-q', '-c', 'brand-new', 'main'])
+      ctx.write('clean.txt', '乾淨內容\n')
+      ctx.commit('chore: 乾淨的新分支 commit')
+      const { code, out } = ctx.runPush(ctx.head(), ZERO, 'refs/heads/brand-new')
+      assert.equal(code, 0, `乾淨的新分支不該被擋，實得 exit ${code}\n${out}`)
     })
   })
 })
