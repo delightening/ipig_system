@@ -15,6 +15,7 @@ import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { formatDate } from '@/lib/utils'
 import { queryKeys } from '@/lib/queryKeys'
+import { hasAdminRole } from '@/lib/authRoles'
 import { useAuthUser } from '@/stores/auth'
 import { userLabel, type UserOption } from './import-review/users'
 import type { ProtocolResponse } from '@/types'
@@ -58,9 +59,7 @@ export function PiDelegateCard({ protocolId }: Props) {
   })
 
   const isStudyDirector = !!user?.id && protocolResponse?.protocol.study_director_user_id === user.id
-  const hasEscalationPrivilege = user?.roles?.some(
-    (r) => ['IACUC_STAFF', 'SYSTEM_ADMIN', 'admin'].includes(r)
-  ) ?? false
+  const hasEscalationPrivilege = hasAdminRole(user?.roles) || (user?.roles?.includes('IACUC_STAFF') ?? false)
   // 顯示表單的門檻取寬鬆的一邊（SD 或執秘/admin 皆可能被後端放行，實際規則
   // 依「核准他人 vs 核准 SD 自己」而異，見 pi_delegate.rs）；真正把關在後端。
   const canManage = isStudyDirector || hasEscalationPrivilege

@@ -1,17 +1,17 @@
 import { Outlet } from 'react-router-dom'
 
-import { useAuthHasRole, useAuthIsGuest } from '@/stores/auth'
+import { useAuthIsAdmin, useAuthIsGuest } from '@/stores/auth'
 
 import { RequirePermission } from './RequirePermission'
 
 export function AdminRoute({ children }: { children?: React.ReactNode }) {
-    const hasRole = useAuthHasRole()
+    const isAdmin = useAuthIsAdmin()
     const isGuest = useAuthIsGuest()
 
     // Guest 全通行
     if (isGuest) return children ? <>{children}</> : <Outlet />
 
-    if (!hasRole('admin')) {
+    if (!isAdmin) {
         return (
             <RequirePermission role="admin">
                 {children || <Outlet />}
