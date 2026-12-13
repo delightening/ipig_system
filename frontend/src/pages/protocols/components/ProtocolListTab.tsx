@@ -29,7 +29,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { GuestHide } from '@/components/ui/guest-hide'
-import { useAuthHasPermission, useAuthHasRole } from '@/stores/auth'
+import { useAuthHasPermission, useAuthIsAdmin } from '@/stores/auth'
 import { Plus, Eye, Edit, FileText, Trash2, Copy, FileInput } from 'lucide-react'
 import { TableEmptyRow } from '@/components/ui/empty-state'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
@@ -54,7 +54,7 @@ export function ProtocolListTab() {
   // 不需要跟著抄 role 判斷。
   const canCreateProtocol = hasPermission('aup.protocol.create')
   const canDeletePermission = hasPermission('aup.protocol.delete')
-  const isAdmin = useAuthHasRole()('admin')
+  const isAdmin = useAuthIsAdmin()
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search, 400)
   const [statusFilter, setStatusFilter] = useState<string>('all')

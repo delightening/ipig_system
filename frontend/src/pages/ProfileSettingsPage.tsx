@@ -49,7 +49,7 @@ function computeCompletion(
 
 export function ProfileSettingsPage() {
     const { t } = useTranslation()
-    const { user: currentUser, checkAuth, hasRole } = useAuthStore()
+    const { user: currentUser, checkAuth, isAdmin } = useAuthStore()
     const { toast } = useToast()
     const queryClient = useQueryClient()
 
@@ -69,7 +69,7 @@ export function ProfileSettingsPage() {
     const showPersonnel = hasAnyRole(currentUser?.roles, AUP_PERSONNEL_ROLES)
     const showTraining = hasAnyRole(currentUser?.roles, TRAINING_ROLES)
     const showEntryDate = isInternal
-    const showTwoFactor = hasRole('admin')
+    const showTwoFactor = isAdmin()
     const showMcp = isInternal
 
     // 首次載入 currentUser 時同步表單，並僅初始化一次 editing（完整→唯讀，未完整→編輯）
