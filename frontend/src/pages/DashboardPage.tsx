@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { LayoutItem, Layout } from 'react-grid-layout/legacy'
 import api from '@/lib/api'
-import { useAuthStore } from '@/stores/auth'
+import { useAuthIsAdmin, useAuthStore } from '@/stores/auth'
 import { PageHeader } from '@/components/ui/page-header'
 import { toast } from '@/components/ui/use-toast'
 import { logger } from '@/lib/logger'
@@ -55,10 +55,10 @@ export function DashboardPage() {
   const queryClient = useQueryClient()
   // R34-12: hasErpPermission 改用 store selector — 只在 user.roles / user.permissions 真的變動時
   // 重算，避免任意 user 欄位（如 last_login_at refresh）觸發 dashboard 全 re-render
-  const hasRole = useAuthStore((s) => s.hasRole)
+  const isAdmin = useAuthIsAdmin()
   const hasPermission = useAuthStore((s) => s.hasPermission)
   const hasErpPermission = useAuthStore((s) => {
-    if (s.hasRole('admin')) return true
+    if (s.isAdmin()) return true
     const u = s.user
     if (!u) return false
     // coderabbit-fix: 涵蓋精確 'erp' 權限（widgetPermissions 用 'erp' 作 key）
@@ -137,9 +137,9 @@ export function DashboardPage() {
     const permission = widgetPermissions[widgetId]
     if (!permission) return true
     const hasWidgetPermission = (p: string) =>
-      p === 'erp' ? hasErpPermission : p === 'admin' ? hasRole('admin') : hasPermission(p)
+      p === 'erp' ? hasErpPermission : p === 'admin' ? isAdmin : hasPermission(p)
     return Array.isArray(permission) ? permission.some(hasWidgetPermission) : hasWidgetPermission(permission)
-  }, [hasErpPermission, hasRole, hasPermission])
+  }, [hasErpPermission, isAdmin, hasPermission])
 
   const availableWidgets = useMemo(
     () => workingLayout.filter((w) => isWidgetPermitted(w.i)),

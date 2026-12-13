@@ -22,7 +22,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
-import { useAuthHasRole } from '@/stores/auth'
+import { useAuthIsAdmin } from '@/stores/auth'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Loader2, Plus, Tags, ChevronRight, ChevronDown, FolderOpen, FolderTree, Trash2 } from 'lucide-react'
@@ -46,8 +46,7 @@ interface EditCategoriesDialogProps {
 export function EditCategoriesDialog({ open, onOpenChange }: EditCategoriesDialogProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const hasRole = useAuthHasRole()
-  const isAdmin = hasRole('admin')
+  const isAdmin = useAuthIsAdmin()
   const { dialogState, confirm } = useConfirmDialog()
   const [selectedCategoryCode, setSelectedCategoryCode] = useState<string>('')
   const [selectedTarget, setSelectedTarget] = useState<string>('') // EDIT_CATEGORY_VALUE or sub.code
