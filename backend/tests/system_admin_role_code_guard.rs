@@ -412,6 +412,9 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 ///
 /// 標記必須**真的在註解裡**：判準是「raw 有、stripped（無註解版）沒有」，
 /// 否則 `let note = "SYSTEM_ADMIN-ONLY";` 這種字串字面值也會被當成刻意標記。
+///
+/// 標記也必須來自**生產碼**。內嵌測試模組裡的註解不算，而這件事由呼叫端負責：
+/// [`uppercase_admin_violations`] 餵進來的 `lines` 已經把測試模組換成空白了。
 fn consume_marker(
     lines: &[&str],
     stripped: &[String],
@@ -960,12 +963,31 @@ fn function_named_is_admin_does_not_count_as_fallback() {
 
 /// `left`（字面值左側的程式碼，已去尾端空白）是否以 `event_category <op>` 結尾。
 /// `event_category` 前一個字元不得是識別字字元，`prev_event_category:` 不算。
-fn ends_with_event_category_op(left: &str, ops: &[&str]) -> bool {
+///
+/// `fold_case` 只給 SQL 用：PostgreSQL 把**未加引號**的識別字摺成小寫，
+/// `WHERE EVENT_CATEGORY = 'ADMIN'` 與 `WHERE event_category = 'ADMIN'` 指的是同一個欄位，
+/// 大小寫敏感的比對會把前者誤報成角色代碼（CodeRabbit 於 #308 指出）。
+/// Rust 的欄位名由 Rust 決定、`'ADMIN'` 字面值本身也是資料值，兩者都維持大小寫敏感。
+fn ends_with_event_category_op(left: &str, ops: &[&str], fold_case: bool) -> bool {
     ops.iter().any(|op| {
         left.strip_suffix(op)
-            .and_then(|rest| rest.trim_end().strip_suffix("event_category"))
+            .and_then(|rest| strip_event_category(rest.trim_end(), fold_case))
             .is_some_and(|before| !before.ends_with(|c: char| c.is_alphanumeric() || c == '_'))
     })
+}
+
+/// 去掉 `rest` 尾端的 `event_category` 識別字，回傳它左邊那段文字。
+fn strip_event_category(rest: &str, fold_case: bool) -> Option<&str> {
+    const IDENT: &str = "event_category";
+    let cut = rest.len().checked_sub(IDENT.len())?;
+    // `get` 回 `None` 就表示 `cut` 不在字元邊界上，多位元組字元混在裡面也不會 panic。
+    let tail = rest.get(cut..)?;
+    let hit = if fold_case {
+        tail.eq_ignore_ascii_case(IDENT)
+    } else {
+        tail == IDENT
+    };
+    hit.then_some(&rest[..cut])
 }
 
 /// `stripped[i][col..]` 開頭的大寫 ADMIN 字面值是不是稽核分類 `event_category` 的值。
@@ -974,22 +996,23 @@ fn ends_with_event_category_op(left: &str, ops: &[&str]) -> bool {
 /// （同一個 struct literal 的另一個欄位、SELECT 欄位清單）不代表這個字面值是分類。
 /// - Rust `"ADMIN"`：左側是 `event_category:` / `==` / `!=` / `=`；左側只剩縮排時
 ///   （rustfmt 把 struct 欄位的值折到下一行），改看上一個非空行是否以 `event_category:` 結尾。
-/// - SQL `'ADMIN'`：只接受同一行的 `event_category = 'ADMIN'`。
+/// - SQL `'ADMIN'`：只接受同一行的 `event_category = 'ADMIN'`，欄位名不分大小寫
+///   （PostgreSQL 的識別字摺疊，見 [`ends_with_event_category_op`]）。
 fn is_audit_category_literal(stripped: &[String], i: usize, col: usize, lit: &str) -> bool {
     const RUST_OPS: &[&str] = &[":", "==", "!=", "="];
     let left = stripped[i][..col].trim_end();
     if lit.starts_with('\'') {
-        return ends_with_event_category_op(left, &["="]);
+        return ends_with_event_category_op(left, &["="], true);
     }
     if !left.is_empty() {
-        return ends_with_event_category_op(left, RUST_OPS);
+        return ends_with_event_category_op(left, RUST_OPS, false);
     }
     stripped[..i]
         .iter()
         .rev()
         .map(|l| l.trim_end())
         .find(|l| !l.is_empty())
-        .is_some_and(|prev| ends_with_event_category_op(prev, &[":"]))
+        .is_some_and(|prev| ends_with_event_category_op(prev, &[":"], false))
 }
 
 /// 掃描生產程式碼中所有非 `event_category` 的大寫 `"ADMIN"` / `'ADMIN'` 字面值。
@@ -998,9 +1021,16 @@ fn is_audit_category_literal(stripped: &[String], i: usize, col: usize, lit: &st
 /// `event_category` 字樣就豁免整個敘述的每一個 `"ADMIN"`——又是「豁免範圍大於它要
 /// 豁免的那一件事」。
 ///
-/// 內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）只跳過**模組自己那幾行**。
+/// 內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）只跳過**模組自己佔的那幾個位元組**。
 /// 原本是把模組起點當成 `.take(n)` 的生產碼終點，模組後面的生產碼整段不掃
 /// （CodeRabbit 於 #308 指出）。
+///
+/// ⚠️ 先把模組換成空白、再從那份「只剩生產碼」的文字取行，是刻意的：
+/// 原本模組的行只是**不當候選**，裡面的註解標記卻照樣能被
+/// 「模組結束後緊接的」生產碼拿去豁免（[`consume_marker`] 看的是原始行）
+/// ——又是豁免來源的範圍大於它該保護的那一件事（CodeRabbit 於 #308 指出）。
+/// 換成空白之後，模組內的標記對 [`consume_marker`] 自然不存在，
+/// 而模組外、乃至閉合 `}` 同一行後面的標記與生產碼都完整保留。
 fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
     if cfg_test_scan::is_test_only_file(rel) {
         return Vec::new();
@@ -1008,17 +1038,14 @@ fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
     if !text.contains("\"ADMIN\"") && !text.contains("'ADMIN'") {
         return Vec::new();
     }
-    let lines: Vec<&str> = text.lines().collect();
-    let stripped = strip_comments(text);
-    let test_spans = cfg_test_scan::test_mod_spans(&stripped);
+    let production = cfg_test_scan::blank_test_mods(text);
+    let lines: Vec<&str> = production.lines().collect();
+    let stripped = strip_comments(&production);
 
     let mut out = Vec::new();
     let mut consumed_markers: HashSet<usize> = HashSet::new();
 
     for (i, line) in lines.iter().enumerate() {
-        if test_spans.iter().any(|span| span.contains(&i)) {
-            continue;
-        }
         let line_code = stripped[i].as_str();
         let need = ["\"ADMIN\"", "'ADMIN'"]
             .iter()
@@ -1289,4 +1316,104 @@ fn oldest_intentional_marker_is_consumed_first() {
 ";
     let hits = violations("t.rs", src);
     assert!(hits.is_empty(), "兩個標記應各覆蓋一個比對：{hits:?}");
+}
+
+// ── CodeRabbit 於 #308 第二輪指出的回歸測試 ──
+
+#[test]
+fn sql_event_category_identifier_is_case_folded() {
+    // PostgreSQL 把未加引號的識別字摺成小寫：`WHERE EVENT_CATEGORY = 'ADMIN'` 與
+    // `WHERE event_category = 'ADMIN'` 指的是同一個欄位，所以 SQL 的稽核分類判定
+    // 不能大小寫敏感。
+    let exempt = [
+        (
+            "upper",
+            r#"
+        let q = "SELECT id FROM user_activity_logs WHERE EVENT_CATEGORY = 'ADMIN'";
+    "#,
+        ),
+        (
+            "mixed_with_alias",
+            r#"
+        let q = "SELECT id FROM user_activity_logs WHERE l.Event_Category = 'ADMIN'";
+    "#,
+        ),
+    ];
+    let reported: Vec<&str> = exempt
+        .into_iter()
+        .filter(|(_, src)| !uppercase_admin_violations("x.rs", src).is_empty())
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        reported.is_empty(),
+        "大小寫不同仍是同一個 event_category 欄位，不該誤報：{reported:?}"
+    );
+
+    // 以下維持原樣，都還要被攔截：
+    // 1. Rust 的欄位名由 Rust 決定，不摺大小寫——`EVENT_CATEGORY` 不是那個欄位。
+    // 2. 前綴不同的欄位（`PREV_EVENT_CATEGORY`）不是稽核分類。
+    // 3. 真正的角色代碼比對，欄位名大寫也一樣要抓。
+    let still_caught = [
+        (
+            "rust_field_upper",
+            "        let e = ActivityLog { EVENT_CATEGORY: \"ADMIN\" };\n",
+        ),
+        (
+            "prefixed_sql_column",
+            r#"
+        let q = "SELECT id FROM logs WHERE PREV_EVENT_CATEGORY = 'ADMIN'";
+    "#,
+        ),
+        (
+            "role_code_upper_column",
+            r#"
+        let q = "SELECT u.email FROM users u JOIN roles r ON r.id = u.id WHERE R.CODE = 'ADMIN'";
+    "#,
+        ),
+    ];
+    let missed: Vec<&str> = still_caught
+        .into_iter()
+        .filter(|(_, src)| uppercase_admin_violations("x.rs", src).len() != 1)
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        missed.is_empty(),
+        "以下案例應各被攔截 1 筆，實際沒有：{missed:?}"
+    );
+}
+
+#[test]
+fn marker_inside_test_module_does_not_exempt_production_literal() {
+    // 測試模組的行本來就不是候選，但它裡面的註解標記原本仍能被「模組結束後緊接的」
+    // 生產碼拿去豁免——又是豁免來源的範圍大於它該保護的那一件事。
+    let from_inside = "        #[cfg(test)]
+        mod tests {
+            // UPPERCASE-ADMIN-NON-ROLE：測試資料用的分類代碼，不是角色
+        }
+        let privileged = roles.contains(\"ADMIN\");
+";
+    let hits = uppercase_admin_violations("policy.rs", from_inside);
+    assert_eq!(
+        hits.len(),
+        1,
+        "測試模組內的註解不該豁免模組外的生產碼字面值：{hits:?}"
+    );
+    assert!(
+        hits[0].contains("policy.rs:5"),
+        "被抓的應是生產碼那一行：{hits:?}"
+    );
+
+    // 反面：模組結束之後的生產碼註解標記仍然有效。
+    let from_production = "        #[cfg(test)]
+        mod tests {
+            let _ = [\"ADMIN\"];
+        }
+        // UPPERCASE-ADMIN-NON-ROLE：外部系統的分類代碼，不是角色
+        let privileged = roles.contains(\"ADMIN\");
+";
+    assert!(
+        uppercase_admin_violations("policy.rs", from_production).is_empty(),
+        "緊接在模組之後的生產碼標記應照樣有效：{:?}",
+        uppercase_admin_violations("policy.rs", from_production)
+    );
 }

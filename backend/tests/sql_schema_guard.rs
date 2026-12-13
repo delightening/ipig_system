@@ -17,13 +17,18 @@
 //! ## 範圍與限制（best-effort 守衛，不是完整保證）
 //!
 //! - 掃描範圍：`backend/src/` 的生產程式碼。內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）
-//!   **那幾行**、以及整檔測試檔（`tests.rs` 或 `tests/` 目錄下）略過；模組**後面**的生產碼照掃，
-//!   掛在 `fn` / `impl` 上的 `#[cfg(test)]` 也不略過，判斷邏輯見 `common/cfg_test_scan.rs`。
-//! - 檔案與 migration 的列舉錯誤一律讓測試失敗，不靜默略過（見 `common/fs_scan.rs`）：
-//!   部分掃描下回報全綠，比沒有守衛更糟。
+//!   **佔的那幾個位元組**、以及整檔測試檔（`tests.rs` 或 `tests/` 目錄下）略過；模組**後面**
+//!   （含閉合 `}` 同一行後面）的生產碼照掃，掛在 `fn` / `impl` 上的 `#[cfg(test)]` 也不略過，
+//!   判斷邏輯見 `common/cfg_test_scan.rs`。
+//! - 檔案與 migration 的列舉錯誤一律讓測試失敗，不靜默略過（見 `common/fs_scan.rs`
+//!   與 [`migration_sql_files`]）：部分掃描下回報全綠，比沒有守衛更糟。
 //! - migrations 依檔名順序套用：`CREATE` 加入 relation；`DROP TABLE|VIEW` 與
-//!   `ALTER TABLE ... RENAME TO` 的舊名會被移除；`ALTER TABLE IF EXISTS` 的 rename
-//!   只在來源確實存在時才改名（PostgreSQL 在來源不存在時整段跳過）。
+//!   `ALTER TABLE ... RENAME TO` 的舊名會被移除（`DROP TABLE users` 也清掉欄位集合）；
+//!   `ALTER TABLE IF EXISTS` 的 rename 只在來源確實存在時才改名
+//!   （PostgreSQL 在來源不存在時整段跳過）。
+//! - CTE 名稱只在**同一條查詢**內豁免 relation 檢查：同一個字面值，或可確定串成同一條
+//!   查詢的片段（`format!` 插值、`QueryBuilder::push` 的 CTE 續段），見 [`scan_source`]。
+//! - 未限定的 `pg_` 名字不整批豁免，要查 [`BUILTIN_RELATIONS`]：拼錯的 catalog 名字要報錯。
 //! - 不涵蓋：動態表名（`FROM {}` / `INTO {}`）、`QueryBuilder::push` 的續段、`concat!` 拼出的
 //!   SQL、單獨成一個字串字面值的 `DELETE FROM `、逗號 join 的第二張表、`DELETE ... USING`。
 //! - 已知限制（CodeRabbit 於 #308 指出，刻意不修）：relation 一律只記**未限定的名字**，
@@ -32,6 +37,7 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[path = "common/cfg_test_scan.rs"]
@@ -48,6 +54,7 @@ const BUILTIN_RELATIONS: &[&str] = &[
     "pg_tables",
     "pg_class",
     "pg_namespace",
+    "pg_index",
     "pg_indexes",
     "pg_trigger",
     "pg_proc",
@@ -107,7 +114,19 @@ const SQL_NON_TABLE_KEYWORDS: &[&str] = &[
 #[derive(Debug, Clone)]
 struct StringLiteral {
     line: usize,
+    /// 字面值開頭（引號或 `r`）在原始碼中的位元組位置，用來往左找它的綁定名。
+    start: usize,
     value: String,
+}
+
+/// 一個字串字面值在 Rust 層的「組裝身分」：它綁到哪個名字（`let X = …` / `const X: … = …`），
+/// 以及它內部插了哪些 `{name}` 佔位符。
+#[derive(Debug)]
+struct SqlLiteral {
+    line: usize,
+    tokens: Vec<String>,
+    binding: Option<String>,
+    mentions: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -290,6 +309,42 @@ fn read_qualified_ident(tokens: &[String], idx: usize) -> Option<(Option<&str>, 
     Some((None, first, idx + 1))
 }
 
+/// 從目錄項目挑出要套用的 migration：**先看副檔名**，再用**可失敗的** metadata
+/// 判定是不是一般檔案，錯誤帶著路徑往上傳。確定不是一般檔案的項目才略過。
+///
+/// ⚠️ 原本是 `p.extension() == Some("sql") && p.is_file()`。[`Path::is_file`] 在 metadata
+/// 取不到時回 `false`（不是回錯誤），於是一個目標讀不到的 `.sql` symlink 會被**靜默丟掉**，
+/// 其餘 migration 仍能滿足「非空」與「找到核心表」兩項斷言——守衛在不完整的掃描下
+/// 回報全綠，正是 `common/fs_scan.rs` 修掉的那個形狀（CodeRabbit 於 #308 指出）。
+/// 副檔名先判斷，`down/` 這類子目錄就不必取 metadata。
+///
+/// metadata 取得器由參數注入而不是直接呼叫 [`fs::metadata`]，是為了可測：
+/// 不必在 Windows 上造一個目標壞掉的 symlink，就能注入「這一筆讀不到」。
+/// 同理由見 `common/fs_scan.rs` 的 `collect_paths` 為什麼吃 iterator。
+fn migration_sql_files<F>(paths: Vec<PathBuf>, is_regular_file: F) -> Result<Vec<PathBuf>, String>
+where
+    F: Fn(&Path) -> io::Result<bool>,
+{
+    let mut files = Vec::new();
+    for path in paths {
+        if path.extension().and_then(|e| e.to_str()) != Some("sql") {
+            continue;
+        }
+        if is_regular_file(&path)
+            .map_err(|e| format!("讀取 {} 的 metadata 失敗：{e}", path.display()))?
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// `fs::metadata` 跟隨 symlink，與 `common/fs_scan.rs` 的選擇一致。
+fn is_regular_file(path: &Path) -> io::Result<bool> {
+    fs::metadata(path).map(|m| m.is_file())
+}
+
 fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
     let mut schema = MigrationSchema::default();
     for b in BUILTIN_RELATIONS {
@@ -299,12 +354,11 @@ fn parse_migrations(migrations_dir: &Path) -> MigrationSchema {
     // 先把 entries **可失敗地**收齊，再排序套用。原本是 `read_dir(...).flatten()`：
     // 逐筆錯誤被吞掉，漏掉的 migration 若 `DROP` 了某張表，守衛會誤留該表，
     // 於是引用已刪除表的過期查詢被放行（CodeRabbit 於 #308 指出）。
-    let mut files: Vec<PathBuf> = fs_scan::read_dir_paths(migrations_dir)
-        .unwrap_or_else(|e| panic!("{e}"))
-        .into_iter()
-        .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("sql") && p.is_file())
-        .collect();
-    files.sort();
+    let files = migration_sql_files(
+        fs_scan::read_dir_paths(migrations_dir).unwrap_or_else(|e| panic!("{e}")),
+        is_regular_file,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
     assert!(!files.is_empty(), "backend/migrations 找不到任何 .sql 檔");
 
     for path in files {
@@ -377,6 +431,12 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                         }
                         while let Some((_sch, name, next)) = read_qualified_ident(&tokens, j) {
                             schema.relations.remove(name);
+                            // 表被 DROP 掉，它的欄位集合也要跟著清掉：之後的
+                            // `CREATE TABLE users` 只會**加入**欄位，殘留的舊欄位會讓
+                            // 守衛看到一張資料庫裡不存在的 schema（CodeRabbit 於 #308 指出）。
+                            if name == "users" {
+                                schema.users_columns.clear();
+                            }
                             j = next;
                             if tokens.get(j).map(String::as_str) != Some(",") {
                                 break;
@@ -581,6 +641,7 @@ fn extract_rust_string_literals(src: &str) -> Vec<StringLiteral> {
                         if matched == hashes {
                             out.push(StringLiteral {
                                 line: start_line,
+                                start: i,
                                 value: src[content_start..j].to_string(),
                             });
                             i = j + 1 + hashes;
@@ -607,6 +668,7 @@ fn extract_rust_string_literals(src: &str) -> Vec<StringLiteral> {
         // 一般雙引號字串
         if b[i] == b'"' {
             let start_line = line;
+            let lit_start = i;
             i += 1;
             let mut buf = String::new();
             while i < b.len() {
@@ -638,6 +700,7 @@ fn extract_rust_string_literals(src: &str) -> Vec<StringLiteral> {
             }
             out.push(StringLiteral {
                 line: start_line,
+                start: lit_start,
                 value: buf,
             });
             continue;
@@ -704,19 +767,26 @@ fn looks_like_sql(tokens: &[String]) -> bool {
             || tail.windows(2).any(|w| w[0] == "insert" && w[1] == "into")
             || tail.windows(2).any(|w| w[0] == "delete" && w[1] == "from")
             || tail.iter().any(|t| t == "update"));
-    // `QueryBuilder::push` 續段：例如 `GROUP BY ... ), next_cte AS ( SELECT ... ) SELECT ... FROM ...`
-    let is_cte_continuation = tail
-        .windows(4)
-        .any(|w| w[0] == ")" && w[1] == "," && is_ident(&w[2]) && w[3] == "as")
-        && tail.iter().any(|t| t == "select")
-        && tail.iter().any(|t| t == "from");
-
     starts_insert
         || starts_delete
         || starts_update
         || starts_select
         || starts_with
-        || is_cte_continuation
+        || is_cte_continuation(tail)
+}
+
+/// 這串 token 是不是 `QueryBuilder::push` 拆開的 CTE 續段：
+/// `GROUP BY … ), next_cte AS ( SELECT … FROM …`。
+///
+/// 這種片段不可能是獨立的一條查詢——開頭的 `)` 要靠前面幾段才閉合——所以它必然屬於
+/// 同一個 `QueryBuilder` 組起來的那條查詢，可以共用同檔案的 CTE 名稱。
+/// `services/report.rs` 與 `services/stock/inventory.rs` 都是這種寫法。
+fn is_cte_continuation(tokens: &[String]) -> bool {
+    tokens
+        .windows(4)
+        .any(|w| w[0] == ")" && w[1] == "," && is_ident(&w[2]) && w[3] == "as")
+        && tokens.iter().any(|t| t == "select")
+        && tokens.iter().any(|t| t == "from")
 }
 
 /// 擷取 `WITH [RECURSIVE] cte1 AS (...), cte2 AS (...)` 與跨字面值續段 `), cte2 AS (...)`
@@ -891,9 +961,12 @@ fn extract_referenced_relations(tokens: &[String], file_ctes: &HashSet<String>) 
                 // `foo(...)` 是集合回傳函式（例如 `unnest(...)` / `jsonb_array_elements(...)`）
                 let is_func_call =
                     tokens.get(after).map(String::as_str) == Some("(") && tokens[i] != "into";
-                let is_pg_catalog = sch == Some("information_schema")
-                    || sch == Some("pg_catalog")
-                    || name.starts_with("pg_");
+                // 只有**限定**到 catalog schema 時才整批豁免。未限定的 `pg_` 名字照樣要查
+                // migration 與 `BUILTIN_RELATIONS`：原本的前綴豁免讓
+                // `FROM pg_stat_actvity` 這種拼錯的 catalog 名字在查表之前就過關
+                // （CodeRabbit 於 #308 指出）。新增用到的 catalog relation 要補進
+                // `BUILTIN_RELATIONS`——那正是本守衛要的「寫下來才算知道」。
+                let is_pg_catalog = sch == Some("information_schema") || sch == Some("pg_catalog");
                 if !is_func_call
                     && !is_pg_catalog
                     && !ctes.contains(name)
@@ -1010,28 +1083,48 @@ fn check_nonexistent_users_columns(tokens: &[String], file_ctes: &HashSet<String
     violations
 }
 
-/// 把內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）**佔用的那幾行**換成空行，避免
-/// SQL parser 單元測試裡的 `INSERT INTO foo` 假陽性。掛在 `fn` / `impl` / `const` 上的
+/// 把內嵌單元測試模組（`#[cfg(test)] mod xxx { … }`）**佔用的那幾個位元組**換成空白，
+/// 避免 SQL parser 單元測試裡的 `INSERT INTO foo` 假陽性。掛在 `fn` / `impl` / `const` 上的
 /// `#[cfg(test)]` 不略過，見 [`cfg_test_scan`]。
 ///
 /// ⚠️ 原本是「截斷模組起點之後的全部內容」。測試模組不必擺在檔尾，正式函式寫在它
 /// **後面**時那整段生產 SQL 一行都不掃，而守衛照樣全綠（CodeRabbit 於 #308 指出）。
 ///
-/// 換成空行而不是刪行：行號要跟原始碼對齊，違規訊息才指得到正確的行。
+/// 換成空白而不是刪掉：行號與欄位位移要跟原始碼對齊，違規訊息才指得到正確的行。
 fn production_source(src: &str) -> String {
-    let lines: Vec<&str> = src.split_inclusive('\n').collect();
-    let test_spans = cfg_test_scan::test_mod_spans(&lines);
-    let mut out = String::with_capacity(src.len());
-    for (i, line) in lines.iter().enumerate() {
-        if test_spans.iter().any(|span| span.contains(&i)) {
-            if line.ends_with('\n') {
-                out.push('\n');
-            }
-        } else {
-            out.push_str(line);
-        }
-    }
-    out
+    cfg_test_scan::blank_test_mods(src)
+}
+
+/// 字面值左邊最近的 `let X = …` / `const X: … = …` / `static X: … = …` 綁定名。
+/// 邊界是上一個 `;`、`{` 或 `}`——再往前就是別的敘述了。`_` 不算綁定。
+fn binding_name(src: &str, lit_start: usize) -> Option<String> {
+    let before = src.get(..lit_start)?;
+    let stmt_start = [';', '{', '}']
+        .iter()
+        .filter_map(|c| before.rfind(*c))
+        .max()
+        .map_or(0, |p| p + 1);
+    let stmt = &before[stmt_start..];
+    let (at, kw) = ["let ", "const ", "static "]
+        .iter()
+        .filter_map(|kw| stmt.rfind(kw).map(|p| (p, *kw)))
+        .max_by_key(|(p, _)| *p)?;
+    let name: String = stmt[at + kw.len()..]
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_alphanumeric() || *c == '_')
+        .collect();
+    (name != "_" && is_ident(&name)).then_some(name)
+}
+
+/// 字面值裡的 `{name}` 佔位符名稱（`{}`、`{0}`、`{x:?}` 的格式規格都切掉）。
+fn placeholder_names(tokens: &[String]) -> Vec<String> {
+    tokens
+        .iter()
+        .filter_map(|t| t.strip_prefix('{')?.strip_suffix('}'))
+        .map(|inner| inner.split(':').next().unwrap_or("").trim().to_string())
+        .filter(|name| is_ident(name))
+        .collect()
 }
 
 fn scan_source(rel: &str, src: &str, schema: &MigrationSchema) -> (Vec<String>, Vec<String>) {
@@ -1039,30 +1132,68 @@ fn scan_source(rel: &str, src: &str, schema: &MigrationSchema) -> (Vec<String>, 
         return (Vec::new(), Vec::new());
     }
     let prod = production_source(src);
-    let literals: Vec<(usize, Vec<String>)> = extract_rust_string_literals(&prod)
+    let literals: Vec<SqlLiteral> = extract_rust_string_literals(&prod)
         .into_iter()
-        .map(|lit| (lit.line, tokenize_sql(&lit.value)))
+        .map(|lit| {
+            let tokens = tokenize_sql(&lit.value);
+            SqlLiteral {
+                line: lit.line,
+                binding: binding_name(&prod, lit.start),
+                mentions: placeholder_names(&tokens),
+                tokens,
+            }
+        })
         .collect();
 
-    // 收集同檔案所有 CTE 名稱（支援 `QueryBuilder::push` 與 `const BASE_CTE` 跨字面值組合查詢）。
-    let mut file_ctes = HashSet::new();
-    for (_line, tokens) in &literals {
-        file_ctes.extend(extract_cte_names(tokens));
-    }
+    // 同檔案所有 CTE 名稱，只給「真的串成同一條查詢」的片段用。
+    //
+    // ⚠️ 原本是無條件給同檔案的每一個字面值（CodeRabbit 於 #308 指出）：A 定義的
+    // `WITH inventory AS (…)` 會讓另一條獨立 `sqlx::query` 的 `SELECT * FROM inventory`
+    // 整個豁免，而 PostgreSQL 根本不會把 CTE 分享給另一條查詢——migrations 裡沒有
+    // `inventory` 時那條查詢沒有東西可讀，守衛卻放行；把它搬到別的檔案就會被報告，
+    // SQL 與 schema 卻一模一樣。
+    //
+    // 「屬於同一條查詢」有三種可以確定的證據，三者之一成立才共用：
+    // 1. 這個字面值自己插了 `{name}` 佔位符（`format!("{base_cte} SELECT …")`）。
+    // 2. 它的綁定名被別的字面值插值進去（`repositories/equipment.rs` 的
+    //    `let count_tail = "… FROM timeline"` 經由 `format!("{TIMELINE_SQL} {count_tail}")`）。
+    // 3. 它是 `QueryBuilder::push` 的 CTE 續段，見 [`is_cte_continuation`]。
+    // 三者都不成立的字面值自成一條敘述，只能用它自己定義的 CTE。
+    let composed: HashSet<&str> = literals
+        .iter()
+        .flat_map(|lit| lit.mentions.iter().map(String::as_str))
+        .collect();
+    let file_ctes: HashSet<String> = literals
+        .iter()
+        .flat_map(|lit| extract_cte_names(&lit.tokens))
+        .collect();
+    let no_shared_ctes = HashSet::new();
 
     let mut missing_tables = Vec::new();
     let mut bad_user_cols = Vec::new();
 
-    for (line, tokens) in &literals {
-        if !looks_like_sql(tokens) {
+    for lit in &literals {
+        if !looks_like_sql(&lit.tokens) {
             continue;
         }
-        for table in extract_referenced_relations(tokens, &file_ctes) {
+        let line = lit.line;
+        let in_one_query = !lit.mentions.is_empty()
+            || is_cte_continuation(&lit.tokens)
+            || lit
+                .binding
+                .as_deref()
+                .is_some_and(|name| composed.contains(name));
+        let shared = if in_one_query {
+            &file_ctes
+        } else {
+            &no_shared_ctes
+        };
+        for table in extract_referenced_relations(&lit.tokens, shared) {
             if !schema.relations.contains(&table) {
                 missing_tables.push(format!("{rel}:{line}  未知資料表 `{table}`"));
             }
         }
-        for col in check_nonexistent_users_columns(tokens, &file_ctes) {
+        for col in check_nonexistent_users_columns(&lit.tokens, shared) {
             bad_user_cols.push(format!("{rel}:{line}  不存在的 users 欄位 `{col}`"));
         }
     }
@@ -1436,9 +1567,239 @@ fn production_sql_after_inline_test_module_is_still_scanned() {
         missing[0].contains("table_after_the_test_module"),
         "命中的應是測試模組之後那一行：{missing:?}"
     );
-    // 行號要對齊原始碼（換空行而非刪行）：`after_tests` 的查詢在第 19 行。
+    // 行號要對齊原始碼（換空白而非刪行）：`after_tests` 的查詢在第 19 行。
     assert!(
         missing[0].contains("repo.rs:19"),
         "違規訊息的行號應與原始碼對齊：{missing:?}"
+    );
+}
+
+// ── CodeRabbit 於 #308 第二輪指出的回歸測試 ──
+
+#[test]
+fn migration_candidate_metadata_error_fails_the_scan() {
+    // `Path::is_file()` 在 metadata 取不到時回 `false`。於是一個目標讀不到的 `.sql`
+    // symlink 會被**靜默丟掉**，其餘 migration 仍能滿足「非空」與「找到核心表」兩項斷言
+    // ——守衛在不完整的掃描下回報全綠，正是 `common/fs_scan.rs` 修掉的那個形狀。
+    let paths = vec![
+        PathBuf::from("m/002_second.sql"),
+        PathBuf::from("m/001_init.sql"),
+        PathBuf::from("m/003_broken_link.sql"),
+        PathBuf::from("m/down"),
+    ];
+    let err = migration_sql_files(paths.clone(), |p| {
+        if p.ends_with("003_broken_link.sql") {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "boom"))
+        } else {
+            Ok(true)
+        }
+    })
+    .expect_err("metadata 取不到時必須讓守衛失敗，不能把候選靜默丟掉");
+    assert!(
+        err.contains("003_broken_link.sql"),
+        "錯誤訊息要帶受影響的路徑，否則看不出哪一份 migration 沒套用：{err}"
+    );
+
+    // 反面一：副檔名不符的項目連 metadata 都不該碰（`down/` 子目錄取不到也不算錯）。
+    // 反面二：確定不是一般檔案的 `.sql` 項目照樣略過，結果依檔名排序。
+    let files = migration_sql_files(paths, |p| {
+        assert!(
+            !p.ends_with("down"),
+            "副檔名不符的項目不該取 metadata：{}",
+            p.display()
+        );
+        Ok(!p.ends_with("003_broken_link.sql"))
+    })
+    .expect("確定不是一般檔案時應略過，不該回報錯誤");
+    assert_eq!(
+        files,
+        vec![
+            PathBuf::from("m/001_init.sql"),
+            PathBuf::from("m/002_second.sql")
+        ]
+    );
+}
+
+#[test]
+fn dropping_users_clears_its_column_metadata() {
+    // `DROP TABLE users` 之後的 `CREATE TABLE users` 只會**加入**欄位，殘留的舊欄位
+    // 會讓守衛看到一張資料庫裡不存在的 schema。
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(&mut schema, "CREATE TABLE users (id UUID, role TEXT);");
+    assert!(
+        schema.users_columns.contains("role"),
+        "前提：第一版的 users 有 role 欄位"
+    );
+
+    apply_migration_sql(
+        &mut schema,
+        "DROP TABLE users;\nCREATE TABLE users (id BIGINT, email TEXT);",
+    );
+    assert!(
+        !schema.users_columns.contains("role"),
+        "被 DROP 的 users 欄位集合要跟著清掉：{:?}",
+        schema.users_columns
+    );
+    assert!(
+        schema.users_columns.contains("email"),
+        "重建後的欄位要記得：{:?}",
+        schema.users_columns
+    );
+
+    // 反面：最終的 users 真的保留 role 欄位時守衛仍要認得它，否則變成漏報。
+    let mut kept = MigrationSchema::default();
+    apply_migration_sql(
+        &mut kept,
+        "CREATE TABLE users (id UUID, role TEXT);\n\
+         DROP TABLE users;\n\
+         CREATE TABLE users (id BIGINT, role TEXT);",
+    );
+    assert!(
+        kept.users_columns.contains("role"),
+        "重建時仍帶 role 欄位就該留著：{:?}",
+        kept.users_columns
+    );
+}
+
+#[test]
+fn misspelled_unqualified_pg_relation_is_reported() {
+    // 未限定的 `pg_` 前綴原本整批豁免，於是拼錯的 catalog 名字在 migration 與
+    // BUILTIN_RELATIONS 的查表之前就被放行。
+    let schema = load_repo_schema();
+    let (missing, _) = scan_source(
+        "x.rs",
+        r#"let _ = sqlx::query("SELECT pid FROM pg_stat_actvity WHERE state = $1");"#,
+        &schema,
+    );
+    assert_eq!(
+        missing.len(),
+        1,
+        "拼錯的 pg_ catalog 名字應被攔截：{missing:?}"
+    );
+
+    // 對照：拼對的 catalog relation，限定與未限定寫法都照樣放行
+    // （下面每一條都是 `backend/src/` 現有的寫法）。
+    for sql in [
+        r#"let _ = sqlx::query("SELECT pid FROM pg_stat_activity WHERE state = $1");"#,
+        r#"let _ = sqlx::query("SELECT relname FROM pg_catalog.pg_class WHERE oid = $1");"#,
+        r#"let _ = sqlx::query("SELECT tablename FROM pg_tables WHERE schemaname = $1");"#,
+        r#"let _ = sqlx::query("SELECT a.attname FROM pg_index i JOIN pg_attribute a ON a.attrelid = i.indrelid");"#,
+        r#"let _ = sqlx::query("SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid");"#,
+        r#"let _ = sqlx::query("SELECT column_name FROM information_schema.columns WHERE table_name = $1");"#,
+    ] {
+        let (missing, _) = scan_source("x.rs", sql, &schema);
+        assert!(
+            missing.is_empty(),
+            "已知 catalog relation 不該誤報：{sql}\n{missing:?}"
+        );
+    }
+}
+
+#[test]
+fn fake_cfg_test_header_inside_raw_string_does_not_hide_production_sql() {
+    // raw string 的**內容**可以剛好是 `#[cfg(test)]` 與 `mod example {` 兩行。
+    // 舊版把它當成真的模組表頭，而且找閉合 `}` 時從該行重算語彙狀態、錯過 raw string
+    // 的開頭，排除範圍一路延伸到檔尾——字串後面的生產 SQL 一行都不掃。
+    let schema = load_repo_schema();
+    let src = "pub fn template() -> &'static str {
+    r#\"
+#[cfg(test)]
+mod example {
+\"#
+}
+
+pub fn real() {
+    let _ = sqlx::query(\"SELECT id FROM table_that_does_not_exist WHERE id = $1\");
+}
+";
+    let (missing, _) = scan_source("repo.rs", src, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "raw string 裡的假模組表頭不該讓後面的生產 SQL 隱形：{missing:?}"
+    );
+    assert!(
+        missing[0].contains("repo.rs:9"),
+        "命中的應是真正的生產 SQL 那一行：{missing:?}"
+    );
+}
+
+#[test]
+fn production_sql_sharing_the_test_module_closing_line_is_still_scanned() {
+    // 測試模組的閉合 `}` 與生產碼同行（`} pub fn after() {`）時，兩個大括號在逐行的
+    // 淨變化裡互相抵銷，排除範圍會一路延伸到那個生產函式結束——整段生產 SQL 都不掃。
+    let schema = load_repo_schema();
+    let src = "#[cfg(test)]
+mod tests {
+    fn fixture() {
+        let _ = \"INSERT INTO table_only_used_by_unit_tests (id) VALUES (1)\";
+    }
+} pub fn after() {
+    let _ = sqlx::query(\"SELECT id FROM table_after_the_test_module WHERE id = $1\");
+}
+";
+    let (missing, _) = scan_source("repo.rs", src, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "模組內的 fixture 要略過，閉合大括號之後的生產 SQL 要抓到：{missing:?}"
+    );
+    assert!(
+        missing[0].contains("table_after_the_test_module"),
+        "命中的應是生產 SQL：{missing:?}"
+    );
+    assert!(
+        missing[0].contains("repo.rs:7"),
+        "行號要與原始碼對齊：{missing:?}"
+    );
+}
+
+#[test]
+fn cte_from_another_query_literal_is_not_shared() {
+    // PostgreSQL 不會把一條查詢的 CTE 分享給另一條。原本同檔案所有字面值的 CTE 名稱
+    // 併成一池，於是 A 定義的 `inventory` 讓 B 的 `FROM inventory` 整個豁免；
+    // 把 B 搬到另一個檔案就會被報告，SQL 與 schema 卻一模一樣。
+    let schema = load_repo_schema();
+    assert!(
+        !schema.relations.contains("inventory"),
+        "前提：migrations 沒有 inventory 這張表"
+    );
+
+    let separate = r###"
+        let _ = sqlx::query(
+            r#"WITH inventory AS (SELECT 1 AS n) SELECT n FROM inventory"#,
+        );
+        let _ = sqlx::query("SELECT n FROM inventory WHERE n = $1");
+    "###;
+    let (missing, _) = scan_source("x.rs", separate, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "獨立的字面值不該共用別條查詢的 CTE：{missing:?}"
+    );
+    assert!(missing[0].contains("inventory"), "{missing:?}");
+
+    // 反面一：同一個字面值內定義並使用的 CTE 照樣放行。
+    let same_query = r###"
+        let _ = sqlx::query(
+            r#"WITH inventory AS (SELECT 1 AS n) SELECT n FROM inventory"#,
+        );
+    "###;
+    let (missing, _) = scan_source("x.rs", same_query, &schema);
+    assert!(missing.is_empty(), "同一條查詢內的 CTE 應放行：{missing:?}");
+
+    // 反面二：Rust 層真的串成同一條查詢時仍要放行。`format!("{prefix} …")` 的插值是
+    // 守衛唯一看得到的「這幾段屬於同一條查詢」的證據，包含只在組裝字面值裡被提到的
+    // 尾段（`repositories/equipment.rs` 的 `count_tail` 就是這種寫法）。
+    let composed = r###"
+        const PREFIX_SQL: &str = r#"WITH inventory AS (SELECT 1 AS n)"#;
+        let tail = "SELECT COUNT(*)::bigint AS cnt FROM inventory";
+        let page = format!("{PREFIX_SQL} SELECT n FROM inventory ORDER BY n LIMIT $1");
+        let count = format!("{PREFIX_SQL} {tail}");
+    "###;
+    let (missing, _) = scan_source("x.rs", composed, &schema);
+    assert!(
+        missing.is_empty(),
+        "同一條查詢的組裝片段應共用 CTE：{missing:?}"
     );
 }
