@@ -45,7 +45,7 @@ export function PartnerTable({
   const { sortedData, sort, toggleSort } = useTableSort(partners)
 
   const handleDeleteClick = async (partner: Partner) => {
-    const isAdmin = useAuthStore.getState().user?.roles.includes('admin')
+    const isAdmin = useAuthStore.getState().isAdmin()
     const ok = await confirm({
       title: isAdmin ? t('erpMaster.partners.table.hardDeleteTitle') : t('erpMaster.partners.table.deleteTitle'),
       description: isAdmin
