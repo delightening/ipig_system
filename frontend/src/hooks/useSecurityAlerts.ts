@@ -40,8 +40,8 @@ async function ensureTokenFresh(): Promise<void> {
  * 僅在使用者為管理員時啟用。偵測到新警報自動顯示 toast。
  */
 export function useSecurityAlerts() {
-  const { hasRole } = useAuthStore()
-  const isAdmin = hasRole('admin')
+  const { isAdmin: isAdminFn } = useAuthStore()
+  const isAdmin = isAdminFn()
 
   // 追蹤已顯示 toast 的警報 ID，避免重複通知
   const shownIdsRef = useRef<Set<string>>(new Set())

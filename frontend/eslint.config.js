@@ -8,6 +8,48 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import globals from 'globals'
 
+const dialogWidthRule = {
+  selector:
+    "JSXOpeningElement[name.name=/^(Dialog|AlertDialog)Content$/] JSXAttribute[name.name='className'] Literal[value=/max-w-|w-\\[/]",
+  message:
+    'Dialog/AlertDialogContent 寬度請用 size prop（sm/md/lg/xl/2xl，見 DESIGN.md），勿在 className 硬編 max-w-*。',
+}
+
+// 管理員角色代碼單一來源（src/lib/authRoles.ts）：後端 / DB 有 legacy 'admin' 與 'SYSTEM_ADMIN'
+// 兩組有效代碼，大寫 'ADMIN' 不存在。禁止在業務碼自行比對管理員角色字串，改走 useAuthIsAdmin() /
+// isAdmin() / hasAdminRole() / isAdminRole()，避免再次出現只判其一或誤寫 'ADMIN' 的權限漏洞。
+export const adminRoleCheckRules = [
+  {
+    selector:
+      "CallExpression:matches([callee.name='hasRole'], [callee.property.name='hasRole'], [callee.callee.name='useAuthHasRole']) > Literal[value=/^(admin|SYSTEM_ADMIN|ADMIN)$/]",
+    message:
+      "不要用 hasRole('admin' | 'SYSTEM_ADMIN' | 'ADMIN') 判斷管理員：hasRole 是精確比對，會漏掉 SYSTEM_ADMIN，且大寫 'ADMIN' 不存在。請改用 useAuthIsAdmin()、useAuthStore.getState().isAdmin() 或 hasAdminRole(roles)（@/lib/authRoles）。",
+  },
+  {
+    selector:
+      "CallExpression[callee.property.name='includes']:matches([callee.object.name=/[Rr]oles?$/], [callee.object.property.name=/[Rr]oles?$/]) > Literal[value=/^(admin|SYSTEM_ADMIN|ADMIN)$/]",
+    message:
+      "不要直接用 roles.includes('admin' | 'SYSTEM_ADMIN' | 'ADMIN') 判斷管理員（會漏掉另一個管理員代碼或誤用不存在的大寫 'ADMIN'）。請改用 useAuthIsAdmin()、useAuthStore.getState().isAdmin() 或 hasAdminRole(roles)（@/lib/authRoles）。",
+  },
+  {
+    selector: "Literal[value='SYSTEM_ADMIN']",
+    message:
+      "不要在業務碼硬編 'SYSTEM_ADMIN'（容易漏掉 legacy 'admin'）。請改用 useAuthIsAdmin()、isAdmin()，或從 '@/lib/authRoles' 匯入 ADMIN_ROLE_CODES / hasAdminRole / isAdminRole。",
+  },
+  {
+    selector:
+      "ArrayExpression:has(Literal[value=/^(IACUC_STAFF|IACUC_CHAIR|VET|PI|REVIEWER|EXPERIMENT_STAFF|WAREHOUSE_MANAGER|STAFF|CLIENT|GUEST)$/]) > Literal[value=/^(admin|ADMIN)$/]",
+    message:
+      "不要把 'admin' 或不存在的大寫 'ADMIN' 硬編進角色陣列。請改用 useAuthIsAdmin() || ...、hasAdminRole(roles)，或展開 ADMIN_ROLE_CODES（@/lib/authRoles）。",
+  },
+  {
+    selector:
+      "BinaryExpression[operator=/^[!=]==?$/]:has(Identifier[name=/^(r|role|userRole|roleCode)$/]) > Literal[value=/^(admin|ADMIN)$/]",
+    message:
+      "不要直接比對角色字串 === 'admin' 或 'ADMIN'（會漏掉 SYSTEM_ADMIN 或誤用不存在的大寫 'ADMIN'）。請改用 isAdminRole(role) / hasAdminRole(roles)（@/lib/authRoles）或 useAuthIsAdmin()。",
+  },
+]
+
 export default [{ ignores: ['dist', 'e2e', '*.config.ts', 'storybook-static'] }, {
   files: ['**/*.{ts,tsx}'],
   languageOptions: {
@@ -41,17 +83,14 @@ export default [{ ignores: ['dist', 'e2e', '*.config.ts', 'storybook-static'] },
     '@typescript-eslint/no-empty-object-type': 'warn',
     'no-redeclare': 'off',
     'no-useless-assignment': 'warn',
-    // Dialog 寬度標準化（DESIGN.md §Dialog 寬度標準）：禁止在 DialogContent /
-    // AlertDialogContent 的 className 硬編 max-w-*，一律改用 size prop。
-    'no-restricted-syntax': [
-      'error',
-      {
-        selector:
-          "JSXOpeningElement[name.name=/^(Dialog|AlertDialog)Content$/] JSXAttribute[name.name='className'] Literal[value=/max-w-|w-\\[/]",
-        message:
-          'Dialog/AlertDialogContent 寬度請用 size prop（sm/md/lg/xl/2xl，見 DESIGN.md），勿在 className 硬編 max-w-*。',
-      },
-    ],
+    // Dialog 寬度標準化（DESIGN.md §Dialog 寬度標準）+ 管理員角色檢查守門
+    'no-restricted-syntax': ['error', dialogWidthRule, ...adminRoleCheckRules],
+  },
+}, {
+  // 管理員角色代碼單一來源定義與測試檔允許使用原始角色字串
+  files: ['src/lib/authRoles.ts', '**/*.test.{ts,tsx}', '**/__tests__/**/*.{ts,tsx}'],
+  rules: {
+    'no-restricted-syntax': ['error', dialogWidthRule],
   },
 }, {
   // shadcn/ui 元件同時 export 元件與 variants 函式，為常見模式

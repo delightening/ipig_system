@@ -8,8 +8,10 @@
 // 用法：
 //   node scripts/pii-scan.mjs --staged          掃 staged 內容新增的行（pre-commit 用）
 //   node scripts/pii-scan.mjs --commit-msg <檔>  掃即將寫入的 commit message（commit-msg 用）
-//   node scripts/pii-scan.mjs --push <remote> <url>  掃即將 push 的 commit range（pre-push 用，
-//                                               refs 從 stdin 讀）**含該 range 內每個 commit 的 message**
+//   node scripts/pii-scan.mjs --push <remote> <url>  掃這次 push 真的會新增到該 remote 的
+//                                               commit（pre-push 用，refs 從 stdin 讀）
+//                                               **含每個 commit 的 message**；已經在該
+//                                               remote 上的 commit 不重掃（見 pushRevArgs）
 //   node scripts/pii-scan.mjs --full            掃整個目前 tracked 檔案（一次性歷史稽核用，不阻擋）
 //
 // Exit code：--staged / --commit-msg / --push 有命中 → 1（阻擋）；--full 永遠 0（只回報）。
@@ -462,6 +464,29 @@ async function readStdin() {
   return Buffer.concat(chunks).toString('utf8')
 }
 
+// 這次 push 要掃的 commit 集合，以 rev-list／log 的 revision 參數表示。
+//
+// 🔴 2026-12：原本直接用 `base..localOid`，而 base 是「目的 ref 的現值」。
+// 把遠端 main 合進 PR 分支之後，整批 main 的 commit 都落在這個範圍裡被重掃，
+// 於是 GitHub squash merge 自動加的 `Co-authored-by:` trailer（帶公司網域
+// email）每次合 main 都把 push 擋下來。那些 commit 早就在遠端上
+// （物件可用 SHA 直接存取），擋下這次 push 阻止不了任何外洩，
+// 只會逼人用 --no-verify 把整個掃描器關掉——與本檔其他取捨同一條判準。
+//
+// 修的是「範圍」而不是「樣式」：排除任何已可從該 remote 的 remote-tracking ref
+// 到達的 commit。**刻意不把專案網域加進 SAFE_EMAIL_DOMAINS**，那會讓真正寫在
+// 新內容裡的同仁 email 一起被放過，是放寬偵測；這裡只是不再重掃已推上去的東西。
+//
+// `^base` 仍然保留：remote-tracking ref 可能是舊的（別人剛推了新 commit），
+// 而 base 是 git 這次給的目的 ref 現值，兩者取聯集才完整。
+//
+// remote 參數可能是 URL（匿名 push，例如 `git push https://... HEAD:main`），
+// 那時 `--remotes=<url>` 比對不到任何 ref，等於不排除、退回修正前的行為
+// ——偏嚴，不會漏掃。
+function pushRevArgs(localOid, base, remote) {
+  return [localOid, `^${base}`, '--not', `--remotes=${remote}`]
+}
+
 // 找不到可信 base 回傳 null，交由呼叫端 fail-closed（不可靜默放行 push）
 function resolveBase(localOid, remoteOid, remote) {
   const ZERO = '0'.repeat(40)
@@ -498,9 +523,10 @@ async function cmdPush() {
       blockers.push(`${localOid.slice(0, 8)} 無法推導掃描起點（remote "${remote}" 沒有已知的預設分支），為安全起見擋下。確認乾淨後可用 --no-verify 略過，或先跑 \`pnpm run scan:pii\` 全庫確認。`)
       continue
     }
+    const revArgs = pushRevArgs(localOid, base, remote)
     let commitCount
     try {
-      commitCount = parseInt(git(['rev-list', '--count', `${base}..${localOid}`]).trim(), 10)
+      commitCount = parseInt(git(['rev-list', '--count', ...revArgs]).trim(), 10)
     } catch {
       blockers.push(`${base.slice(0, 8)}..${localOid.slice(0, 8)} 無法計算 commit range，為安全起見擋下。`)
       continue
@@ -511,7 +537,20 @@ async function cmdPush() {
     }
     let diff
     try {
-      diff = git(['diff', '-U0', '--no-color', '--no-renames', '--diff-filter=ACMR', `${base}..${localOid}`])
+      // 逐個 commit 取 patch，而不是 `base..localOid` 的整段 tree diff：
+      // 整段 diff 沒辦法表達「扣掉已經在遠端的 commit」——合入 main 之後，
+      // main 的檔案內容會整批以新增行的形式重新出現在裡面。
+      //
+      // `--format=`：只要 patch 不要 message（message 由下面單獨取）。混在一起
+      //   會讓 parseAddedLines 把訊息行當成 diff 標頭解析。
+      // `--cc`：merge commit 預設不輸出 patch，加上它才看得到「合併當下才出現、
+      //   兩個 parent 都沒有」的內容（evil merge）。那一塊原本整段 diff 有涵蓋，
+      //   縮範圍時不能弄丟。組合 diff 裡這種行以 `++` 開頭，照樣被當新增行掃到；
+      //   只來自某一個 parent 的行是 ` +`，不以 `+` 起頭，正好不重複掃。
+      diff = git([
+        'log', '--format=', '-p', '-U0', '--no-color', '--no-renames', '--diff-filter=ACMR', '--cc',
+        ...revArgs,
+      ])
     } catch {
       blockers.push(`${base.slice(0, 8)}..${localOid.slice(0, 8)} 無法取得 diff，為安全起見擋下。`)
       continue
@@ -539,7 +578,7 @@ async function cmdPush() {
       // ⚠️ 用 ISO-8859-1 測**測不出這個 bug**：中文轉不過去、iconv 失敗，
       // 而 git 在 iconv 失敗時原封不動輸出原始位元組，於是恰好是安全的。
       // 會出事的是「轉得過去」的編碼——對台灣的專案來說 Big5 正是最可能被設的那個。
-      messages = git(['log', '--encoding=UTF-8', '--format=%H%x00%B%x00', `${base}..${localOid}`])
+      messages = git(['log', '--encoding=UTF-8', '--format=%H%x00%B%x00', ...revArgs])
     } catch {
       blockers.push(`${base.slice(0, 8)}..${localOid.slice(0, 8)} 無法取得 commit message，為安全起見擋下。`)
       continue

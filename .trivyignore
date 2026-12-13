@@ -96,3 +96,51 @@ CVE-2026-76642
 CVE-2026-78408
 CVE-2026-78409
 CVE-2026-78410
+
+# 2026-12-10 新增：glibc/libc6 CVE-2026-136270（HIGH，OUTPUT_CHARSET 未消毒即傳給 AT_SECURE
+# 程式，導致本地權限提升；Ubuntu CVE tracker 標 CVSS 3.1 7.8、
+# AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H，priority High「This is a local privilege escalation」）。
+#
+#   適用映像：ipig-api:ci（backend/Dockerfile 最終階段 gcr.io/distroless/cc-debian12，
+#             Trivy 報 OS 為 debian 12.15）
+#   當時的套件版本：libc6 2.36-9+deb12u14（CI run 48544567618 與 48537196020 的
+#             Trivy container scan 實測輸出，兩次都只失敗在這 1 個 HIGH）
+#   修復版：2.36-9+deb12u15（Debian security tracker：bookworm 由 DLA-4975-1 修復；
+#             trixie 為 2.41-12+deb13u6 / DSA-6693-1，sid 為 2.43-9）
+#   解除條件：distroless/cc-debian12 的 libc6 ≥ 2.36-9+deb12u15 後移除本條
+#             （rebuild 後 `docker create` + `docker cp` 取
+#             `/var/lib/dpkg/status.d/libc6-*` 比對版本字串確認）。
+#
+#   為什麼不能靠 Dockerfile 修：最終階段的 libc6 是 distroless 自帶，runtime 階段
+#   （debian:bookworm-slim）的 `apt-get upgrade -y` 結果不會被 COPY 到第 5 階段，
+#   只有 distroless 上游重建才會換掉——與上面 CVE-2026-84782（libssl3）同一個結構性原因。
+#   而該 job 是 gating，會同時擋住 main 與全部 open PR，等待上游重建的時間不可控。
+#
+#   風險評估（2026-12-10 實查，逐條附證據）：
+#   CVE 描述原文給了兩個利用前提：攻擊者「must have access to influence the environment
+#   on the target system」**且**「must also have access to execute standard setuid programs
+#   on that system」（Debian security tracker 所載之 CVE 描述）。本映像兩者都不成立：
+#     (a) 沒有 setuid 二進位：最終階段（backend/Dockerfile:91-101）只 COPY 了 /etc/passwd、
+#         /etc/group、/app（10 支 cargo 產出的 Rust 執行檔 + migrations + resources）、
+#         ca-certificates.crt、libbz2.so.1.0；distroless cc 不含 shell 與 coreutils。
+#     (b) backend 不 exec 任何子行程：`git grep -E "Command::new|process::Command"` 在
+#         backend/src 下零命中，只有 `std::process::exit`。沒有 execve 就沒有 AT_SECURE
+#         轉換點，被污染的環境變數也沒有特權程序可以帶進去。
+#     (c) 使用者控制不到環境變數：全 repo 搜不到 OUTPUT_CHARSET，也搜不到任何
+#         LANG / LC_ALL / LC_CTYPE / LC_MESSAGES / LANGUAGE 的設定或讀取（含
+#         docker-compose*.yml 與 deploy/）；`std::env::set_var` 只出現在
+#         backend/src/config.rs:613-641 的 #[serial] 單元測試內（測試不進映像），
+#         沒有任何 handler 把請求資料寫成環境變數。環境變數由部署端給，不由請求給。
+#     (d) 也搜不到 gettext / libintl / bindtextdomain / setlocale 的呼叫；repo 內
+#         `gettext` 只出現在 scripts/generate-alertmanager-config.sh:18 的安裝提示訊息，
+#         `iconv` 只出現在 scripts/pii-scan.mjs:539-540 與其測試的註解裡，
+#         三者都是 host 端 Node / shell 工具，不在任何映像內。
+#   ⚠️ 未驗證，不要把本條讀成「完全不受影響」：
+#     - 沒有用 docker 實際列出 distroless base 自帶檔案的權限位，(a) 的「無 setuid」
+#       是依 distroless 設計與上述 COPY 清單推得，非實測。
+#     - libc6 內的 gettext/libintl 實作仍在映像裡，有問題的程式碼是存在的；
+#       本條主張的是「缺少 AT_SECURE 觸發點」，不是「映像沒有這段程式碼」。
+#     - 本檔是全域清單（見檔頭），本條同時作用於 ipig-web:ci 與 ipig-db-backup:ci；
+#       那兩個分別是 Alpine 3.24 與 postgres:16-alpine（musl，不含 glibc），
+#       本 CVE 對它們本來就不會命中，但日後若新增 Debian 系映像，本條會一併遮住它。
+CVE-2026-136270

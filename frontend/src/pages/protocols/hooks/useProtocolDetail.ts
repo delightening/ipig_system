@@ -11,7 +11,7 @@ import type {
 } from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
 import { toast } from '@/components/ui/use-toast'
-import { useAuthUser, useAuthHasPermission } from '@/stores/auth'
+import { useAuthUser, useAuthHasPermission, useAuthIsAdmin } from '@/stores/auth'
 import { useSidebarStore } from '@/stores/sidebar'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { allowedTransitions, REVIEWABLE_STATUSES } from '../constants'
@@ -95,7 +95,7 @@ export function useProtocolDetail() {
   )
 
   // 系統管理員（嚴格 admin，非含執秘）：預審駁回通道 + 軟刪除按鈕的角色閘門
-  const isAdmin = user?.roles?.some(r => ['SYSTEM_ADMIN', 'admin'].includes(r)) ?? false
+  const isAdmin = useAuthIsAdmin()
 
   const availableTransitions = useMemo(() => {
     if (!protocol) return []
@@ -124,9 +124,9 @@ export function useProtocolDetail() {
   }, [protocol?.working_content])
 
   const isVet = user?.roles?.includes('VET')
-  const isIACUCOrAdmin = user?.roles?.some(r =>
-    ['IACUC_CHAIR', 'IACUC_STAFF', 'SYSTEM_ADMIN', 'admin'].includes(r)
-  )
+  const isIACUCOrAdmin = isAdmin || (user?.roles?.some(r =>
+    ['IACUC_CHAIR', 'IACUC_STAFF'].includes(r)
+  ) ?? false)
   // 與後端 create_review_comment 的 require_permission!("aup.review.comment") 對齊。
   // 保留「審查中的狀態」這一層：後端另有計畫關聯檢查，而 REVIEWABLE_STATUSES 是
   // 流程階段限制、不是授權——兩者是不同的閘，都要留。

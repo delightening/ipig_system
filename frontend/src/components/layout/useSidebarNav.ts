@@ -22,7 +22,7 @@ import type { NavItem } from './sidebarNavConfig'
 export function useSidebarNav() {
   const location = useLocation()
   const queryClient = useQueryClient()
-  const { user, hasRole, hasPermission, isInitialized } = useAuthStore()
+  const { user, hasRole, hasPermission, isAdmin, isInitialized } = useAuthStore()
   const { t } = useTranslation()
 
   const translateTitle = (item: { title: string }) => t(`nav.${item.title}`)
@@ -107,7 +107,7 @@ export function useSidebarNav() {
       .filter((item) => {
         if (item.id === 'hr' && shouldHideHr) return false
         if (item.permission === 'erp') {
-          return hasRole('admin') ||
+          return isAdmin() ||
             user?.permissions?.some(p => p.startsWith('erp.')) ||
             user?.permissions?.some(p => p.startsWith('equipment.'))
         }
@@ -120,13 +120,13 @@ export function useSidebarNav() {
         if (!item.children) return item
         const filteredChildren = item.children
           .filter(child => {
-            if (child.permission) return hasPermission(child.permission) || hasRole('admin')
+            if (child.permission) return hasPermission(child.permission) || isAdmin()
             return true
           })
           .map(child => {
             if (!child.children) return child
             const filteredSubs = child.children.filter(sub => {
-              if (sub.permission) return hasPermission(sub.permission) || hasRole('admin')
+              if (sub.permission) return hasPermission(sub.permission) || isAdmin()
               return true
             })
             return filteredSubs.length > 0 ? { ...child, children: filteredSubs } : null
@@ -142,7 +142,7 @@ export function useSidebarNav() {
         }
         return item
       })
-  }, [sortedNavItems, hasRole, hasPermission, user, pendingAmendmentsCount, isGuest])
+  }, [sortedNavItems, hasRole, hasPermission, isAdmin, user, pendingAmendmentsCount, isGuest])
 
   const isActive = (href: string) => {
     if (href.includes('?')) {
