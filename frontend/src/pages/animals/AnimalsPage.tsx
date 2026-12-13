@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { useAuthHasPermission, useAuthHasRole, useAuthIsGuest } from '@/stores/auth'
+import { useAuthHasPermission, useAuthHasRole, useAuthIsAdmin, useAuthIsGuest } from '@/stores/auth'
 import { useDebounce } from '@/hooks/useDebounce'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
@@ -53,7 +53,7 @@ export function AnimalsPage() {
   const canCreateVetPatrol = useAuthHasPermission()('animal.vet.recommend')
 
   const isPIOrClient = hasRole('PI') || hasRole('CLIENT')
-  const isAdmin = hasRole('admin')
+  const isAdmin = useAuthIsAdmin()
   const adminOnlyStatuses = ADMIN_ONLY_STATUSES
 
   const allowedStatuses = useMemo(

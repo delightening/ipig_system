@@ -6,7 +6,7 @@ import { PageTabs } from '@/components/ui/page-tabs'
 import { Loader2, AlertTriangle, FileText, ClipboardList, History, Clock, MessageSquare, Users, Paperclip, FileEdit } from 'lucide-react'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useProtocolDetail } from './hooks/useProtocolDetail'
-import { useAuthUser } from '@/stores/auth'
+import { useAuthIsAdmin, useAuthUser } from '@/stores/auth'
 import { ProtocolDetailHeader } from './components/ProtocolDetailHeader'
 import { ProtocolInfoCards } from './components/ProtocolInfoCards'
 import { ProtocolTabContent } from './components/ProtocolTabContent'
@@ -23,9 +23,10 @@ const STAFF_REVIEW_STATUSES = [
 
 export function ProtocolDetailPage() {
   const authUser = useAuthUser()
-  const isStaffOrChair = authUser?.roles?.some(
-    r => ['IACUC_STAFF', 'IACUC_CHAIR', 'SYSTEM_ADMIN'].includes(r)
-  ) ?? false
+  const isAdmin = useAuthIsAdmin()
+  const isStaffOrChair = isAdmin || (authUser?.roles?.some(
+    r => ['IACUC_STAFF', 'IACUC_CHAIR'].includes(r)
+  ) ?? false)
   const {
     id,
     t,

@@ -16,7 +16,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 
-import { useAuthStore, useAuthUser, useAuthHasRole } from '@/stores/auth'
+import { useAuthStore, useAuthUser, useAuthIsAdmin } from '@/stores/auth'
 import { cn } from '@/lib/utils'
 
 import { SortableNavItem } from './SortableNavItem'
@@ -41,7 +41,7 @@ export function Sidebar({
 }: SidebarProps) {
   const navigate = useNavigate()
   const user = useAuthUser()
-  const hasRole = useAuthHasRole()
+  const isAdmin = useAuthIsAdmin()
   const logout = useAuthStore(s => s.logout)
   const { t } = useTranslation()
 
@@ -187,7 +187,7 @@ export function Sidebar({
           sidebarOpen={sidebarOpen}
           setSidebarOpen={setSidebarOpen}
           user={user}
-          isAdmin={hasRole('admin')}
+          isAdmin={isAdmin}
           onChangePassword={onChangePassword}
           onLogout={logout}
           onNavigateProfile={() => transitionNavigate('/profile/settings')}
