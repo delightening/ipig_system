@@ -17,7 +17,7 @@ import { toast } from '@/components/ui/use-toast'
 import { Plus, Upload, Download, FolderEdit } from 'lucide-react'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { useSkuCategories } from '@/hooks/useSkuCategories'
-import { useAuthUser, useAuthHasRole } from '@/stores/auth'
+import { useAuthUser, useAuthIsAdmin } from '@/stores/auth'
 import type { CategoryOption } from './hooks/useProductListState'
 import type { PaginatedResponse } from '@/types/common'
 
@@ -39,7 +39,7 @@ export function ProductsPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const user = useAuthUser()
-  const hasRole = useAuthHasRole()
+  const isAdmin = useAuthIsAdmin()
   const { categories: skuCategories, subcategoriesByCategory } = useSkuCategories({ enabled: !!user })
   const categoriesForFilter: CategoryOption[] = useMemo(
     () =>
@@ -58,7 +58,6 @@ export function ProductsPage() {
   const [statusAction, setStatusAction] = useState<StatusAction>('activate')
   const [targetProduct, setTargetProduct] = useState<ExtendedProduct | null>(null)
   const [hardDeleteProduct, setHardDeleteProduct] = useState<ExtendedProduct | null>(null)
-  const isAdmin = hasRole('admin') || hasRole('SYSTEM_ADMIN')
 
   // 查詢產品列表
   const { data: response, isLoading, isFetching } = useQuery({
