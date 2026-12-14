@@ -95,7 +95,7 @@ urlencoding = "2.1"
 
 # Prometheus Metrics
 metrics = "0.25"
-metrics-exporter-prometheus = { version = "0.18", default-features = false, features = ["http-listener"] }
+metrics-exporter-prometheus = { version = "0.19", default-features = false, features = ["http-listener"] }
 dashmap = "6.2.1"
 # H2: 權限快取 single-flight + TTL（取代 DashMap 手刻 cache）
 moka = { version = "0.12", features = ["future"] }
