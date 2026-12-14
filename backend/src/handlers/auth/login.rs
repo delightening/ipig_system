@@ -214,6 +214,19 @@ pub async fn logout(
     headers: HeaderMap,
     Extension(current_user): Extension<CurrentUser>,
 ) -> Result<Response> {
+    // SEC-23: 將當前 JWT 加入黑名單，使其立即失效。
+    //
+    // 必須排在下面任何一筆 DB 查詢之前（CodeRabbit PR #312 Minor）：模擬登入期間
+    // 要查管理員 email，那筆查詢失敗時 `?` 會在撤銷之前離開 handler，資料庫恢復後
+    // 同一張模擬登入 JWT 還能用。`revoke` 先寫記憶體快取、DB 寫入失敗只告警
+    // （`middleware/jwt_blacklist.rs`），所以放在最前面不依賴資料庫可用。
+    if !current_user.jti.is_empty() {
+        state
+            .jwt_blacklist
+            .revoke(current_user.jti.clone(), current_user.exp, &state.db)
+            .await;
+    }
+
     // 模擬登入期間登出的是管理員本人：模擬登入不替被模擬者建立 session 或
     // refresh token（MED-03），要結束的 session、要撤銷的 token 都屬於管理員。
     let (logout_user_id, logout_email) = match current_user.impersonated_by {
@@ -223,14 +236,6 @@ pub async fn logout(
         ),
         None => (current_user.id, current_user.email.clone()),
     };
-
-    // SEC-23: 將當前 JWT 加入黑名單，使其立即失效
-    if !current_user.jti.is_empty() {
-        state
-            .jwt_blacklist
-            .revoke(current_user.jti.clone(), current_user.exp, &state.db)
-            .await;
-    }
 
     // 記錄登出事件
     if let Err(e) = LoginTracker::log_logout(
