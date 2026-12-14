@@ -146,7 +146,7 @@ fn contains_sql_in_operator(code: &str) -> bool {
 /// 是字面值就回傳結尾那個 `'` 的索引，是 lifetime 回傳 `None`。
 ///
 /// ⚠️ **這個分辨不能省**（CodeRabbit 於 #32 第 8 輪指出）。
-/// [`strip_comments`] 原本只追雙引號，於是 `'"'` 這個合法的 char 字面值裡的雙引號
+/// [`split_code_and_comments`] 原本只追雙引號，於是 `'"'` 這個合法的 char 字面值裡的雙引號
 /// 會把 `in_str` 翻成 true，該行後面的 `//` 就不再被視為註解開頭——
 /// `let q = '"'; let ok = r == ROLE_SYSTEM_ADMIN; // ROLE_ADMIN_LEGACY`
 /// 整段註解被當成程式碼，[`count_fallbacks`] 數到註解裡的 token，比對就白拿豁免。
@@ -190,10 +190,20 @@ fn char_literal_end(b: &[u8], start: usize) -> Option<usize> {
     }
 }
 
-/// 把整份原始碼變成「只剩程式碼」的逐行版本：`//` 行註解與 `/* … */` 區塊註解
-/// 都拿掉（區塊註解可跨行、可巢狀），字串字面值內的內容原樣保留。
+/// 把整份原始碼拆成「只剩程式碼」與「只剩註解」兩份逐行版本：`//` 行註解與
+/// `/* … */` 區塊註解（可跨行、可巢狀）從第一份移到第二份，字串字面值內的內容
+/// 原樣留在第一份。
 ///
-/// 回傳長度與 `text.lines()` 相同，索引一一對應。
+/// 兩份的長度都與 `text.lines()` 相同，索引一一對應。
+///
+/// ## 為什麼註解文字也要留著
+///
+/// [`consume_marker`] 要判斷豁免標記是不是**真的寫在註解裡**。原本的判準是
+/// 「原始行有、剝完的程式碼沒有」，於是同一行的字串與真註解都含標記時
+/// （`let note = "UPPERCASE-ADMIN-NON-ROLE"; // UPPERCASE-ADMIN-NON-ROLE：…`）
+/// 剝完的程式碼仍留著字串裡那一份，標記就被誤判成「只在字串裡」而拒絕
+/// ——那行下面真正被刻意標記的字面值因此誤報（CodeRabbit 於 #308 第二輪指出）。
+/// 直接比對被剝掉的註解文字就沒有這個漏洞，而「只寫在字串裡」依然不算標記。
 ///
 /// ## ⚠️ 為什麼判定一定要先過這一關
 ///
@@ -221,23 +231,30 @@ fn char_literal_end(b: &[u8], start: usize) -> Option<usize> {
 /// 已知限制（CodeRabbit 於 #308 指出，刻意不修）：**多行 raw string 內的 `/*`** 會被當成
 /// 區塊註解起點（raw string 不被辨識，跨行字串又讓 `in_str` 在行首歸零），
 /// 從那裡到下一個 `*/` 的程式碼都被剝掉＝漏報。同上，`backend/src` 目前沒有這種寫法。
-fn strip_comments(text: &str) -> Vec<String> {
+fn split_code_and_comments(text: &str) -> (Vec<String>, Vec<String>) {
     let mut out = Vec::new();
+    let mut comments = Vec::new();
     // Rust 的區塊註解可巢狀（`/* /* */ */`），所以要記深度不是布林。
     let mut depth = 0usize;
     for line in text.lines() {
         let b = line.as_bytes();
         let mut kept = String::with_capacity(line.len());
+        let mut dropped = String::new();
         let mut in_str = false;
         let mut i = 0usize;
         // 目前這段「要保留」的起點；遇到註解開頭就把 `[seg, i)` 收進 kept。
         let mut seg = 0usize;
+        // 目前這段註解的起點（`depth > 0` 或行註解時有效）。
+        let mut comment_seg = 0usize;
         while i < b.len() {
             if depth > 0 {
                 if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
                     depth -= 1;
                     i += 2;
-                    seg = i;
+                    if depth == 0 {
+                        dropped.push_str(&line[comment_seg..i]);
+                        seg = i;
+                    }
                 } else if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
                     depth += 1;
                     i += 2;
@@ -263,11 +280,13 @@ fn strip_comments(text: &str) -> Vec<String> {
                 }
                 b'/' if !in_str && b.get(i + 1) == Some(&b'/') => {
                     kept.push_str(&line[seg..i]);
+                    dropped.push_str(&line[i..]);
                     seg = line.len();
                     i = b.len();
                 }
                 b'/' if !in_str && b.get(i + 1) == Some(&b'*') => {
                     kept.push_str(&line[seg..i]);
+                    comment_seg = i;
                     depth += 1;
                     i += 2;
                     seg = i;
@@ -278,10 +297,13 @@ fn strip_comments(text: &str) -> Vec<String> {
         // 行尾仍在區塊註解內 → 尾巴整段是註解，不保留。
         if depth == 0 && seg < line.len() {
             kept.push_str(&line[seg..]);
+        } else if depth > 0 && comment_seg < line.len() {
+            dropped.push_str(&line[comment_seg..]);
         }
         out.push(kept);
+        comments.push(dropped);
     }
-    out
+    (out, comments)
 }
 
 /// 把一行（已剝註解）依 `;` 切成敘述片段；字串字面值與 char 字面值內的 `;` 不算分隔點。
@@ -351,7 +373,7 @@ fn split_statements(code: &str) -> Vec<String> {
 ///
 /// 邊界判定：往前找到上一個以 `;` `{` `}` 結尾或空白的行，往後找到第一個以 `;` 結尾的行。
 ///
-/// 吃的是 [`strip_comments`] 產出的**無註解**版本；`comment_only[i]` 標記
+/// 吃的是 [`split_code_and_comments`] 產出的**無註解**版本；`comment_only[i]` 標記
 /// 「原本非空、剝完只剩空白」的行（整行都是註解）——那種行要**跨過**，
 /// 不能當成邊界，否則敘述中間插一行註解就會把敘述切斷。
 fn statement_span(code: &[String], comment_only: &[bool], i: usize) -> (usize, usize) {
@@ -410,22 +432,24 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 /// 第 5 行的 3 行視窗（第 2–4 行）已經沒有未消耗的標記，於是誤報——
 /// 由最舊的先用則兩個候選各拿一個，全數覆蓋。「一個標記只保護一個候選」不變。
 ///
-/// 標記必須**真的在註解裡**：判準是「raw 有、stripped（無註解版）沒有」，
-/// 否則 `let note = "SYSTEM_ADMIN-ONLY";` 這種字串字面值也會被當成刻意標記。
+/// 標記必須**真的在註解裡**：判準是直接比對 [`split_code_and_comments`] 剝出來的註解文字，
+/// 所以 `let note = "SYSTEM_ADMIN-ONLY";` 這種字串字面值不算刻意標記。
+///
+/// ⚠️ 原本的判準是「raw 有、無註解版沒有」。同一行的字串與真註解都含標記時，
+/// 無註解版仍留著字串裡那一份，整行就被誤判成「標記只在字串裡」而拒絕
+/// ——那行下面真正被標記的字面值因此誤報（CodeRabbit 於 #308 第二輪指出）。
 ///
 /// 標記也必須來自**生產碼**。內嵌測試模組裡的註解不算，而這件事由呼叫端負責：
-/// [`uppercase_admin_violations`] 餵進來的 `lines` 已經把測試模組換成空白了。
+/// [`uppercase_admin_violations`] 餵進來的文字已經把測試模組換成空白了。
 fn consume_marker(
-    lines: &[&str],
-    stripped: &[String],
+    comments: &[String],
     marker: &str,
     consumed: &mut HashSet<usize>,
     line_idx: usize,
 ) -> bool {
     let lo = line_idx.saturating_sub(3);
-    let Some(m) = (lo..line_idx).find(|m| {
-        lines[*m].contains(marker) && !stripped[*m].contains(marker) && !consumed.contains(m)
-    }) else {
+    let Some(m) = (lo..line_idx).find(|m| comments[*m].contains(marker) && !consumed.contains(m))
+    else {
         return false;
     };
     consumed.insert(m);
@@ -455,7 +479,7 @@ fn violations(rel: &str, text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
     // 一切判定都跑在無註解版本上；原始行只用於「找豁免標記」（標記本來就寫在註解裡）
     // 與錯誤訊息的顯示。
-    let stripped = strip_comments(text);
+    let (stripped, comments) = split_code_and_comments(text);
     let comment_only: Vec<bool> = lines
         .iter()
         .zip(&stripped)
@@ -504,13 +528,7 @@ fn violations(rel: &str, text: &str) -> Vec<String> {
             // ① 逐行標記，**且每個標記只能用一次**。往上最多 3 行找還沒被消耗的，
             // 由最舊的先用——理由與判準見 [`consume_marker`]。
             while covered < need
-                && consume_marker(
-                    &lines,
-                    &stripped,
-                    INTENTIONAL_MARKER,
-                    &mut consumed_markers,
-                    i,
-                )
+                && consume_marker(&comments, INTENTIONAL_MARKER, &mut consumed_markers, i)
             {
                 covered += 1;
             }
@@ -557,7 +575,7 @@ fn violations(rel: &str, text: &str) -> Vec<String> {
 /// `"admin"` / `'admin'` 帶引號已足夠精確：權限碼字串是 `"admin.user.edit"`
 /// （含 `"admin.` 而非 `"admin"`），不會誤命中。
 ///
-/// ⚠️ 吃的是 [`strip_comments`] 的產出，所以**任何形式的註解都不算**——
+/// ⚠️ 吃的是 [`split_code_and_comments`] 的產出，所以**任何形式的註解都不算**——
 /// 只寫著「日後再改用 `ROLE_ADMIN_LEGACY`」的說明不是 fallback，
 /// 卻曾經能豁免掉旁邊那個真的未防護的比對（`//` 見第 4 輪、`/* */` 見第 5 輪）。
 fn count_fallbacks(lines: &[String]) -> usize {
@@ -977,8 +995,21 @@ fn ends_with_event_category_op(left: &str, ops: &[&str], fold_case: bool) -> boo
 }
 
 /// 去掉 `rest` 尾端的 `event_category` 識別字，回傳它左邊那段文字。
+///
+/// SQL（`fold_case`）另外接受加雙引號的拼法：`WHERE l."event_category" = 'ADMIN'`
+/// 指的是同一個稽核欄位，只認裸寫法會把它誤報成角色代碼（CodeRabbit 於 #308 第二輪指出）。
+/// 加引號的識別字 PostgreSQL **不摺疊大小寫**，所以只接受精確的小寫
+/// `"event_category"`；`"EVENT_CATEGORY"` 是另一個欄位，不豁免。
 fn strip_event_category(rest: &str, fold_case: bool) -> Option<&str> {
     const IDENT: &str = "event_category";
+    const QUOTED: &str = "\"event_category\"";
+    if fold_case {
+        if let Some(cut) = rest.len().checked_sub(QUOTED.len()) {
+            if rest.get(cut..) == Some(QUOTED) {
+                return Some(&rest[..cut]);
+            }
+        }
+    }
     let cut = rest.len().checked_sub(IDENT.len())?;
     // `get` 回 `None` 就表示 `cut` 不在字元邊界上，多位元組字元混在裡面也不會 panic。
     let tail = rest.get(cut..)?;
@@ -988,6 +1019,25 @@ fn strip_event_category(rest: &str, fold_case: bool) -> Option<&str> {
         tail == IDENT
     };
     hit.then_some(&rest[..cut])
+}
+
+/// `code[col..]` 開頭的那個 `'ADMIN'` 是不是一個**完整**的 SQL 字面值。
+///
+/// PostgreSQL 用**成對的單引號**表示字面值內的單引號：`'ADMIN''S'` 是一個值為 `ADMIN'S`
+/// 的字面值，`'A''ADMIN'` 是一個值為 `A'ADMIN` 的字面值——兩者都不含 `ADMIN` 這個值。
+/// 直接用子字串搜尋會把它們裡面的 7 個位元組當成完整的 `'ADMIN'` 而誤報
+/// （CodeRabbit 於 #308 第二輪指出）。判準是緊鄰的引號：任一側再接一個 `'`，
+/// 這個引號就是成對跳脫的一半，不是字面值邊界。
+///
+/// Rust 的 `"ADMIN"` 用 `\"` 跳脫、不用成對雙引號，所以只對單引號判。
+fn is_complete_sql_literal(code: &str, col: usize, lit: &str) -> bool {
+    if !lit.starts_with('\'') {
+        return true;
+    }
+    let b = code.as_bytes();
+    let before = col.checked_sub(1).map(|p| b[p]);
+    let after = b.get(col + lit.len()).copied();
+    before != Some(b'\'') && after != Some(b'\'')
 }
 
 /// `stripped[i][col..]` 開頭的大寫 ADMIN 字面值是不是稽核分類 `event_category` 的值。
@@ -1040,7 +1090,7 @@ fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
     }
     let production = cfg_test_scan::blank_test_mods(text);
     let lines: Vec<&str> = production.lines().collect();
-    let stripped = strip_comments(&production);
+    let (stripped, comments) = split_code_and_comments(&production);
 
     let mut out = Vec::new();
     let mut consumed_markers: HashSet<usize> = HashSet::new();
@@ -1050,6 +1100,7 @@ fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
         let need = ["\"ADMIN\"", "'ADMIN'"]
             .iter()
             .flat_map(|lit| line_code.match_indices(lit))
+            .filter(|&(col, lit)| is_complete_sql_literal(line_code, col, lit))
             .filter(|&(col, lit)| !is_audit_category_literal(&stripped, i, col, lit))
             .count();
         if need == 0 {
@@ -1058,13 +1109,7 @@ fn uppercase_admin_violations(rel: &str, text: &str) -> Vec<String> {
 
         let mut covered = 0usize;
         while covered < need
-            && consume_marker(
-                &lines,
-                &stripped,
-                UPPERCASE_ADMIN_MARKER,
-                &mut consumed_markers,
-                i,
-            )
+            && consume_marker(&comments, UPPERCASE_ADMIN_MARKER, &mut consumed_markers, i)
         {
             covered += 1;
         }
@@ -1415,5 +1460,81 @@ fn marker_inside_test_module_does_not_exempt_production_literal() {
         uppercase_admin_violations("policy.rs", from_production).is_empty(),
         "緊接在模組之後的生產碼標記應照樣有效：{:?}",
         uppercase_admin_violations("policy.rs", from_production)
+    );
+}
+
+#[test]
+fn marker_in_a_comment_counts_even_when_a_string_repeats_it() {
+    // 同一行的字串與真註解都含標記時，舊判準（「無註解版沒有這個標記」）會因為
+    // 字串裡那一份仍在而整行拒絕，下面那個刻意標記過的字面值就誤報。
+    let both = "        let note = \"UPPERCASE-ADMIN-NON-ROLE\"; // UPPERCASE-ADMIN-NON-ROLE：外部系統的分類代碼\n        let bucket = external_bucket(\"ADMIN\");\n";
+    assert!(
+        uppercase_admin_violations("t.rs", both).is_empty(),
+        "註解裡確實有標記就該豁免：{:?}",
+        uppercase_admin_violations("t.rs", both)
+    );
+
+    // 反面：只寫在字串裡的標記依然不算豁免。
+    let only_string = "        let note = \"UPPERCASE-ADMIN-NON-ROLE\";\n        let bucket = external_bucket(\"ADMIN\");\n";
+    assert_eq!(
+        uppercase_admin_violations("t.rs", only_string).len(),
+        1,
+        "字串字面值不是刻意標記"
+    );
+
+    // 區塊註解裡的標記同樣算數。
+    let block = "        let note = \"UPPERCASE-ADMIN-NON-ROLE\"; /* UPPERCASE-ADMIN-NON-ROLE：同上 */\n        let bucket = external_bucket(\"ADMIN\");\n";
+    assert!(
+        uppercase_admin_violations("t.rs", block).is_empty(),
+        "區塊註解裡的標記也該算：{:?}",
+        uppercase_admin_violations("t.rs", block)
+    );
+}
+
+#[test]
+fn quoted_sql_event_category_identifier_is_accepted() {
+    // `WHERE l."event_category" = 'ADMIN'` 過濾的是同一個稽核欄位，只認裸寫法會誤報。
+    let quoted =
+        "        let q = r#\"SELECT id FROM user_activity_logs WHERE l.\"event_category\" = 'ADMIN'\"#;\n";
+    assert!(
+        uppercase_admin_violations("x.rs", quoted).is_empty(),
+        "加引號的稽核欄位不該誤報：{:?}",
+        uppercase_admin_violations("x.rs", quoted)
+    );
+
+    // 加引號的識別字 PostgreSQL 不摺疊大小寫，`"EVENT_CATEGORY"` 是另一個欄位。
+    let quoted_upper =
+        "        let q = r#\"SELECT id FROM logs WHERE l.\"EVENT_CATEGORY\" = 'ADMIN'\"#;\n";
+    assert_eq!(
+        uppercase_admin_violations("x.rs", quoted_upper).len(),
+        1,
+        "加引號的大寫識別字不是稽核欄位，仍要攔截"
+    );
+}
+
+#[test]
+fn doubled_apostrophes_do_not_form_an_admin_literal() {
+    // `'ADMIN''S'` 是**一個**值為 `ADMIN'S` 的 SQL 字面值，整條查詢沒有 `ADMIN` 這個值。
+    let doubled = "        let q = \"SELECT id FROM users WHERE display_name = 'ADMIN''S'\";\n";
+    assert!(
+        uppercase_admin_violations("t.rs", doubled).is_empty(),
+        "成對單引號不是字面值邊界：{:?}",
+        uppercase_admin_violations("t.rs", doubled)
+    );
+
+    // 同理，`'A''ADMIN'` 的值是 `A'ADMIN`。
+    let leading = "        let q = \"SELECT id FROM users WHERE display_name = 'A''ADMIN'\";\n";
+    assert!(
+        uppercase_admin_violations("t.rs", leading).is_empty(),
+        "前面那一半成對單引號也要算：{:?}",
+        uppercase_admin_violations("t.rs", leading)
+    );
+
+    // 反面：真正完整的 `'ADMIN'` 字面值仍要抓。
+    let real = "        let q = \"SELECT id FROM roles WHERE code = 'ADMIN'\";\n";
+    assert_eq!(
+        uppercase_admin_violations("t.rs", real).len(),
+        1,
+        "完整的角色代碼字面值仍要攔截"
     );
 }

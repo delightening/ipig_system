@@ -26,8 +26,13 @@
 //!   `ALTER TABLE ... RENAME TO` 的舊名會被移除（`DROP TABLE users` 也清掉欄位集合）；
 //!   `ALTER TABLE IF EXISTS` 的 rename 只在來源確實存在時才改名
 //!   （PostgreSQL 在來源不存在時整段跳過）。
+//!   `ALTER TABLE IF EXISTS` 的欄位變更同理——來源不存在時整段是 no-op。
+//!   表改名時欄位 metadata 跟著搬家（`users` → `archived_users` 之後重建的 `users`
+//!   不會殘留舊欄位，被改名成 `users` 的表帶著的 `role` 仍會被認出）。
 //! - CTE 名稱只在**同一條查詢**內豁免 relation 檢查：同一個字面值，或可確定串成同一條
 //!   查詢的片段（`format!` 插值、`QueryBuilder::push` 的 CTE 續段），見 [`scan_source`]。
+//!   豁免只給**讀取**引用；`INSERT INTO` / `UPDATE` / `DELETE FROM` 的目標必須是真實
+//!   relation，同名 CTE 不算（PostgreSQL 的要求）。
 //! - 未限定的 `pg_` 名字不整批豁免，要查 [`BUILTIN_RELATIONS`]：拼錯的 catalog 名字要報錯。
 //! - 不涵蓋：動態表名（`FROM {}` / `INTO {}`）、`QueryBuilder::push` 的續段、`concat!` 拼出的
 //!   SQL、單獨成一個字串字面值的 `DELETE FROM `、逗號 join 的第二張表、`DELETE ... USING`。
@@ -35,10 +40,11 @@
 //!   `a.foo` 與 `b.foo` 視為同一張表，跨 schema 同名表分不開；`users` 欄位的未限定判定
 //!   在多表查詢與投影別名上也有豁免，各自標在程式碼旁。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 #[path = "common/cfg_test_scan.rs"]
 mod cfg_test_scan;
@@ -132,7 +138,22 @@ struct SqlLiteral {
 #[derive(Debug, Default)]
 struct MigrationSchema {
     relations: HashSet<String>,
-    users_columns: HashSet<String>,
+    /// 每張表的欄位集合。下游只斷言 `users`，但欄位必須**依表追蹤**，RENAME 才搬得動：
+    /// `ALTER TABLE users RENAME TO archived_users` 之後再 `CREATE TABLE users (id)` 時，
+    /// 欄位沒跟著搬就會殘留 `role`，守衛看到一張資料庫裡不存在的 schema；
+    /// 反過來把一張帶 `role` 的表改名成 `users` 也必須認得
+    /// （CodeRabbit 於 #308 第二輪指出）。
+    columns: HashMap<String, HashSet<String>>,
+}
+
+impl MigrationSchema {
+    /// 套完所有 migration 之後，`users` 表的欄位集合（沒有這張表時是空集合）。
+    fn users_columns(&self) -> &HashSet<String> {
+        static EMPTY: OnceLock<HashSet<String>> = OnceLock::new();
+        self.columns
+            .get("users")
+            .unwrap_or_else(|| EMPTY.get_or_init(HashSet::new))
+    }
 }
 
 /// `backend/src/` 下所有 `.rs` 檔；列舉失敗就讓測試失敗（見 `fs_scan` 的說明）。
@@ -402,13 +423,12 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                             // 已知限制（#308，不修）：只記未限定的名字，`a.foo` 與 `b.foo` 同名互通。
                             schema.relations.insert(name.to_string());
                             if kind == Some("table")
-                                && name == "users"
                                 && tokens.get(next).map(String::as_str) == Some("(")
                             {
                                 parse_create_table_columns(
                                     &tokens,
                                     next,
-                                    &mut schema.users_columns,
+                                    schema.columns.entry(name.to_string()).or_default(),
                                 );
                             }
                             i = next;
@@ -434,9 +454,7 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                             // 表被 DROP 掉，它的欄位集合也要跟著清掉：之後的
                             // `CREATE TABLE users` 只會**加入**欄位，殘留的舊欄位會讓
                             // 守衛看到一張資料庫裡不存在的 schema（CodeRabbit 於 #308 指出）。
-                            if name == "users" {
-                                schema.users_columns.clear();
-                            }
+                            schema.columns.remove(name);
                             j = next;
                             if tokens.get(j).map(String::as_str) != Some(",") {
                                 break;
@@ -459,6 +477,11 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                         j += 1;
                     }
                     if let Some((_sch, tbl, mut next)) = read_qualified_ident(&tokens, j) {
+                        // `ALTER TABLE IF EXISTS <t>`：`<t>` 不存在時 PostgreSQL 整段跳過，
+                        // rename 與欄位變更**都**不會發生。rename 是 CodeRabbit 於 #308 指出的，
+                        // 欄位變更是第二輪指出的：`ALTER TABLE IF EXISTS users ADD COLUMN role`
+                        // 在 users 不存在時是 no-op，記下 `role` 會讓之後重建的 users 殘留它。
+                        let applies = !conditional || schema.relations.contains(tbl);
                         // ALTER TABLE <old> RENAME TO <new>
                         if tokens.get(next).map(String::as_str) == Some("rename")
                             && tokens.get(next + 1).map(String::as_str) == Some("to")
@@ -466,19 +489,20 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                             if let Some((_s, new_name, after)) =
                                 read_qualified_ident(&tokens, next + 2)
                             {
-                                // `ALTER TABLE IF EXISTS old RENAME TO new`：old 不存在時整段
-                                // 不執行，資料庫裡**不會**有 new。守衛若無條件插入 new，
-                                // 之後 `SELECT * FROM new` 就被放行（CodeRabbit 於 #308 指出）。
-                                if !conditional || schema.relations.contains(tbl) {
+                                if applies {
                                     schema.relations.remove(tbl);
                                     schema.relations.insert(new_name.to_string());
+                                    // 欄位 metadata 跟著 relation 搬到新名字底下。
+                                    let moved = schema.columns.remove(tbl).unwrap_or_default();
+                                    schema.columns.insert(new_name.to_string(), moved);
                                 }
                                 i = after;
                                 continue;
                             }
                         }
-                        // ALTER TABLE users ADD [COLUMN] [IF NOT EXISTS] <col> / DROP [COLUMN] [IF EXISTS] <col>
-                        if tbl == "users" {
+                        // ALTER TABLE <t> ADD [COLUMN] [IF NOT EXISTS] <col> / DROP [COLUMN] [IF EXISTS] <col>
+                        if applies {
+                            let cols = schema.columns.entry(tbl.to_string()).or_default();
                             while next < tokens.len() && tokens[next] != ";" {
                                 if tokens[next] == "add" {
                                     let mut k = next + 1;
@@ -502,7 +526,7 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                                                     | "check"
                                             )
                                         {
-                                            schema.users_columns.insert(col.clone());
+                                            cols.insert(col.clone());
                                         }
                                     }
                                 } else if tokens[next] == "drop" {
@@ -516,7 +540,7 @@ fn apply_migration_sql(schema: &mut MigrationSchema, sql: &str) {
                                         k += 2;
                                     }
                                     if let Some(col) = tokens.get(k) {
-                                        schema.users_columns.remove(col);
+                                        cols.remove(col);
                                     }
                                 }
                                 next += 1;
@@ -673,12 +697,21 @@ fn extract_rust_string_literals(src: &str) -> Vec<StringLiteral> {
             let mut buf = String::new();
             while i < b.len() {
                 if b[i] == b'\\' && i + 1 < b.len() {
+                    // 數值跳脫要先解碼才分類得出 SQL：`"\x53ELECT id FROM gone"` 交給 SQLx 的是
+                    // `SELECT id FROM gone`，不解碼時掃描器看到的是 `x53ELECT …`，
+                    // `looks_like_sql` 直接略過整個字面值（CodeRabbit 於 #308 第二輪指出）。
+                    // raw string 由另一條分支原樣複製，不受影響。
+                    if let Some((decoded, after)) = decode_numeric_escape(src, b, i) {
+                        buf.push(decoded);
+                        i = after;
+                        continue;
+                    }
                     match b[i + 1] {
                         b'n' => buf.push('\n'),
                         b't' => buf.push('\t'),
                         b'r' => buf.push('\r'),
-                        b'"' => buf.push('"'),
-                        b'\\' => buf.push('\\'),
+                        b'0' => buf.push('\0'),
+                        b'"' | b'\'' | b'\\' => buf.push(b[i + 1] as char),
                         b'\n' => {
                             line += 1;
                         }
@@ -708,6 +741,27 @@ fn extract_rust_string_literals(src: &str) -> Vec<StringLiteral> {
         i += 1;
     }
     out
+}
+
+/// 解 Rust 的數值跳脫：`\xNN`（兩位十六進位）與 `\u{…}`（1–6 位十六進位）。
+/// 回傳 `(解出的字元, 跳脫序列結束後的位元組位置)`；其他跳脫（`\n`、`\\` 等）回 `None`，
+/// 由呼叫端的 `match` 處理。
+fn decode_numeric_escape(src: &str, b: &[u8], at: usize) -> Option<(char, usize)> {
+    match b.get(at + 1)? {
+        b'x' => {
+            let value = u8::from_str_radix(src.get(at + 2..at + 4)?, 16).ok()?;
+            Some((value as char, at + 4))
+        }
+        b'u' => {
+            if b.get(at + 2) != Some(&b'{') {
+                return None;
+            }
+            let close = at + 3 + b.get(at + 3..)?.iter().position(|c| *c == b'}')?;
+            let value = u32::from_str_radix(src.get(at + 3..close)?, 16).ok()?;
+            Some((char::from_u32(value)?, close + 1))
+        }
+        _ => None,
+    }
 }
 
 fn char_literal_end(b: &[u8], start: usize) -> Option<usize> {
@@ -957,6 +1011,14 @@ fn extract_referenced_relations(tokens: &[String], file_ctes: &HashSet<String>) 
         };
 
         if let Some(start) = candidate_start {
+            // 寫入目標不吃 CTE 豁免：`WITH obsolete AS (SELECT 1 AS id) DELETE FROM obsolete`
+            // 的 DELETE 目標在 PostgreSQL 必須是真實 relation，CTE 同名不代表它存在
+            // （CodeRabbit 於 #308 第二輪指出）。讀取端的 `SELECT * FROM obsolete` 照樣豁免。
+            let is_write_target = match tokens[i].as_str() {
+                "into" | "update" => true,
+                "from" => i > 0 && tokens[i - 1] == "delete",
+                _ => false,
+            };
             if let Some((sch, name, after)) = read_qualified_ident(tokens, start) {
                 // `foo(...)` 是集合回傳函式（例如 `unnest(...)` / `jsonb_array_elements(...)`）
                 let is_func_call =
@@ -969,7 +1031,7 @@ fn extract_referenced_relations(tokens: &[String], file_ctes: &HashSet<String>) 
                 let is_pg_catalog = sch == Some("information_schema") || sch == Some("pg_catalog");
                 if !is_func_call
                     && !is_pg_catalog
-                    && !ctes.contains(name)
+                    && (is_write_target || !ctes.contains(name))
                     && !SQL_NON_TABLE_KEYWORDS.contains(&name)
                 {
                     refs.push(name.to_string());
@@ -1017,25 +1079,38 @@ fn check_nonexistent_users_columns(tokens: &[String], file_ctes: &HashSet<String
         ",",
         ")",
         ";",
+        // `INSERT INTO users SELECT …` / `INSERT INTO users DEFAULT VALUES`：
+        // 目標後面接的是子句關鍵字，不是別名。
+        "select",
+        "default",
+        "overriding",
     ];
     for i in 0..tokens.len() {
-        if matches!(tokens[i].as_str(), "from" | "join" | "update") {
-            let start = if tokens.get(i + 1).map(String::as_str) == Some("only") {
-                i + 2
-            } else {
-                i + 1
-            };
-            if let Some((_sch, name, after)) = read_qualified_ident(tokens, start) {
-                if name == "users" {
-                    let alias_idx = if tokens.get(after).map(String::as_str) == Some("as") {
-                        after + 1
-                    } else {
-                        after
-                    };
-                    if let Some(alias) = tokens.get(alias_idx) {
-                        if is_ident(alias) && !clause_stop.contains(&alias.as_str()) {
-                            user_aliases.insert(alias.clone());
-                        }
+        // `INSERT INTO users AS u (…) … RETURNING u.role`：別名收集原本只看
+        // `FROM` / `JOIN` / `UPDATE`，漏了 INSERT 目標，於是 `u.role` 的限定寫法
+        // 認不出來，未限定檢查又因為 `.` 在前而略過——整條查詢什麼都不報
+        // （CodeRabbit 於 #308 第二輪指出）。
+        let start = match tokens[i].as_str() {
+            "from" | "join" | "update" => {
+                if tokens.get(i + 1).map(String::as_str) == Some("only") {
+                    i + 2
+                } else {
+                    i + 1
+                }
+            }
+            "into" if i > 0 && tokens[i - 1] == "insert" => i + 1,
+            _ => continue,
+        };
+        if let Some((_sch, name, after)) = read_qualified_ident(tokens, start) {
+            if name == "users" {
+                let alias_idx = if tokens.get(after).map(String::as_str) == Some("as") {
+                    after + 1
+                } else {
+                    after
+                };
+                if let Some(alias) = tokens.get(alias_idx) {
+                    if is_ident(alias) && !clause_stop.contains(&alias.as_str()) {
+                        user_aliases.insert(alias.clone());
                     }
                 }
             }
@@ -1244,7 +1319,7 @@ fn no_nonexistent_users_role_or_is_admin_column_in_src() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let schema = load_repo_schema();
     assert!(
-        !schema.users_columns.contains("is_admin") && !schema.users_columns.contains("role"),
+        !schema.users_columns().contains("is_admin") && !schema.users_columns().contains("role"),
         "若未來真的在 users 表新增了 is_admin 或 role 欄位，請同步更新本守衛"
     );
 
@@ -1627,7 +1702,7 @@ fn dropping_users_clears_its_column_metadata() {
     let mut schema = MigrationSchema::default();
     apply_migration_sql(&mut schema, "CREATE TABLE users (id UUID, role TEXT);");
     assert!(
-        schema.users_columns.contains("role"),
+        schema.users_columns().contains("role"),
         "前提：第一版的 users 有 role 欄位"
     );
 
@@ -1636,14 +1711,14 @@ fn dropping_users_clears_its_column_metadata() {
         "DROP TABLE users;\nCREATE TABLE users (id BIGINT, email TEXT);",
     );
     assert!(
-        !schema.users_columns.contains("role"),
+        !schema.users_columns().contains("role"),
         "被 DROP 的 users 欄位集合要跟著清掉：{:?}",
-        schema.users_columns
+        schema.users_columns()
     );
     assert!(
-        schema.users_columns.contains("email"),
+        schema.users_columns().contains("email"),
         "重建後的欄位要記得：{:?}",
-        schema.users_columns
+        schema.users_columns()
     );
 
     // 反面：最終的 users 真的保留 role 欄位時守衛仍要認得它，否則變成漏報。
@@ -1655,9 +1730,132 @@ fn dropping_users_clears_its_column_metadata() {
          CREATE TABLE users (id BIGINT, role TEXT);",
     );
     assert!(
-        kept.users_columns.contains("role"),
+        kept.users_columns().contains("role"),
         "重建時仍帶 role 欄位就該留著：{:?}",
-        kept.users_columns
+        kept.users_columns()
+    );
+}
+
+// ── CodeRabbit 於 #308 第二輪指出的回歸測試 ──
+
+#[test]
+fn renaming_users_moves_its_column_metadata() {
+    // `users(role)` 改名成 `archived_users` 之後重建的 `users(id)` 不該殘留 `role`：
+    // 那個欄位屬於封存表，守衛會看到一張資料庫裡不存在的 schema。
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(
+        &mut schema,
+        "CREATE TABLE users (id UUID, role TEXT);\n\
+         ALTER TABLE users RENAME TO archived_users;\n\
+         CREATE TABLE users (id BIGINT);",
+    );
+    assert!(
+        !schema.users_columns().contains("role"),
+        "舊欄位要跟著 relation 搬到 archived_users：{:?}",
+        schema.users_columns()
+    );
+
+    // 反面：真的把一張帶 role 的表改名成 users，那個欄位就該被認出來，否則變成漏報。
+    let mut renamed_in = MigrationSchema::default();
+    apply_migration_sql(
+        &mut renamed_in,
+        "CREATE TABLE staging_users (id UUID, role TEXT);\n\
+         ALTER TABLE staging_users RENAME TO users;",
+    );
+    assert!(
+        renamed_in.users_columns().contains("role"),
+        "被改名成 users 的表帶著的 role 要認得：{:?}",
+        renamed_in.users_columns()
+    );
+}
+
+#[test]
+fn conditional_alter_on_missing_table_records_no_column() {
+    // `ALTER TABLE IF EXISTS users ADD COLUMN role text` 在 users 不存在時是 no-op，
+    // 記下 `role` 會讓之後 `CREATE TABLE users (id)` 殘留一個資料庫裡沒有的欄位。
+    let mut schema = MigrationSchema::default();
+    apply_migration_sql(
+        &mut schema,
+        "ALTER TABLE IF EXISTS users ADD COLUMN role TEXT;\n\
+         CREATE TABLE users (id BIGINT);",
+    );
+    assert!(
+        !schema.users_columns().contains("role"),
+        "來源不存在的條件式 ALTER 不該記錄欄位：{:?}",
+        schema.users_columns()
+    );
+
+    // 對照：表存在時 `IF EXISTS` 的欄位變更照常生效。
+    let mut exists = MigrationSchema::default();
+    apply_migration_sql(
+        &mut exists,
+        "CREATE TABLE users (id BIGINT);\n\
+         ALTER TABLE IF EXISTS users ADD COLUMN nickname TEXT;",
+    );
+    assert!(
+        exists.users_columns().contains("nickname"),
+        "表存在時欄位要記得：{:?}",
+        exists.users_columns()
+    );
+}
+
+#[test]
+fn rust_string_escapes_are_decoded_before_classifying_sql() {
+    // `"\x53ELECT …"` 傳給 SQLx 的是 `SELECT …`。不解碼時掃描器看到 `x53ELECT …`，
+    // `looks_like_sql` 判定不是 SQL，整個字面值連同不存在的資料表一起放行。
+    let schema = load_repo_schema();
+    let escaped = r#"let _ = sqlx::query("\x53ELECT id FROM animal_export_records");"#;
+    let (missing, _) = scan_source("x.rs", escaped, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "跳脫過的 SELECT 仍要被分類成 SQL 並查表：{missing:?}"
+    );
+
+    // `\u{…}` 同理。
+    let unicode = r#"let _ = sqlx::query("\u{53}ELECT id FROM animal_export_records");"#;
+    let (missing, _) = scan_source("x.rs", unicode, &schema);
+    assert_eq!(missing.len(), 1, "`\\u{{…}}` 也要解碼：{missing:?}");
+}
+
+#[test]
+fn cte_name_does_not_exempt_a_write_target() {
+    // PostgreSQL 要求 `DELETE FROM` 的目標是真實 relation；同名 CTE 不算。
+    let schema = load_repo_schema();
+    let write = r#"let _ = sqlx::query("WITH obsolete AS (SELECT 1 AS id) DELETE FROM obsolete WHERE id = 1");"#;
+    let (missing, _) = scan_source("x.rs", write, &schema);
+    assert_eq!(
+        missing.len(),
+        1,
+        "寫入目標不吃 CTE 豁免，應攔截：{missing:?}"
+    );
+
+    // 對照：讀取引用照樣豁免。
+    let read =
+        r#"let _ = sqlx::query("WITH obsolete AS (SELECT 1 AS id) SELECT * FROM obsolete");"#;
+    let (missing, _) = scan_source("x.rs", read, &schema);
+    assert!(missing.is_empty(), "CTE 的讀取引用不該誤報：{missing:?}");
+}
+
+#[test]
+fn insert_target_alias_is_collected_for_users_columns() {
+    // `INSERT INTO users AS u (…) … RETURNING u.role`：別名收集漏了 INSERT 目標時，
+    // 限定寫法認不出 `u`，未限定檢查又因為 `.` 在前而略過——整條查詢什麼都不報。
+    let schema = load_repo_schema();
+    let bad = r#"let _ = sqlx::query("INSERT INTO users AS u (id) VALUES ($1) RETURNING u.role");"#;
+    let (_, bad_cols) = scan_source("x.rs", bad, &schema);
+    assert_eq!(
+        bad_cols.len(),
+        1,
+        "INSERT 目標的別名要收集，`u.role` 應被攔截：{bad_cols:?}"
+    );
+
+    // 對照：同樣的別名寫法，取用真實欄位不該誤報。
+    let ok = r#"let _ = sqlx::query("INSERT INTO users AS u (id) VALUES ($1) RETURNING u.id");"#;
+    let (_, ok_cols) = scan_source("x.rs", ok, &schema);
+    assert!(
+        ok_cols.is_empty(),
+        "`u.id` 是真實欄位，不該誤報：{ok_cols:?}"
     );
 }
 

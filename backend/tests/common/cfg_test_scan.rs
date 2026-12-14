@@ -35,6 +35,13 @@
 //! 現在 [`test_mod_byte_spans`] 從檔案第一個位元組開始維護一份 [`CodeScan`]，
 //! 只有「行首確實在程式碼狀態」的 `#[cfg(test)]` 才算表頭。
 //!
+//! ## 為什麼掃完一個模組要從閉合 `}` 之後接著看（CodeRabbit 於 #308 第二輪指出）
+//!
+//! `} #[cfg(test)] mod more_tests { … }` 是一行合法的 Rust。第一個模組的範圍在那個 `}`
+//! 結束之後若直接跳到下一行，第二個表頭就永遠看不到，`more_tests` 的 fixture 會被
+//! 兩支守衛當成生產碼違規。現在 [`test_mod_byte_spans`] 帶著「本行從第幾個位元組開始看」
+//! 的游標，閉合 `}` 之後的表頭、生產碼都照常辨識。
+//!
 //! ## 已知限制
 //!
 //! - `#[cfg(test)]` 與項目寫在同一行、且中間夾著其他屬性時（如
@@ -55,29 +62,37 @@ pub fn test_mod_byte_spans(src: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut scan = CodeScan::default();
     let mut i = 0usize;
+    // 這一行要從哪個位元組欄位開始看。上一個模組的閉合 `}` 之後，同一行可以再寫一個
+    // `#[cfg(test)] mod more_tests { … }`，所以結束後要**從該位元組之後**接著看表頭，
+    // 不能直接跳到下一行——否則第二個模組的 fixture 被當成生產碼
+    //（CodeRabbit 於 #308 第二輪指出）。
+    let mut col = 0usize;
     while i < lines.len() {
         let (start, text) = lines[i];
+        let rest = &text[col..];
         // 行首必須確實在程式碼狀態：多行 raw string 的內容裡也可以寫出 `#[cfg(test)]`。
         let is_header = scan.in_code()
-            && text
+            && rest
                 .trim()
                 .strip_prefix("#[cfg(test)]")
-                .is_some_and(|rest| next_item_is_inline_mod(rest.trim(), &lines, i + 1));
+                .is_some_and(|tail| next_item_is_inline_mod(tail.trim(), &lines, i + 1));
         if is_header {
-            match find_mod_close(&mut scan, &lines, i) {
+            match find_mod_close(&mut scan, &lines, i, col) {
                 Some((end_line, end_byte)) => {
-                    spans.push(start..end_byte);
-                    i = end_line + 1;
+                    spans.push(start + col..end_byte);
+                    col = end_byte - lines[end_line].0;
+                    i = end_line;
                 }
                 None => {
-                    spans.push(start..src.len());
+                    spans.push(start + col..src.len());
                     return spans;
                 }
             }
             continue;
         }
-        scan.scan_line(text);
+        scan.scan_line(rest);
         i += 1;
+        col = 0;
     }
     spans
 }
@@ -152,40 +167,63 @@ fn next_item_is_inline_mod(first: &str, lines: &[(usize, &str)], next: usize) ->
         .trim_start()
         .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_')
         .trim_start();
-    after_name.is_empty() || after_name.starts_with('{')
+    // 模組名後面的第一個 token 決定一切：`{` 是內嵌模組，`;` 只是宣告到另一個檔案。
+    // Rust 允許 `#[cfg(test)]`、`mod tests`、`;` 分三行寫；名字後面空白時必須往下
+    // 找下一個非註解 token 才判斷得出來。把空白一律當成內嵌模組的話，
+    // [`find_mod_close`] 會拿下一個生產函式的大括號當模組主體，那段生產碼整個不掃
+    //（CodeRabbit 於 #308 第二輪指出）。
+    match after_name.chars().next() {
+        Some('{') => true,
+        Some(_) => false,
+        None => next_token_char(lines, j) == Some('{'),
+    }
 }
 
-/// 從 `#[cfg(test)]` 那行開始往下找模組的閉合 `}`，
+/// 從第 `j` 行起往下找第一個非空白、非 `//` 註解行的開頭字元。
+fn next_token_char(lines: &[(usize, &str)], mut j: usize) -> Option<char> {
+    loop {
+        let (_, line) = lines.get(j)?;
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with("//") {
+            return trimmed.chars().next();
+        }
+        j += 1;
+    }
+}
+
+/// 從 `#[cfg(test)]` 那行的第 `from` 個位元組開始往下找模組的閉合 `}`，
 /// 回傳 `(該 `}` 所在的行索引, 該 `}` 之後的位元組位置)`。
 ///
 /// ⚠️ 依 **token 順序**配對，不是逐行的淨變化。`} fn production() {` 這一行的淨變化是 0，
 /// 逐行判斷會讓排除範圍一路延伸到那個生產函式結束（CodeRabbit 於 #308 指出）。
 ///
-/// 不論是否已找到配對，整行都會掃完才回傳——`scan` 的語彙狀態必須正確推進到行尾，
-/// 後面的行才判斷得準。
+/// 找到配對就**停在該 `}` 之後**，`scan` 的語彙狀態也停在那裡：呼叫端要能從同一行的
+/// 那個位置接著找下一個表頭（CodeRabbit 於 #308 第二輪指出）。沒找到則整行掃完，
+/// 語彙狀態推進到行尾，後面的行才判斷得準。
 fn find_mod_close(
     scan: &mut CodeScan,
     lines: &[(usize, &str)],
     start: usize,
+    from: usize,
 ) -> Option<(usize, usize)> {
     let mut depth = 0i32;
     let mut opened = false;
+    let mut col = from;
     for (idx, (offset, text)) in lines.iter().enumerate().skip(start) {
-        let mut close = None;
-        for (col, brace) in scan.code_braces(text) {
+        let stopped = scan.scan_braces(text, col, |brace| {
             if brace == b'{' {
                 depth += 1;
                 opened = true;
+                false
             } else {
                 depth -= 1;
-                if opened && depth <= 0 && close.is_none() {
-                    close = Some((idx, offset + col + 1));
-                }
+                opened && depth <= 0
             }
+        });
+        if let Some(after) = stopped {
+            return Some((idx, offset + after));
         }
-        if close.is_some() {
-            return close;
-        }
+        col = 0;
     }
     None
 }
@@ -206,14 +244,17 @@ impl CodeScan {
 
     /// 只推進語彙狀態，不關心大括號。
     fn scan_line(&mut self, line: &str) {
-        self.code_braces(line);
+        let _ = self.scan_braces(line, 0, |_| false);
     }
 
-    /// 掃一行，回傳**程式碼位置上**每個大括號的 `(位元組欄位, b'{' 或 b'}')`，依出現順序。
-    fn code_braces(&mut self, line: &str) -> Vec<(usize, u8)> {
+    /// 掃一行的 `[from, 行尾)`，對**程式碼位置上**的每個大括號依出現順序呼叫 `on_brace`。
+    /// `on_brace` 回傳 `true` 就立刻停下，回傳該大括號之後的位元組欄位；掃到行尾回 `None`。
+    fn scan_braces<F>(&mut self, line: &str, from: usize, mut on_brace: F) -> Option<usize>
+    where
+        F: FnMut(u8) -> bool,
+    {
         let b = line.as_bytes();
-        let mut braces = Vec::new();
-        let mut i = 0usize;
+        let mut i = from;
         while i < b.len() {
             if self.block_comment > 0 {
                 if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
@@ -271,12 +312,12 @@ impl CodeScan {
             }
             match b[i] {
                 b'"' => self.in_string = true,
-                b'{' | b'}' => braces.push((i, b[i])),
+                b'{' | b'}' if on_brace(b[i]) => return Some(i + 1),
                 _ => {}
             }
             i += 1;
         }
-        braces
+        None
     }
 }
 
@@ -425,4 +466,75 @@ mod tests {
         blanked.contains("SELECT 1 FROM gone"),
         "生產函式的內容要留下：\n{blanked}"
     );
+}
+
+// ── CodeRabbit 於 #308 第二輪指出的回歸測試 ──
+
+#[test]
+fn second_test_module_on_the_closing_line_is_also_a_span() {
+    // 第一個模組的閉合 `}` 之後，同一行還可以再開一個測試模組。範圍結束後若跳到下一行，
+    // 第二個表頭永遠看不到，`more_tests` 的 fixture 會被當成生產碼違規。
+    let src = "#[cfg(test)]
+mod tests {
+    fn fixture_a() {}
+} #[cfg(test)] mod more_tests { fn fixture_b() {} } fn tail() {}
+fn after() {}
+";
+    let spans = test_mod_byte_spans(src);
+    assert_eq!(
+        spans.len(),
+        2,
+        "同一行上的第二個表頭也要算一個範圍：{spans:?}"
+    );
+    let blanked = blank_test_mods(src);
+    assert_eq!(blanked.len(), src.len(), "長度要一致，行號才對齊");
+    assert!(
+        !blanked.contains("fixture_a") && !blanked.contains("fixture_b"),
+        "兩個模組的內容都要被清掉：\n{blanked}"
+    );
+    assert!(
+        blanked.contains("fn tail() {}"),
+        "第二個模組閉合 `}}` 之後、同一行的生產碼要留下：\n{blanked}"
+    );
+    assert!(
+        blanked.contains("fn after() {}"),
+        "後面的生產碼要留下：\n{blanked}"
+    );
+}
+
+#[test]
+fn split_mod_declaration_with_semicolon_is_not_a_span() {
+    // `#[cfg(test)]`、`mod tests`、`;` 分三行寫是合法的 Rust。名字後面是空的就當成內嵌模組，
+    // `find_mod_close` 會拿下一個生產函式的大括號當模組主體，那段生產碼整個不掃。
+    let declared = "#[cfg(test)]
+mod tests
+;
+fn prod() {
+    let _ = \"SELECT 1 FROM gone\";
+}
+";
+    let spans = test_mod_byte_spans(declared);
+    assert!(
+        spans.is_empty(),
+        "分行寫的 `mod tests;` 只是宣告，不是內嵌模組：{spans:?}"
+    );
+    assert!(
+        blank_test_mods(declared).contains("SELECT 1 FROM gone"),
+        "宣告之後的生產碼必須照掃"
+    );
+
+    // 對照：大括號寫在下一行仍然是內嵌模組。
+    let inline = "#[cfg(test)]
+mod tests
+{
+    fn x() {}
+}
+fn prod() {}
+";
+    assert_eq!(
+        test_mod_byte_spans(inline).len(),
+        1,
+        "`{{` 寫在下一行仍是內嵌模組"
+    );
+    assert!(!blank_test_mods(inline).contains("fn x()"));
 }
