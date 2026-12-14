@@ -1,4 +1,4 @@
-fastapi==0.165.0
+fastapi==0.165.2
 uvicorn[standard]==0.55.0
 jinja2==3.1.6
 # ⚠️ 必須與 Dockerfile 的 base image tag 同版
@@ -36,7 +36,7 @@ openpyxl==3.1.5
 # 精心構造的 PDF 可致長時間執行，DoS 類）；同樣是新收錄，輸入仍皆為 Chromium 自產
 # （main.py 的 _aup_toc_pages 與 project_medical 合併，兩處都只讀剛渲染出來的 PDF）。
 # 6.21.4：上游修補多項 High（含 GHSA-6c7f-9265-g8fw 等系列於 6.21.4 完成修補）
-pypdf==7.2.0
+pypdf==7.3.0
 # 13.0.0：修 12.3.0 上的多個 advisory（含 1 個 Critical），皆為影像解碼／處理類。
 # 本服務會對 backend 帶入的 base64 照片呼叫 Image.open
 # （adapters/vet_patrol_report.py 的 _compress_data_url），輸入不是本服務自產的內容，
@@ -54,6 +54,6 @@ Pillow==13.0.0
 # 釘死某一版。實測 prod 容器已自然裝到 idna 3.18，若寫 `==3.15` 反而會在
 # 下次 rebuild 時把它降級，並擋掉之後的修補。上限交由上游套件的相依宣告決定。
 h11>=0.16.0   # PYSEC-2026-348 / GHSA-vqfr-h8mv-ghfj — CVSS 9.1
-idna>=3.19    # PYSEC-2026-215 / GHSA-65pc-fj4g-8rjx — CVSS 6.9
+idna>=3.21    # PYSEC-2026-215 / GHSA-65pc-fj4g-8rjx — CVSS 6.9
 # anyio 由 fastapi／starlette 帶進來，同上理由只設下限（2026-10-22 補）。
 anyio>=4.16.0 # PYSEC-2026-4025（CVSS 9.3，TLS 主機名編碼可致憑證偽冒）／PYSEC-2026-4024（CVSS 6.8，行程池阻塞）
