@@ -10,14 +10,21 @@
 //!   並發請求全部在寫入前讀到同一個計數，一起通過門檻，實際失敗次數超過上限。
 //! - 計數與寫入改到同一個持鎖交易後，失敗紀錄用 `NOW()` 蓋章 ——
 //!   `NOW()` 是交易開始時間，不含等鎖的時間，失敗時刻被回填、提早離開視窗。
+//!
+//! 最後一條同時是成功路徑的規則：2FA 驗證的每個時間戳都在嘗試鎖之後才寫，
+//! 所以都必須用 `statement_timestamp()`，不能用交易開始時刻。失敗紀錄的
+//! `created_at` 與成功時的 `users.last_login_at` 各有一個測試守著。
 
 mod common;
+
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use common::TestApp;
 use serial_test::serial;
 use uuid::Uuid;
 
+use erp_backend::config::Config;
 use erp_backend::constants::TWO_FA_ATTEMPT_LOCK_PREFIX;
 use erp_backend::services::AuthService;
 
@@ -27,6 +34,9 @@ const CODE_B: &str = "22222222";
 const WRONG_CODE: &str = "00000000";
 /// 與 `verify_2fa_and_load_user` 的上限相同（視窗內失敗 >= 5 次即拒絕）。
 const FAILURE_LIMIT: i64 = 5;
+/// 確認請求已卡在嘗試鎖上之後，再多持鎖這麼久：回填量至少這麼多，
+/// 時間戳測試的紅綠差距不靠排程運氣，也不會被時鐘毫秒級誤差蓋過。
+const LOCK_HOLD_AFTER_BLOCKED: Duration = Duration::from_millis(1500);
 
 /// 建一個已啟用 2FA、只有備用碼可用的使用者，回傳 (user_id, email)。
 ///
@@ -312,5 +322,82 @@ async fn failure_timestamp_is_not_backdated_to_before_the_lock_wait() {
         "2fa_failure 的 created_at 被回填到等鎖之前：created_at={created_at}、\
          放鎖於 {released_at}（早了 {:?}）",
         released_at - created_at
+    );
+}
+
+/// 驗證成功寫下的 `last_login_at` 必須是真正登入的那一刻，不是交易開始的那一刻。
+///
+/// 與上面失敗紀錄同源：`verify_2fa_and_load_user` 的交易第一件事就是等
+/// `pg_advisory_xact_lock`，`NOW()`（= `transaction_timestamp()`）在等鎖之前就定住。
+/// 成功路徑的 `UPDATE users SET last_login_at = ...` 若用 `NOW()`，等鎖 N 秒就把最後
+/// 登入時間回填 N 秒，稽核與「最後登入」顯示看到的是排隊前的時刻而非登入時刻。
+///
+/// 直接呼叫 service、不走 HTTP：handler 在這個函式之後還會跑 `issue_login_tokens`，
+/// 它在 pool 上另下一條 `UPDATE users SET last_login_at = NOW()`（自動提交，`NOW()`
+/// 等於當下），把回填值蓋掉，所以 HTTP 路徑照不出這個回填。本測試守的是
+/// `verify_2fa_and_load_user` 自己寫下的那個時間戳。
+#[tokio::test]
+#[serial]
+async fn successful_2fa_last_login_is_not_backdated_to_before_the_lock_wait() {
+    let app = TestApp::spawn().await;
+    let (user_id, _email) = seed_2fa_user(&app).await;
+    let config = Config::from_env().expect("build Config from env");
+    let temp_token =
+        AuthService::generate_2fa_temp_token(&config, user_id).expect("generate 2fa temp token");
+
+    // 先搶下該使用者的 2FA 嘗試鎖，讓接下來的驗證必須排隊。
+    let mut lock_tx = app.db_pool.begin().await.expect("begin lock tx");
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1::text))")
+        .bind(format!("{TWO_FA_ATTEMPT_LOCK_PREFIX}:{user_id}"))
+        .execute(&mut *lock_tx)
+        .await
+        .expect("acquire 2fa attempt lock");
+    // 等待鏈的根：這條連線只持有上面那把嘗試鎖，所以「被它卡住」就等於「卡在這把鎖上」。
+    let lock_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *lock_tx)
+        .await
+        .expect("lock tx backend pid");
+
+    let release = async {
+        // 等到驗證真的卡在**本測試這把**嘗試鎖上，紅綠才有分辨力：
+        // 卡住代表它的交易已開始，放鎖時刻必晚於它的交易開始時刻。
+        let waiting = wait_for_sessions_blocked_by(&app, lock_pid, 1).await;
+        tokio::time::sleep(LOCK_HOLD_AFTER_BLOCKED).await;
+        // 放鎖時刻取自 DB 時鐘（`clock_timestamp()` 不受交易開始時間影響），
+        // 與 `last_login_at` 同一個時鐘才可比。
+        let released_at: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(&mut *lock_tx)
+            .await
+            .expect("read db clock");
+        // 先放鎖再斷言：斷言失敗時也不要讓驗證永遠卡著。
+        lock_tx.commit().await.expect("release 2fa attempt lock");
+        assert!(
+            waiting >= 1,
+            "驗證應先卡在本測試這把 2FA 嘗試鎖上，才有等鎖時間可言"
+        );
+        released_at
+    };
+
+    let (verified, released_at) = tokio::join!(
+        AuthService::verify_2fa_and_load_user(&app.db_pool, &config, &temp_token, CODE_A, None),
+        release,
+    );
+    let verified = verified.expect("正確的備用碼應驗證成功");
+    assert_eq!(verified.id, user_id, "應回傳受測的使用者");
+
+    let last_login_at: DateTime<Utc> = sqlx::query_scalar::<_, Option<DateTime<Utc>>>(
+        "SELECT last_login_at FROM users WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("read last_login_at")
+    .expect("驗證成功後 last_login_at 不應為 NULL");
+
+    assert!(
+        last_login_at >= released_at,
+        "last_login_at 被回填到等鎖之前：last_login_at={last_login_at}、\
+         放鎖於 {released_at}（早了 {:?}）",
+        released_at - last_login_at
     );
 }

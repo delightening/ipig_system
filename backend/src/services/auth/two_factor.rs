@@ -362,8 +362,15 @@ impl AuthService {
         //   rows_affected == 0 代表 step 已被用過（重放）→ 驗證失敗。
         // - consumed_totp_step = None（backup-code 登入）：$2 IS NULL 分支照常更新 last_login_at，
         //   不動 last_totp_step。
+        //
+        // `last_login_at` 用 `statement_timestamp()`（本語句開始的時刻），**不是 `NOW()`**
+        // （= `transaction_timestamp()`，交易開始時刻）：這個交易一開始就在
+        // [`Self::begin_2fa_attempt`] 等 `pg_advisory_xact_lock`，等鎖 N 秒就把最後登入時間
+        // 回填 N 秒 —— 登入發生在放鎖之後，卻記成排隊前的時刻。與同交易內
+        // [`Self::begin_2fa_attempt`] 的視窗基準、[`Self::record_2fa_failure`] 的
+        // `created_at` 同一基準。
         let rows_affected = sqlx::query(
-            "UPDATE users SET last_login_at = NOW(), \
+            "UPDATE users SET last_login_at = statement_timestamp(), \
                  last_totp_step = COALESCE($2, last_totp_step) \
              WHERE id = $1 \
                AND ($2::BIGINT IS NULL OR last_totp_step IS NULL OR last_totp_step < $2)",
