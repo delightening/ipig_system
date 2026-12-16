@@ -109,6 +109,12 @@ pub const CRON_DAILY_330AM: &str = "0 30 3 * * *";
 pub const CRON_EVERY_5MIN: &str = "0 */5 * * * *";
 pub const CRON_EVERY_30MIN: &str = "0 */30 * * * *";
 
+/// Audit HMAC 金鑰最小長度（SEC-34：base64 編碼的 32 bytes = 44 字元，對應 SHA-256 輸出長度）。
+///
+/// 目前由 `config::read_audit_hmac_key*` 套用：長度不足視同未設定。
+/// 啟動檢查（`startup::ensure_audit_hmac_key`）只強制「有／無」，不另行檢查長度。
+pub const AUDIT_HMAC_KEY_MIN_LEN: usize = 44;
+
 /// Session
 ///
 /// `AUTH_IDLE_TIMEOUT_MINUTES` env 未設時 `config.rs::Config::from_env` 的 fallback。

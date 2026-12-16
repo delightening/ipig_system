@@ -693,6 +693,13 @@ impl AuditService {
                 extra_input_owned.as_deref(),
             )
             .await?;
+        } else {
+            // 只有非 staging/production 才可能走到這裡（啟動檢查已擋掉）；
+            // 每次無 key 寫入都大聲記錄，避免 HMAC chain 靜默缺漏。
+            tracing::error!(
+                audit_log_id = %log_id,
+                "AUDIT_HMAC_KEY 未設定：此筆稽核紀錄未寫入 HMAC chain（integrity_hash 缺漏）"
+            );
         }
 
         Ok(log_id)
