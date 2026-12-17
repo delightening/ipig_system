@@ -26,6 +26,14 @@ impl AuthService {
     ///
     /// 起算點取「N 分鐘前」與「最後一筆解鎖標記」的較晚者。登入路徑與 admin 後台
     /// 查詢共用同一份判定，避免兩邊算出不同結果、後台顯示「已解鎖」但實際還進不去。
+    ///
+    /// 視窗基準用 `statement_timestamp()`（本語句開始的時刻）而非 `NOW()`
+    /// （= `transaction_timestamp()`，交易開始時刻）：[`Self::validate_credentials`]
+    /// 在同一個交易內先等 `pg_advisory_xact_lock` 才呼叫本函式，`NOW()` **不含**那段
+    /// 等鎖時間。等鎖 N 秒時 `NOW()` 會讓視窗往前挪 N 秒，算進早該出窗的失敗，鎖定
+    /// 比設計的視窗更久。與 `insert_failure_event_in_tx` 的寫入時間戳同一基準。
+    /// 不用 `clock_timestamp()`：它 volatile、逐列求值，會讓同一次查詢的各列用到
+    /// 不同的截止點；`statement_timestamp()` 在單一語句內固定。
     pub(crate) async fn count_active_failures<'e, E>(
         executor: E,
         email: &str,
@@ -39,7 +47,7 @@ impl AuthService {
             SELECT COUNT(*) FROM login_events
             WHERE email = $1
               AND event_type = 'login_failure'
-              AND created_at > NOW() - make_interval(mins => $2::integer)
+              AND created_at > statement_timestamp() - make_interval(mins => $2::integer)
               AND created_at > COALESCE(
                     (SELECT MAX(created_at) FROM login_events
                       WHERE email = $1 AND event_type IN ($3, $4)),
