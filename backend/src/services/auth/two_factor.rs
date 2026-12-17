@@ -431,9 +431,13 @@ impl AuthService {
         .await?;
 
         if failures >= TWO_FA_LOCKOUT_MAX_FAILURES {
-            return Err(AppError::TooManyRequests(
-                "2FA 驗證失敗次數過多，請重新登入後再試".to_string(),
-            ));
+            // 訊息講的解法必須真的能解開：鎖定看的是上面這個滑動視窗內的 `2fa_failure`
+            // 事件數，重新登入不會刪掉那些事件，重登後的 2FA 步驟照樣撞上同一個上限、
+            // 再回一次 429。能解開的只有等視窗過去，所以照 `verify_password_by_id`
+            // 的 step-up 鎖定訊息，直接把視窗長度寫出來。
+            return Err(AppError::TooManyRequests(format!(
+                "2FA 驗證失敗次數過多，請 {TWO_FA_LOCKOUT_WINDOW_MINS} 分鐘後再試"
+            )));
         }
         Ok(())
     }

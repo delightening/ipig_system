@@ -25,7 +25,7 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use erp_backend::config::Config;
-use erp_backend::constants::TWO_FA_ATTEMPT_LOCK_PREFIX;
+use erp_backend::constants::{TWO_FA_ATTEMPT_LOCK_PREFIX, TWO_FA_LOCKOUT_WINDOW_MINS};
 use erp_backend::services::AuthService;
 
 const PASSWORD: &str = "iPig$ecure1";
@@ -92,15 +92,13 @@ async fn verify_2fa(app: &TestApp, temp_token: &str, code: &str) -> reqwest::Res
         .expect("2fa verify request")
 }
 
-async fn disable_2fa(app: &TestApp, access_token: &str, code: &str) -> u16 {
+async fn disable_2fa(app: &TestApp, access_token: &str, code: &str) -> reqwest::Response {
     app.auth_post(
         "/api/v1/auth/2fa/disable",
         &serde_json::json!({ "password": PASSWORD, "code": code }),
         access_token,
     )
     .await
-    .status()
-    .as_u16()
 }
 
 async fn failure_count(app: &TestApp, user_id: Uuid) -> i64 {
@@ -173,16 +171,36 @@ async fn disable_2fa_wrong_codes_are_counted_and_limited() {
         .to_owned();
 
     for attempt in 1..=FAILURE_LIMIT {
-        let status = disable_2fa(&app, &access_token, WRONG_CODE).await;
+        let status = disable_2fa(&app, &access_token, WRONG_CODE)
+            .await
+            .status()
+            .as_u16();
         assert_eq!(status, 400, "第 {attempt} 次錯誤驗證碼應回 400");
     }
 
     // 上限已滿：即使這次給的是正確備用碼，也不得停用 2FA。
-    let status = disable_2fa(&app, &access_token, CODE_B).await;
+    let res = disable_2fa(&app, &access_token, CODE_B).await;
+    let status = res.status().as_u16();
     assert_eq!(
         status, 429,
         "停用 2FA 猜錯 {FAILURE_LIMIT} 次後應被擋下（實得 {status}）"
     );
+
+    // 擋下的訊息必須指向真正的解除條件：等視窗過去。
+    // 鎖定依據是「視窗內的 `2fa_failure` 事件數」這個滑動視窗，重新登入**不會**清掉
+    // 這些事件，重登後的 2FA 步驟會撞到同一個上限、同樣回 429。叫使用者重新登入是
+    // 把人送進一個解不開的迴圈，所以這裡連「重新登入」四個字都不准出現。
+    let body: serde_json::Value = res.json().await.expect("parse disable 2fa error body");
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(&format!("{TWO_FA_LOCKOUT_WINDOW_MINS} 分鐘後再試")),
+        "被擋下的訊息應告知等 {TWO_FA_LOCKOUT_WINDOW_MINS} 分鐘後再試（實得「{message}」）"
+    );
+    assert!(
+        !message.contains("重新登入"),
+        "重新登入清不掉視窗內的失敗事件，訊息不該叫使用者重新登入（實得「{message}」）"
+    );
+
     assert!(totp_enabled(&app, user_id).await, "被擋下時 2FA 必須仍啟用");
     assert_eq!(
         failure_count(&app, user_id).await,
