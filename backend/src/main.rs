@@ -10,8 +10,9 @@ use erp_backend::services::{AuditService, FileService, GeoIpService, PdfServiceC
 use erp_backend::startup::server::{build_app, shutdown_signal};
 use erp_backend::startup::{
     check_jwt_key_file_permissions, create_database_pool_with_retry, ensure_admin_user,
-    ensure_all_role_permissions, ensure_required_permissions, ensure_schema, init_tracing,
-    is_production, log_startup_config_check, run_db_self_test, run_migrations, seed_dev_users,
+    ensure_all_role_permissions, ensure_audit_hmac_key, ensure_required_permissions, ensure_schema,
+    init_tracing, is_production, log_startup_config_check, run_db_self_test, run_migrations,
+    seed_dev_users,
 };
 use erp_backend::AppState;
 
@@ -22,6 +23,8 @@ async fn main() -> anyhow::Result<()> {
 
     let config = config::Config::from_env()?;
     config.warn_if_idle_window_unusable();
+    // staging / production 缺 AUDIT_HMAC_KEY 直接拒絕啟動（不得 warn 後繼續）。
+    ensure_audit_hmac_key(&config)?;
     let config = Arc::new(config);
 
     // 資料庫連線（含重試）
