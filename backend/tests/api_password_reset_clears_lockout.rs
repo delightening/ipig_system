@@ -14,6 +14,8 @@
 //! 2. 管理員重設 → 解除登入鎖定。
 //! 3. 本人修改密碼 → 解除登入鎖定。
 //! 4. 重設後的**新**失敗仍會重新累積並鎖定（標記不是永久免鎖金牌）。
+//!    4b. 與重設交易**重疊**的失敗（登入交易先開始、失敗事件在重設交易開始之後才
+//!    寫入）不得在重設後繼續計入——標記與失敗事件的時間戳必須同一個時間函式。
 //! 5. 密碼重設一併解除 step-up（`reauth_failure`）鎖定。
 //! 6. 本人修改密碼時的目前密碼驗證與其他 step-up 重驗共用 `reauth_failure` 計數與鎖定：
 //!    達門檻後即使目前密碼正確也不變更；未達門檻時正確密碼仍可變更。
@@ -228,6 +230,99 @@ async fn failures_after_reset_lock_again() {
     reset_via_token(&pool, &email, NEW_PASSWORD).await;
 
     // 重設後的新失敗必須重新累積 → 鎖定機制不能被標記事件永久停用
+    seed_failures(&pool, user_id, &email, "login_failure", MAX_ATTEMPTS).await;
+    assert_locked(&pool, &config, &email, NEW_PASSWORD).await;
+}
+
+/// 等到 `blocker_pid` 真的擋住了某條連線，才算重疊時序成立。
+///
+/// 用「鎖等待」而非 sleep 固定時序：重設交易停在 `UPDATE users` 時，它的交易開始
+/// 時刻（`NOW()` 的回傳值）已經定住，但解鎖標記還沒寫入——正是要重現的那段空窗。
+/// 只認「被這個 pid 擋住的」，不去數全庫的等待者，免得被同時跑的其他測試干擾
+///（同 `api_lockout_window_timestamp.rs` 的做法）。
+async fn wait_until_blocked_by(pool: &PgPool, blocker_pid: i32) {
+    for _ in 0..200 {
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+        )
+        .bind(blocker_pid)
+        .fetch_one(pool)
+        .await
+        .expect("query pg_blocking_pids");
+        if blocked >= 1 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    panic!("密碼重設交易未如預期被 users 列鎖擋住，無法重現重疊時序");
+}
+
+/// 與密碼重設交易**重疊**的登入失敗，重設後不得繼續佔用失敗額度。
+///
+/// 時序（CodeRabbit CbfmH，2026-12-10）：登入交易 T1 先開始；重設交易 T2 在 T1 之後
+/// 開始；T1 的失敗事件在 T2 開始之後、解鎖標記寫入之前才 INSERT。失敗事件的
+/// `created_at` 取語句時刻，標記若取 `NOW()`（= T2 的交易開始時刻）就會**早於**那筆
+/// 失敗，`count_active_failures` 於是把它算成「標記之後」的失敗，使用者重設完密碼
+/// 仍白白被扣掉一次額度。重設路徑不押 advisory lock，擋不住這段重疊。
+///
+/// 這裡用 `SELECT ... FOR NO KEY UPDATE` 握住 users 列鎖，把 T2 停在 `UPDATE users`
+/// 上——真實世界讓 T2 拖長的也正是鎖等待或慢交易。
+///
+/// 鎖模式必須是 `FOR NO KEY UPDATE` 而**不是** `FOR UPDATE`：`login_events.user_id`
+/// 有外鍵指向 `users`，T1 寫失敗事件時會對同一列取 `FOR KEY SHARE`。`FOR UPDATE`
+/// 連這個都擋，T1 會卡在 INSERT 等 blocker 放手，而 blocker 要等 T1 回來才 rollback
+/// → 測試自己把自己鎖死。`FOR NO KEY UPDATE` 不與 `FOR KEY SHARE` 衝突，卻仍與
+/// `UPDATE users` 的 `FOR NO KEY UPDATE` 衝突，正好只擋住 T2。
+#[tokio::test]
+#[serial]
+async fn reset_overlapping_a_concurrent_failure_does_not_consume_quota() {
+    let (pool, config, user_id, email) = setup().await;
+
+    // 先把重設 token 拿到手，讓 T2 只剩那段寫入交易要跑
+    let (_, token) = AuthService::forgot_password(&pool, &email)
+        .await
+        .expect("forgot_password 應成功")
+        .expect("啟用中帳號應取得重設 token");
+
+    // 握住 users 列鎖，把 T2 停在交易中途
+    let mut blocker = pool.begin().await.expect("begin blocker tx");
+    let blocker_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *blocker)
+        .await
+        .expect("read blocker backend pid");
+    sqlx::query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(user_id)
+        .fetch_one(&mut *blocker)
+        .await
+        .expect("lock users row");
+
+    // T2：交易一開始，`NOW()` 就定在這一刻
+    let reset = tokio::spawn({
+        let pool = pool.clone();
+        async move { AuthService::reset_password_with_token(&pool, &token, NEW_PASSWORD).await }
+    });
+    wait_until_blocked_by(&pool, blocker_pid).await;
+
+    // 這筆失敗寫在 T2 交易開始**之後**、解鎖標記**之前**
+    AuthService::validate_credentials(&pool, &config, &login_req(&email, WRONG_PASSWORD), None)
+        .await
+        .expect_err("密碼錯誤應被拒");
+
+    blocker.rollback().await.expect("release users row lock");
+    reset
+        .await
+        .expect("reset task 不應 panic")
+        .expect("token 重設密碼應成功");
+
+    let status = AuthService::account_lock_status(&pool, &config, &email)
+        .await
+        .expect("account_lock_status");
+    assert_eq!(
+        status.fail_count, 0,
+        "與重設重疊的失敗發生在標記寫入之前，重設後不得再計入"
+    );
+
+    // 標記之後的新失敗仍須正常累積並重新鎖定
     seed_failures(&pool, user_id, &email, "login_failure", MAX_ATTEMPTS).await;
     assert_locked(&pool, &config, &email, NEW_PASSWORD).await;
 }

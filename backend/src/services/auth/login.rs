@@ -178,6 +178,14 @@ impl AuthService {
     /// 在現有事務中插入登入失敗事件（極簡版本）
     /// 供帳號鎖定計數的原子性記錄使用，完整的 GeoIP/異常偵測
     /// 由 LoginTracker::log_failure 在 handler 層非同步處理。
+    ///
+    /// `created_at` 用 `statement_timestamp()`，**不是 `NOW()`**（也不能靠欄位預設值，
+    /// 它同樣是 `now()`）：`NOW()` = `transaction_timestamp()`，回傳交易開始時刻，
+    /// 不含 [`Self::validate_credentials`] 等 `pg_advisory_xact_lock` 與跑 Argon2 的時間。
+    /// 等鎖 N 秒就把失敗時刻回填 N 秒，那筆紀錄提早 N 秒離開
+    /// `account_lockout_duration_minutes` 視窗，攻擊者提早拿回失敗額度 → 視窗內的實際
+    /// 失敗次數可超過 `account_lockout_max_attempts`。與 [`Self::count_active_failures`]
+    /// 的視窗基準同一個時間函式。
     async fn insert_failure_event_in_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         user_id: Option<Uuid>,
@@ -186,7 +194,7 @@ impl AuthService {
     ) -> Result<()> {
         sqlx::query(
             r#"INSERT INTO login_events (id, user_id, email, event_type, ip_address, created_at)
-               VALUES ($1, $2, $3, 'login_failure', $4::INET, NOW())"#,
+               VALUES ($1, $2, $3, 'login_failure', $4::INET, statement_timestamp())"#,
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
@@ -212,13 +220,24 @@ impl AuthService {
     ///
     /// email 取 `users` 表的正規值——與登入計數所用的送出值一致（登入本就以
     /// 精確比對查 `users`，大小寫不符者根本查無使用者）。
+    ///
+    /// `created_at` 用 `statement_timestamp()`，**不是 `NOW()`**：標記只有和失敗事件
+    /// （[`Self::insert_failure_event_in_tx`]）用同一個時間函式，計數端
+    /// （[`Self::count_active_failures`]）才排得出正確先後。`NOW()`
+    /// （= `transaction_timestamp()`）回傳密碼變更交易的**開始**時刻，而本函式在
+    /// 雜湊比對、`UPDATE users`、撤銷 refresh token 之後才執行，中間可能隔了數百毫秒
+    /// 到數秒的鎖等待。時序（CodeRabbit CbfmH，2026-12-10）：登入交易先開始，密碼
+    /// 重設交易隨後開始，登入的失敗事件在重設交易開始**之後**才 INSERT（它的
+    /// `created_at` 是語句時刻）——標記若回填成交易開始時刻就**早於**那筆失敗，
+    /// 計數端把它當成「標記之後」的失敗，使用者重設完密碼仍被白白扣掉一次額度。
+    /// 密碼變更路徑不押 `pg_advisory_xact_lock`，擋不住這段與登入的重疊。
     pub(crate) async fn insert_lockout_reset_event_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         user_id: Uuid,
     ) -> Result<()> {
         sqlx::query(
             r#"INSERT INTO login_events (id, user_id, email, event_type, created_at)
-               SELECT $1, u.id, u.email, $3, NOW() FROM users u WHERE u.id = $2"#,
+               SELECT $1, u.id, u.email, $3, statement_timestamp() FROM users u WHERE u.id = $2"#,
         )
         .bind(Uuid::new_v4())
         .bind(user_id)
