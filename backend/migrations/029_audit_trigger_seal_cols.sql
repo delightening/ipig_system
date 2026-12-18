@@ -31,14 +31,42 @@
 -- 2. 其餘所有欄位（含 impersonated_by_user_id、日後新增的欄位）：
 --    把整列轉 jsonb、扣掉封印欄後逐 key 比對，有差即擋。fail-closed；寫法仿
 --    012_locked_record_write_guards.sql。
--- 3. 錯誤訊息列出被改的欄位名；沿用既有的 ERRCODE（RAISE EXCEPTION 預設 P0001）與訊息前綴。
+-- 2b. jsonb 欄位（actor_roles, before_data, after_data）另加 SQL 層
+--    `OLD.x IS DISTINCT FROM NEW.x`（函式本體標為「第 1b 步」）：整列 to_jsonb 會把
+--    「SQL NULL」與「jsonb 'null'」壓成同一個 JSON null，規則 2 兩個方向都分不出來（見下節）。
+-- 3. 錯誤訊息列出被改的欄位名（三個來源去重後排序）；沿用既有的 ERRCODE
+--    （RAISE EXCEPTION 預設 P0001）與訊息前綴。
+--
+-- ## 為什麼整列比對還不夠：jsonb 的 SQL NULL ↔ JSON `null`
+--
+-- `to_jsonb(OLD)` 對「SQL NULL 的 jsonb 欄」與「值為 `'null'::jsonb` 的 jsonb 欄」
+-- 產生同一個 JSON null，規則 2（函式本體第 1 步）的 EXCEPT 因此兩個方向都看不出差異
+-- （postgres 16 實測：`to_jsonb(ROW(NULL::jsonb)) -> 'f1'` 與
+-- `to_jsonb(ROW('null'::jsonb)) -> 'f1'` 為 `IS NOT DISTINCT FROM`）。
+-- 也就是說 `UPDATE user_activity_logs SET before_data = 'null'::jsonb WHERE id = ...`
+-- （原值為 SQL NULL）與其反向都會被放行，`after_data` / `actor_roles` 亦同。
+-- 被取代的逐欄 `IS DISTINCT FROM` 寫法擋得住這一手，所以這是本次改寫的退化。
+--
+-- 這不是無害的等價改寫：HMAC encoder 對兩者編碼不同
+-- （`services/audit.rs::canonical_bytes`：`None` → 空字串、`Some(Value::Null)` → `"null"`），
+-- 所以互換會動到驗鏈輸入。驗鏈（verify_chain_range）事後算得出來，但 DB 層當下擋不住，
+-- 而 DB 層護欄的職責就是當下擋住（CodeRabbit PR #329 PRRT_kwDOUAo7ss7FrPlR，Major）。
+--
+-- 只有 jsonb 型別有這個塌陷：`text` 的字串 `'null'` 轉成 JSON 字串 `"null"`、
+-- `text[]` 的空陣列轉成 `[]`，都與 JSON null 可區分（同日實測 `IS DISTINCT FROM` 為真）。
+-- 四個封印欄的型別是 varchar / varchar / smallint / text，沒有一個是 jsonb，
+-- 故封印欄規則的 `jsonb_typeof(old_j -> col) <> 'null'` 判斷不受此影響，規則 1 不動。
+--
+-- 整列比對**保留不動**：它擋的是「日後 ALTER TABLE 新增欄位沒人保護」，與本節無關，
+-- 兩者是互補的兩層。規則 2b 只補 jsonb 這三欄，不改變任何其他欄位的判定。
 --
 -- ## 是否需要停機：不需要
 --
 -- CREATE OR REPLACE FUNCTION 只更新 pg_proc 的一列，不對 user_activity_logs 取表鎖，
 -- 進行中的稽核寫入不會被擋；新本體從下一次 UPDATE 觸發起生效（函式 OID 不變，plpgsql 各連線
 -- 的快取會隨 pg_proc 變更失效，不需重啟 api）。
--- 額外成本：每次 UPDATE 多兩次 to_jsonb(row)；稽核寫入每列 UPDATE 一次，量級為微秒到亞毫秒，
+-- 額外成本：每次 UPDATE 多兩次 to_jsonb(row)、三次 jsonb 欄位的 IS DISTINCT FROM，
+-- 外加一次 unnest + array_agg 去重；稽核寫入每列 UPDATE 一次，量級為微秒到亞毫秒，
 -- before_data / after_data 很大的列稍高。
 -- 部署順序：與應用程式碼無相依（合法寫入流程在新規則下仍通過），可獨立部署、獨立回滾。
 --
@@ -60,6 +88,10 @@
 --    由 013 的 no_truncate 與驗鏈告警共同補強，不在本檔範圍。
 -- 4. 分區 parent 上的 row trigger 會複製到各分區；各分區的 trigger 與 parent 共用同一個函式，
 --    故函式替換對所有分區立即生效，不需逐分區處理。
+-- 5. 第 1b 步是逐欄明列的，**日後新增的 jsonb 欄位不會自動納入**：新欄位仍受第 1 步保護
+--    （任何一般值變動都擋得住），但 SQL NULL ↔ JSON `null` 的互換會留下與本次相同的破口。
+--    `tests/audit_trigger_seal_cols.rs::jsonb_columns_are_all_covered_by_sql_level_checks`
+--    拿 catalog 的實際 jsonb 欄位集合對照測試涵蓋的欄位，新增時當場紅，提醒一併補這裡。
 -- ============================================================================
 
 CREATE OR REPLACE FUNCTION public.check_user_activity_logs_immutable() RETURNS trigger
@@ -73,6 +105,7 @@ DECLARE
     seal_col text;
     changed_cols text[];
     sealed_changed text[] := ARRAY[]::text[];
+    jsonb_changed text[] := ARRAY[]::text[];
 BEGIN
     -- 1. 非封印欄：整列 jsonb 扣掉封印欄後比對（兩側 key 集合相同，(key, value) 有差即被改）。
     --    新增欄位會自動落入此範圍（fail-closed）。
@@ -84,6 +117,22 @@ BEGIN
           SELECT key, value FROM jsonb_each(new_j - seal_cols)
       ) AS diff;
 
+    -- 1b. jsonb 欄位補 SQL 層比對：第 1 步看不出「SQL NULL ↔ jsonb 'null'」的互換
+    --     （to_jsonb(row) 把兩者壓成同一個 JSON null），兩個方向都要擋。
+    --     只有 jsonb 型別需要補；封印欄沒有 jsonb 欄位。詳見檔頭說明。
+    --     欄名一律加 `::text`：`text[] || '<無型別字面值>'` 會被解析成 anyarray || anyarray
+    --     而試圖把欄名當成陣列字面值（實測 SQLSTATE 22P02 malformed array literal）；
+    --     第 2 步的 `|| seal_col` 之所以不需要，是因為 seal_col 已宣告為 text。
+    IF OLD.actor_roles IS DISTINCT FROM NEW.actor_roles THEN
+        jsonb_changed := jsonb_changed || 'actor_roles'::text;
+    END IF;
+    IF OLD.before_data IS DISTINCT FROM NEW.before_data THEN
+        jsonb_changed := jsonb_changed || 'before_data'::text;
+    END IF;
+    IF OLD.after_data IS DISTINCT FROM NEW.after_data THEN
+        jsonb_changed := jsonb_changed || 'after_data'::text;
+    END IF;
+
     -- 2. 封印欄：OLD 已有值（jsonb 型別非 null）後，值不得再變（含改回 NULL）。
     FOREACH seal_col IN ARRAY seal_cols LOOP
         IF jsonb_typeof(old_j -> seal_col) <> 'null'
@@ -92,7 +141,13 @@ BEGIN
         END IF;
     END LOOP;
 
-    changed_cols := COALESCE(changed_cols, ARRAY[]::text[]) || sealed_changed;
+    -- 三個來源可能點到同一欄（jsonb 欄被換成另一個非 null 值時，第 1 與 1b 都會命中），
+    -- 去重後排序，錯誤訊息才不會出現重複欄名。
+    SELECT COALESCE(array_agg(DISTINCT col ORDER BY col), ARRAY[]::text[])
+      INTO changed_cols
+      FROM unnest(
+               COALESCE(changed_cols, ARRAY[]::text[]) || jsonb_changed || sealed_changed
+           ) AS u(col);
 
     IF cardinality(changed_cols) > 0 THEN
         RAISE EXCEPTION
@@ -107,7 +162,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.check_user_activity_logs_immutable() IS
-    'GLP §11.10(e) 稽核不可竄改：封印欄（integrity_hash/previous_hash/hmac_version/extra_input）僅允許 NULL→值 一次，之後不可變；其餘欄位整列 jsonb 比對、一律不可改（fail-closed，新增欄位自動納入）。';
+    'GLP §11.10(e) 稽核不可竄改：封印欄（integrity_hash/previous_hash/hmac_version/extra_input）僅允許 NULL→值 一次，之後不可變；其餘欄位整列 jsonb 比對、一律不可改（fail-closed，新增欄位自動納入）；jsonb 欄位（actor_roles/before_data/after_data）另加 SQL 層 IS DISTINCT FROM，因整列 to_jsonb 分不出 SQL NULL 與 jsonb ''null''。';
 
 -- ============================================================================
 -- Down（手動，勿隨 migration 自動執行；以下全為註解）

@@ -17,6 +17,17 @@
 //! - (e) `after_data`（原本就有）仍被擋，既有行為不退化；
 //! - (f) 臨時 ALTER TABLE 新增一欄後改它被擋（fail-closed，新欄位自動受保護）。
 //!
+//! jsonb 欄位的 SQL NULL ↔ JSON `null` 互換（CodeRabbit PRRT_kwDOUAo7ss7FrPlR，Major）：
+//! - (g1) SQL NULL → `'null'::jsonb` 被擋；
+//! - (g2) 反向 `'null'::jsonb` → SQL NULL 被擋；
+//!   兩者各涵蓋 `actor_roles` / `before_data` / `after_data` 三欄。
+//!   整列 `to_jsonb(OLD)` 會把這兩種狀態壓成同一個 JSON null（本檔實測：
+//!   `to_jsonb(ROW(NULL::jsonb)) -> 'f1'` 與 `to_jsonb(ROW('null'::jsonb)) -> 'f1'`
+//!   `IS NOT DISTINCT FROM`），所以單靠整列比對兩個方向都會放行；而 HMAC encoder
+//!   對兩者編碼不同（`services/audit.rs::canonical_bytes`：`None` → 空字串、
+//!   `Some(Value::Null)` → `"null"`），放行等於讓驗鏈輸入被改。
+//! - (h) 守衛：`user_activity_logs` 的 jsonb 欄位集合必須與 029 第 1b 步明列的欄位一致。
+//!
 //! ## 測試隔離
 //!
 //! 全部 `#[serial]`：(f) 會對共用的 `user_activity_logs` 做 ALTER TABLE。
@@ -63,6 +74,53 @@ const SEAL_COLUMN_UPDATES: [(&str, &str, &str); 4] = [
 
 type SealedValues = (Option<String>, Option<String>, Option<i16>, Option<String>);
 
+/// 一個 jsonb 欄位的 SQL NULL ↔ JSON `null` 互換情境。每欄四條靜態 SQL，不拼接。
+///
+/// 欄位數不多但每欄要四條 SQL，用具名欄位而非四元組，讓呼叫端看得出哪條是哪條。
+struct JsonbNullSwap {
+    col: &'static str,
+    /// INSERT 時就把該欄填成 JSON `null`（trigger 只掛 BEFORE UPDATE，INSERT 不受擋）。
+    insert_json_null: &'static str,
+    /// SQL NULL → `'null'::jsonb`。
+    set_json_null: &'static str,
+    /// `'null'::jsonb` → SQL NULL。
+    set_sql_null: &'static str,
+    /// `jsonb_typeof(col)`：SQL NULL 回 `None`、JSON `null` 回 `Some("null")`，
+    /// 正好把這兩種狀態分開（整列 to_jsonb 分不開的就是它們）。
+    select_typeof: &'static str,
+}
+
+/// `user_activity_logs` 全部三個 jsonb 欄位；(h) 會對照 catalog 確認沒有遺漏。
+const JSONB_NULL_SWAPS: [JsonbNullSwap; 3] = [
+    JsonbNullSwap {
+        col: "actor_roles",
+        insert_json_null:
+            "INSERT INTO user_activity_logs (id, event_category, event_type, actor_roles) \
+             VALUES ($1, 'security', $2, 'null'::jsonb)",
+        set_json_null: "UPDATE user_activity_logs SET actor_roles = 'null'::jsonb WHERE id = $1",
+        set_sql_null: "UPDATE user_activity_logs SET actor_roles = NULL WHERE id = $1",
+        select_typeof: "SELECT jsonb_typeof(actor_roles) FROM user_activity_logs WHERE id = $1",
+    },
+    JsonbNullSwap {
+        col: "before_data",
+        insert_json_null:
+            "INSERT INTO user_activity_logs (id, event_category, event_type, before_data) \
+             VALUES ($1, 'security', $2, 'null'::jsonb)",
+        set_json_null: "UPDATE user_activity_logs SET before_data = 'null'::jsonb WHERE id = $1",
+        set_sql_null: "UPDATE user_activity_logs SET before_data = NULL WHERE id = $1",
+        select_typeof: "SELECT jsonb_typeof(before_data) FROM user_activity_logs WHERE id = $1",
+    },
+    JsonbNullSwap {
+        col: "after_data",
+        insert_json_null:
+            "INSERT INTO user_activity_logs (id, event_category, event_type, after_data) \
+             VALUES ($1, 'security', $2, 'null'::jsonb)",
+        set_json_null: "UPDATE user_activity_logs SET after_data = 'null'::jsonb WHERE id = $1",
+        set_sql_null: "UPDATE user_activity_logs SET after_data = NULL WHERE id = $1",
+        select_typeof: "SELECT jsonb_typeof(after_data) FROM user_activity_logs WHERE id = $1",
+    },
+];
+
 async fn setup_pool() -> PgPool {
     let pool = test_db::connect_disposable(5).await;
     sqlx::migrate!("./migrations")
@@ -85,6 +143,27 @@ async fn seed_unsealed_row(pool: &PgPool, tag: &str) -> Uuid {
     .await
     .expect("seed unsealed activity log");
     id
+}
+
+/// 造一筆指定 jsonb 欄位為 JSON `null`（而非 SQL NULL）的稽核列。
+async fn seed_json_null_row(pool: &PgPool, insert_sql: &'static str, tag: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(insert_sql)
+        .bind(id)
+        .bind(format!("SEAL_COLS_{tag}_{}", id.simple()))
+        .execute(pool)
+        .await
+        .expect("seed activity log with jsonb 'null'");
+    id
+}
+
+/// `jsonb_typeof(col)`：SQL NULL → `None`、JSON `null` → `Some("null")`。
+async fn jsonb_typeof_of(pool: &PgPool, select_sql: &'static str, id: Uuid) -> Option<String> {
+    sqlx::query_scalar(select_sql)
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .expect("read jsonb_typeof of column")
 }
 
 async fn read_sealed(pool: &PgPool, id: Uuid) -> SealedValues {
@@ -328,4 +407,102 @@ async fn newly_added_column_is_protected() {
 
     let err = result.expect_err("新增欄位後改它應被擋（fail-closed）");
     assert_blocked(&err, &["seal_probe_col"], "改新增欄位");
+}
+
+/// (g1) jsonb 欄位 SQL NULL → JSON `null`：整列 to_jsonb 比對看不出（兩者都是 JSON null），
+/// 必須由 SQL 層 `IS DISTINCT FROM` 擋下。
+#[tokio::test]
+#[serial]
+async fn jsonb_sql_null_to_json_null_is_blocked() {
+    let pool = setup_pool().await;
+
+    for case in JSONB_NULL_SWAPS {
+        let id = seed_unsealed_row(&pool, "JNULLFWD").await;
+        assert_eq!(
+            jsonb_typeof_of(&pool, case.select_typeof, id).await,
+            None,
+            "{} 起始應為 SQL NULL",
+            case.col
+        );
+
+        let err = sqlx::query(case.set_json_null)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect_err("jsonb 欄位 SQL NULL → 'null'::jsonb 應被擋");
+        assert_blocked(
+            &err,
+            &[case.col],
+            &format!("{} SQL NULL → 'null'::jsonb", case.col),
+        );
+        assert_eq!(
+            jsonb_typeof_of(&pool, case.select_typeof, id).await,
+            None,
+            "被擋之後 {} 仍應為 SQL NULL",
+            case.col
+        );
+    }
+}
+
+/// (g2) 反向：jsonb 欄位 JSON `null` → SQL NULL 同樣必須被擋。
+#[tokio::test]
+#[serial]
+async fn jsonb_json_null_to_sql_null_is_blocked() {
+    let pool = setup_pool().await;
+
+    for case in JSONB_NULL_SWAPS {
+        let id = seed_json_null_row(&pool, case.insert_json_null, "JNULLREV").await;
+        assert_eq!(
+            jsonb_typeof_of(&pool, case.select_typeof, id).await,
+            Some("null".to_string()),
+            "{} 起始應為 JSON null（不是 SQL NULL）",
+            case.col
+        );
+
+        let err = sqlx::query(case.set_sql_null)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect_err("jsonb 欄位 'null'::jsonb → SQL NULL 應被擋");
+        assert_blocked(
+            &err,
+            &[case.col],
+            &format!("{} 'null'::jsonb → SQL NULL", case.col),
+        );
+        assert_eq!(
+            jsonb_typeof_of(&pool, case.select_typeof, id).await,
+            Some("null".to_string()),
+            "被擋之後 {} 仍應為 JSON null",
+            case.col
+        );
+    }
+}
+
+/// (h) 守衛：029 第 1b 步的 SQL 層檢查是逐欄明列的，日後 `ALTER TABLE` 新增 jsonb 欄位
+/// 不會自動納入——整列 to_jsonb 比對對新 jsonb 欄位同樣分不出 SQL NULL 與 JSON `null`。
+/// 這支測試拿 catalog 的實際 jsonb 欄位集合對照 [`JSONB_NULL_SWAPS`]，新增欄位時當場紅，
+/// 提醒同時改 migration 與本檔，而不是靜默留下一個與原 bug 相同的破口。
+#[tokio::test]
+#[serial]
+async fn jsonb_columns_are_all_covered_by_sql_level_checks() {
+    let pool = setup_pool().await;
+
+    let actual: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name::text FROM information_schema.columns \
+         WHERE table_schema = 'public' AND table_name = 'user_activity_logs' \
+           AND data_type = 'jsonb' ORDER BY column_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("list jsonb columns of user_activity_logs");
+
+    let mut covered: Vec<String> = JSONB_NULL_SWAPS.iter().map(|c| c.col.to_string()).collect();
+    covered.sort();
+
+    assert_eq!(
+        actual, covered,
+        "user_activity_logs 的 jsonb 欄位集合與本檔涵蓋的欄位不一致。\
+         新增 jsonb 欄位時，請同時在 029_audit_trigger_seal_cols.sql 的第 1b 步加上 \
+         `OLD.<col> IS DISTINCT FROM NEW.<col>`，並把該欄加進 JSONB_NULL_SWAPS。"
+    );
 }
