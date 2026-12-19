@@ -5,8 +5,10 @@
 //! integrity_hash (the chain link), recomputes HMAC with v2 then v1, and sets
 //! `hmac_version` to whichever matches.
 //!
-//! The immutability trigger only protects content columns — `hmac_version` is
-//! outside the guard, so UPDATE is safe without disabling the trigger.
+//! `hmac_version` is a sealed column of the immutability trigger (migration 029):
+//! it may be set from NULL exactly once and never changed afterwards. This tool only
+//! touches rows where `hmac_version IS NULL`, so the UPDATE passes without disabling
+//! the trigger; re-running it on an already-backfilled row is rejected by the trigger.
 //!
 //! ## Usage
 //! ```bash
