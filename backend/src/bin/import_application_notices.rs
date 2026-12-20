@@ -9,6 +9,9 @@
 //! Idempotent + 內容同步：`version_label` 已存在且正文相同 → 跳過；正文不同 → 更新正文
 //! （限尚無簽署引用，由 service 守衛）；不存在 → 建立。可安全重跑。
 //!
+//! 寫入模式需要 `AUDIT_HMAC_KEY`（或 `AUDIT_HMAC_KEY_FILE`，≥44 字元）：缺金鑰直接中止，
+//! 不寫出無 `integrity_hash` 的稽核紀錄。`--dry-run` 不寫入，故不需要金鑰。
+//!
 //! ## Usage
 //! ```bash
 //! # 本機（.env 提供 DATABASE_URL）：
@@ -60,7 +63,8 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    init_audit_hmac()?;
+    let hmac_key = require_audit_hmac_key(read_audit_hmac_key_strict)?;
+    AuditService::init_hmac_key(Some(hmac_key));
     let actor = ActorContext::System {
         reason: "import_application_notices",
     };
@@ -109,19 +113,19 @@ fn print_dry_run(notices: &[NoticeSeed]) {
     println!("[dry-run] 未執行任何寫入。");
 }
 
-/// 載入 HMAC 金鑰，讓本次寫入的 audit row 正確進 HMAC chain（否則 integrity_hash=NULL）。
-fn init_audit_hmac() -> Result<()> {
-    match read_audit_hmac_key_strict()? {
-        Some(key) => AuditService::init_hmac_key(Some(key)),
-        None => {
-            eprintln!(
-                "⚠️  AUDIT_HMAC_KEY（或 AUDIT_HMAC_KEY_FILE，≥44 字元）未設定；\
-                 本次寫入的 audit 將不進 HMAC chain（integrity_hash=NULL）。"
-            );
-            AuditService::init_hmac_key(None);
-        }
-    }
-    Ok(())
+/// 取得 HMAC 金鑰，讓本次寫入的 audit row 正確進 HMAC chain。
+///
+/// 缺金鑰（未設定或長度不足 44 字元）回 Err，呼叫端中止：`init_hmac_key(None)` 本身不報錯，
+/// 但之後寫出的稽核列都沒有 integrity_hash，驗鏈時會被報成斷鏈。`--dry-run` 不寫任何稽核列，
+/// 呼叫端在此之前就已返回，故預覽不需要金鑰。
+fn require_audit_hmac_key(load: impl FnOnce() -> Result<Option<String>>) -> Result<String> {
+    load()?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "AUDIT_HMAC_KEY（或 AUDIT_HMAC_KEY_FILE，≥44 字元）未設定；\
+             未設定會寫出無 integrity_hash 的稽核紀錄，已中止、未寫入任何資料。\
+             若只想預覽請加 --dry-run"
+        )
+    })
 }
 
 /// 匯入單一版本（idempotent）：不存在則建立；已存在但正文不同則更新正文（限未簽署）；
@@ -353,3 +357,28 @@ const CONTENT_D: &str = "動物試驗研究申請須知
 
 計畫主持人（Principal Investigator）：________________________________（簽章／日期）
 ";
+
+#[cfg(test)]
+mod tests {
+    use super::require_audit_hmac_key;
+
+    #[test]
+    fn missing_key_is_rejected() {
+        assert!(require_audit_hmac_key(|| Ok(None)).is_err());
+    }
+
+    #[test]
+    fn present_key_is_passed_through() {
+        let key = "k".repeat(44);
+        assert_eq!(
+            require_audit_hmac_key(|| Ok(Some(key.clone()))).ok(),
+            Some(key)
+        );
+    }
+
+    #[test]
+    fn load_error_propagates() {
+        let got = require_audit_hmac_key(|| Err(anyhow::anyhow!("key file unreadable")));
+        assert!(got.is_err());
+    }
+}
