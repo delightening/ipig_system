@@ -6,6 +6,9 @@
 //! 對象：`imported_at` 非空（補登匯入）+ `pi_user_id == created_by`（PI 仍掛在匯入者）
 //! + `basic.pi.email` 有值。
 //!
+//! 寫入模式需要 `AUDIT_HMAC_KEY`（或 `AUDIT_HMAC_KEY_FILE`，≥44 字元）：缺金鑰直接中止，
+//! 不寫出無 `integrity_hash` 的稽核紀錄。`--dry-run` 不寫入，故不需要金鑰。
+//!
 //! ## Usage
 //! ```bash
 //! # 本機（.env 提供 DATABASE_URL）：
@@ -66,17 +69,18 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
-    // 載入 HMAC 金鑰，讓本次 provision 寫入的 audit row 正確進 HMAC chain（否則 NULL hash）。
-    match read_audit_hmac_key_strict()? {
-        Some(key) => AuditService::init_hmac_key(Some(key)),
-        None => {
-            eprintln!(
-                "⚠️  AUDIT_HMAC_KEY（或 AUDIT_HMAC_KEY_FILE，≥44 字元）未設定；\
-                 本次寫入的 audit 將不進 HMAC chain（integrity_hash=NULL）。"
-            );
-            AuditService::init_hmac_key(None);
-        }
-    }
+    // 載入 HMAC 金鑰，讓本次 provision 寫入的 audit row 正確進 HMAC chain。
+    // 缺金鑰就中止、不寫入任何資料：`init_hmac_key(None)` 本身不報錯，但之後寫出的稽核列
+    // 都沒有 integrity_hash，驗鏈時會被報成斷鏈。與 align_pens_to_legacy /
+    // backfill_sacrifice_from_legacy 一致。`--dry-run` 不寫入，在上方已返回，故不需要金鑰。
+    let hmac_key = read_audit_hmac_key_strict()?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "AUDIT_HMAC_KEY（或 AUDIT_HMAC_KEY_FILE，≥44 字元）未設定；\
+             未設定會寫出無 integrity_hash 的稽核紀錄，已中止、未寫入任何資料。\
+             若只想預覽請加 --dry-run"
+        )
+    })?;
+    AuditService::init_hmac_key(Some(hmac_key));
 
     let actor = ActorContext::System {
         reason: "legacy_pi_provision",
