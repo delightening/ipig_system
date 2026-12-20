@@ -15,18 +15,35 @@
 //! 其餘欄位：
 //! - (d) `impersonated_by_user_id`（原本漏列）被擋；
 //! - (e) `after_data`（原本就有）仍被擋，既有行為不退化；
-//! - (f) 臨時 ALTER TABLE 新增一欄後改它被擋（fail-closed，新欄位自動受保護）。
+//! - (f) 臨時 ALTER TABLE 新增欄位（text 與 jsonb 各一）後改它被擋
+//!   （fail-closed，新欄位自動受保護，jsonb 的 SQL NULL ↔ JSON `null` 也含在內）。
 //!
-//! jsonb 欄位的 SQL NULL ↔ JSON `null` 互換（CodeRabbit PRRT_kwDOUAo7ss7FrPlR，Major）：
-//! - (g1) SQL NULL → `'null'::jsonb` 被擋；
-//! - (g2) 反向 `'null'::jsonb` → SQL NULL 被擋；
-//!   兩者各涵蓋 `actor_roles` / `before_data` / `after_data` 三欄。
-//!   整列 `to_jsonb(OLD)` 會把這兩種狀態壓成同一個 JSON null（本檔實測：
-//!   `to_jsonb(ROW(NULL::jsonb)) -> 'f1'` 與 `to_jsonb(ROW('null'::jsonb)) -> 'f1'`
-//!   `IS NOT DISTINCT FROM`），所以單靠整列比對兩個方向都會放行；而 HMAC encoder
+//! `to_jsonb(整列)` 會壓掉的兩類差異——029 改成逐欄以原始型別比較之後，兩類都由
+//! 同一個機制擋下：
+//! - (g1/g2) jsonb 欄位的 SQL NULL ↔ JSON `null` 互換，兩個方向
+//!   （CodeRabbit PRRT_kwDOUAo7ss7FrPlR，Major），各涵蓋 `actor_roles` /
+//!   `before_data` / `after_data` 三欄。整列 `to_jsonb(OLD)` 把這兩種狀態壓成同一個
+//!   JSON null（本檔實測：`to_jsonb(ROW(NULL::jsonb)) -> 'f1'` 與
+//!   `to_jsonb(ROW('null'::jsonb)) -> 'f1'` `IS NOT DISTINCT FROM`）；而 HMAC encoder
 //!   對兩者編碼不同（`services/audit.rs::canonical_bytes`：`None` → 空字串、
 //!   `Some(Value::Null)` → `"null"`），放行等於讓驗鏈輸入被改。
-//! - (h) 守衛：`user_activity_logs` 的 jsonb 欄位集合必須與 029 第 1b 步明列的欄位一致。
+//! - (i1/i2) `changed_fields`（`text[]`）只改陣列下界，兩個方向
+//!   （CodeRabbit 第二輪 Major）。`ARRAY['x']::text[]` 與 `'[0:0]={x}'::text[]` 在 SQL
+//!   上是不同的值，`to_jsonb` 後都是 `["x"]`（本檔實測 `to_jsonb(ROW(...)) -> 'f1'`
+//!   兩者 `IS NOT DISTINCT FROM`）。後果不抽象：SQLx 0.9.1 解碼 `Vec<String>` 拒絕
+//!   下界 ≠ 1（`models/audit.rs` 的 `changed_fields: Option<Vec<String>>`），被改過的列
+//!   在活動列表與驗鏈載入時整列讀取失敗。
+//!
+//! 分區路徑：
+//! - (j) 直接對分區（而非 parent）下 UPDATE 行為一致。029 的欄位清單取自 `TG_RELID`，
+//!   而 row trigger 由 parent 複製到各分區後 `TG_RELID` 是**分區**的 OID。
+//!
+//! ## 為什麼沒有「jsonb 欄位清單守衛」
+//!
+//! 上一輪的 `jsonb_columns_are_all_covered_by_sql_level_checks` 守的是 029 第 1b 步那份
+//! 逐欄明列的 jsonb 清單。029 改成從 `pg_attribute` 取實際欄位、逐欄以原始型別比較之後
+//! 那份清單不存在了，守衛也就沒有守的對象。取代它的是 (f)：新增的 jsonb 欄位（連同
+//! SQL NULL ↔ JSON `null` 互換）當場就被擋，直接證明「新欄位自動受保護」。
 //!
 //! ## 測試隔離
 //!
@@ -35,6 +52,12 @@
 //! 被測對象就是 trigger 本身，必須保持啟用。
 //! 稽核表禁止 DELETE，測試列無法清理；皆為唯一 `event_type`、封印欄為 NULL 的測試列
 //! （與 `audit_chain_no_truncate.rs` 的 `seed_activity_log` 同性質）。
+//!
+//! 唯一的例外是 (i1/i2)：它在交易內造列、驗完就 rollback。下界為 0 的列若留在庫裡，
+//! 之後任何讀 `changed_fields` 的測試都會死在 SQLx 的
+//! `encountered an array with a lower bound of 0`——本檔第一版就這樣弄垮了
+//! `api_audit_chain_lock::verify_active_acquires_runs_and_releases_lock`。
+//! 那次失敗順便證明了這個破口在產品端的後果不是理論。
 
 use serial_test::serial;
 use sqlx::PgPool;
@@ -90,7 +113,10 @@ struct JsonbNullSwap {
     select_typeof: &'static str,
 }
 
-/// `user_activity_logs` 全部三個 jsonb 欄位；(h) 會對照 catalog 確認沒有遺漏。
+/// `user_activity_logs` 在 029 當下的全部三個 jsonb 欄位。
+///
+/// 這份清單只是取樣，不是涵蓋性保證：涵蓋性由 (f) 證明（新增的 jsonb 欄位一樣被擋），
+/// 所以日後新增 jsonb 欄位時這裡不補也不會留下破口。
 const JSONB_NULL_SWAPS: [JsonbNullSwap; 3] = [
     JsonbNullSwap {
         col: "actor_roles",
@@ -121,6 +147,38 @@ const JSONB_NULL_SWAPS: [JsonbNullSwap; 3] = [
     },
 ];
 
+/// 一個「只改 `changed_fields` 陣列下界、元素內容不變」的情境。每個方向一組靜態 SQL。
+struct ArrayLowerBoundSwap {
+    /// 讓 `event_type` 唯一的標籤，同時標示方向。
+    tag: &'static str,
+    /// INSERT 時就指定下界（trigger 只掛 BEFORE UPDATE，INSERT 不受擋）。
+    insert: &'static str,
+    /// 只把下界換成另一個值的 UPDATE。
+    update: &'static str,
+    /// INSERT 之後的 `array_lower(changed_fields, 1)`。
+    lower_before: i32,
+}
+
+/// 兩個方向：下界 1 → 0 與 0 → 1。
+const CHANGED_FIELDS_LOWER_BOUND_SWAPS: [ArrayLowerBoundSwap; 2] = [
+    ArrayLowerBoundSwap {
+        tag: "LBFWD",
+        insert: "INSERT INTO user_activity_logs \
+                 (id, event_category, event_type, changed_fields) \
+                 VALUES ($1, 'security', $2, ARRAY['x']::text[])",
+        update: "UPDATE user_activity_logs SET changed_fields = '[0:0]={x}'::text[] WHERE id = $1",
+        lower_before: 1,
+    },
+    ArrayLowerBoundSwap {
+        tag: "LBREV",
+        insert: "INSERT INTO user_activity_logs \
+                 (id, event_category, event_type, changed_fields) \
+                 VALUES ($1, 'security', $2, '[0:0]={x}'::text[])",
+        update: "UPDATE user_activity_logs SET changed_fields = ARRAY['x']::text[] WHERE id = $1",
+        lower_before: 0,
+    },
+];
+
 async fn setup_pool() -> PgPool {
     let pool = test_db::connect_disposable(5).await;
     sqlx::migrate!("./migrations")
@@ -145,17 +203,26 @@ async fn seed_unsealed_row(pool: &PgPool, tag: &str) -> Uuid {
     id
 }
 
-/// 造一筆指定 jsonb 欄位為 JSON `null`（而非 SQL NULL）的稽核列。
-async fn seed_json_null_row(pool: &PgPool, insert_sql: &'static str, tag: &str) -> Uuid {
+/// 造一筆稽核列，欄位初值由呼叫端給的 INSERT 決定（綁定順序固定為 id、event_type）。
+///
+/// trigger 只掛 BEFORE UPDATE，所以「UPDATE 擋得住的初始狀態」只能在 INSERT 時造出來。
+async fn seed_row_with(pool: &PgPool, insert_sql: &'static str, tag: &str) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(insert_sql)
         .bind(id)
         .bind(format!("SEAL_COLS_{tag}_{}", id.simple()))
         .execute(pool)
         .await
-        .expect("seed activity log with jsonb 'null'");
+        .expect("seed activity log with explicit initial column value");
     id
 }
+
+/// `array_lower(changed_fields, 1)`：下界本身就是被測的觀測值。
+///
+/// 刻意不直接讀 `changed_fields`——SQLx 解碼 `Vec<String>` 會因為下界 ≠ 1 失敗，
+/// 那正是這個破口的後果，不該拿它當讀取手段。
+const LOWER_BOUND_SQL: &str =
+    "SELECT array_lower(changed_fields, 1) FROM user_activity_logs WHERE id = $1";
 
 /// `jsonb_typeof(col)`：SQL NULL → `None`、JSON `null` → `Some("null")`。
 async fn jsonb_typeof_of(pool: &PgPool, select_sql: &'static str, id: Uuid) -> Option<String> {
@@ -378,35 +445,58 @@ async fn after_data_change_still_blocked() {
     );
 }
 
-/// (f) fail-closed：臨時 ALTER TABLE 新增一欄後，改它應被擋（逐欄列舉寫法在此會放行）。
+/// (f) fail-closed：臨時 ALTER TABLE 新增欄位後，改它應被擋（逐欄列舉寫法在此會放行）。
+///
+/// 新增兩欄：`text` 一欄證明一般欄位自動納入；`jsonb` 一欄證明連 `to_jsonb` 壓得掉的
+/// 「SQL NULL → JSON `null`」互換也自動納入——這正是上一輪那份逐欄 jsonb 清單守不住、
+/// 而這一輪改成逐欄原始型別比較之後不必再維護清單的理由。
 /// 開頭與結尾都 `DROP COLUMN IF EXISTS`，上一次中途 panic 殘留的欄位不會影響下一次。
 #[tokio::test]
 #[serial]
 async fn newly_added_column_is_protected() {
+    const DROP_PROBES: &str = "ALTER TABLE user_activity_logs \
+         DROP COLUMN IF EXISTS seal_probe_col, DROP COLUMN IF EXISTS seal_probe_jsonb";
+
     let pool = setup_pool().await;
-    sqlx::query("ALTER TABLE user_activity_logs DROP COLUMN IF EXISTS seal_probe_col")
+    sqlx::query(DROP_PROBES)
         .execute(&pool)
         .await
-        .expect("pre-clean probe column");
-    sqlx::query("ALTER TABLE user_activity_logs ADD COLUMN seal_probe_col text")
-        .execute(&pool)
-        .await
-        .expect("add probe column");
+        .expect("pre-clean probe columns");
+    sqlx::query(
+        "ALTER TABLE user_activity_logs \
+         ADD COLUMN seal_probe_col text, ADD COLUMN seal_probe_jsonb jsonb",
+    )
+    .execute(&pool)
+    .await
+    .expect("add probe columns");
 
     let id = seed_unsealed_row(&pool, "PROBE").await;
-    let result = sqlx::query("UPDATE user_activity_logs SET seal_probe_col = 'x' WHERE id = $1")
-        .bind(id)
-        .execute(&pool)
-        .await;
+    let text_result =
+        sqlx::query("UPDATE user_activity_logs SET seal_probe_col = 'x' WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await;
+    let jsonb_result =
+        sqlx::query("UPDATE user_activity_logs SET seal_probe_jsonb = 'null'::jsonb WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await;
 
     // 無論斷言結果如何，先還原 schema，再判定
-    sqlx::query("ALTER TABLE user_activity_logs DROP COLUMN IF EXISTS seal_probe_col")
+    sqlx::query(DROP_PROBES)
         .execute(&pool)
         .await
-        .expect("drop probe column");
+        .expect("drop probe columns");
 
-    let err = result.expect_err("新增欄位後改它應被擋（fail-closed）");
-    assert_blocked(&err, &["seal_probe_col"], "改新增欄位");
+    let err = text_result.expect_err("新增 text 欄位後改它應被擋（fail-closed）");
+    assert_blocked(&err, &["seal_probe_col"], "改新增的 text 欄位");
+    let err = jsonb_result
+        .expect_err("新增 jsonb 欄位後把它從 SQL NULL 改成 JSON null 應被擋（fail-closed）");
+    assert_blocked(
+        &err,
+        &["seal_probe_jsonb"],
+        "新增 jsonb 欄位 SQL NULL → 'null'::jsonb",
+    );
 }
 
 /// (g1) jsonb 欄位 SQL NULL → JSON `null`：整列 to_jsonb 比對看不出（兩者都是 JSON null），
@@ -451,7 +541,7 @@ async fn jsonb_json_null_to_sql_null_is_blocked() {
     let pool = setup_pool().await;
 
     for case in JSONB_NULL_SWAPS {
-        let id = seed_json_null_row(&pool, case.insert_json_null, "JNULLREV").await;
+        let id = seed_row_with(&pool, case.insert_json_null, "JNULLREV").await;
         assert_eq!(
             jsonb_typeof_of(&pool, case.select_typeof, id).await,
             Some("null".to_string()),
@@ -478,31 +568,137 @@ async fn jsonb_json_null_to_sql_null_is_blocked() {
     }
 }
 
-/// (h) 守衛：029 第 1b 步的 SQL 層檢查是逐欄明列的，日後 `ALTER TABLE` 新增 jsonb 欄位
-/// 不會自動納入——整列 to_jsonb 比對對新 jsonb 欄位同樣分不出 SQL NULL 與 JSON `null`。
-/// 這支測試拿 catalog 的實際 jsonb 欄位集合對照 [`JSONB_NULL_SWAPS`]，新增欄位時當場紅，
-/// 提醒同時改 migration 與本檔，而不是靜默留下一個與原 bug 相同的破口。
+/// (i1/i2) `changed_fields`（`text[]`）只改陣列下界：兩個方向都必須被擋。
+///
+/// `to_jsonb` 不保留下界，所以整列比對看不出這一手；逐欄以 `text[]` 原始型別比較才看得出。
+/// 被擋之後下界與元素內容都不得有任何變動。
 #[tokio::test]
 #[serial]
-async fn jsonb_columns_are_all_covered_by_sql_level_checks() {
+async fn changed_fields_array_lower_bound_change_is_blocked() {
     let pool = setup_pool().await;
 
-    let actual: Vec<String> = sqlx::query_scalar(
-        "SELECT column_name::text FROM information_schema.columns \
-         WHERE table_schema = 'public' AND table_name = 'user_activity_logs' \
-           AND data_type = 'jsonb' ORDER BY column_name",
-    )
-    .fetch_all(&pool)
-    .await
-    .expect("list jsonb columns of user_activity_logs");
+    for case in CHANGED_FIELDS_LOWER_BOUND_SWAPS {
+        // 整段在交易內跑、最後 rollback：下界為 0 的測試列**不可以留在庫裡**。
+        // 稽核表禁止 DELETE，留下來就是永久的，而之後任何讀 changed_fields 的測試
+        // 都會死在 SQLx 的 `encountered an array with a lower bound of 0`——
+        // 本檔第一版就這樣弄垮了 `api_audit_chain_lock::verify_active_...`
+        // （那正是這個破口在產品端的樣子，見檔頭）。
+        let mut tx = pool.begin().await.expect("begin tx");
+        let id = Uuid::new_v4();
+        sqlx::query(case.insert)
+            .bind(id)
+            .bind(format!("SEAL_COLS_{}_{}", case.tag, id.simple()))
+            .execute(&mut *tx)
+            .await
+            .expect("seed row with explicit changed_fields lower bound");
 
-    let mut covered: Vec<String> = JSONB_NULL_SWAPS.iter().map(|c| c.col.to_string()).collect();
-    covered.sort();
+        let before: Option<i32> = sqlx::query_scalar(LOWER_BOUND_SQL)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("read array_lower before");
+        assert_eq!(
+            before,
+            Some(case.lower_before),
+            "{}：INSERT 後的 changed_fields 下界應為 {}",
+            case.tag,
+            case.lower_before
+        );
 
+        // 被擋下的 UPDATE 會讓交易進入 aborted 狀態，之後連 SELECT 都不能跑；
+        // 先立 savepoint，擋下來後退回去才能繼續驗「值沒被改動」。
+        sqlx::query("SAVEPOINT before_tamper")
+            .execute(&mut *tx)
+            .await
+            .expect("set savepoint");
+        let err = sqlx::query(case.update)
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .expect_err("只改 changed_fields 陣列下界應被擋");
+        assert_blocked(&err, &["changed_fields"], case.tag);
+        sqlx::query("ROLLBACK TO SAVEPOINT before_tamper")
+            .execute(&mut *tx)
+            .await
+            .expect("rollback to savepoint");
+
+        let after: Option<i32> = sqlx::query_scalar(LOWER_BOUND_SQL)
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await
+            .expect("read array_lower after");
+        assert_eq!(
+            after,
+            Some(case.lower_before),
+            "{}：被擋之後 changed_fields 下界不得有任何變動",
+            case.tag
+        );
+        let elements: Option<String> = sqlx::query_scalar(
+            "SELECT array_to_string(changed_fields, ',') FROM user_activity_logs WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .expect("read changed_fields elements");
+        assert_eq!(
+            elements.as_deref(),
+            Some("x"),
+            "{}：元素內容本來就沒變，被擋之後也不得變",
+            case.tag
+        );
+
+        tx.rollback().await.expect("rollback tx");
+    }
+}
+
+/// (j) 直接對分區（而非 parent）下 UPDATE：行為必須與走 parent 時一致。
+///
+/// row trigger 由 parent 複製到各分區，觸發時 `TG_RELID` 是**分區**的 OID
+/// （走 parent 的 UPDATE 也一樣）。029 的欄位清單取自 `TG_RELID`，所以這條路徑是
+/// 「分區欄位與 parent 一致、函式在分區上行為正確」的直接驗證。
+/// 分區名由 `tableoid` 查出而非寫死：分區集合每季由 `PartitionMaintenanceJob` 增加。
+#[tokio::test]
+#[serial]
+async fn partition_level_update_is_checked_the_same_way() {
+    let pool = setup_pool().await;
+    let id = seed_unsealed_row(&pool, "PARTITION").await;
+
+    let partition: String =
+        sqlx::query_scalar("SELECT tableoid::regclass::text FROM user_activity_logs WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("resolve the partition holding the seeded row");
+    assert_ne!(
+        partition, "user_activity_logs",
+        "tableoid 應指向分區而非 parent，實際：{partition}"
+    );
+
+    let tamper_sql = format!(
+        "UPDATE {partition} SET after_data = '{{\"tampered\": true}}'::jsonb WHERE id = $1"
+    );
+    let err = sqlx::query(sqlx::AssertSqlSafe(tamper_sql))
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect_err("直接對分區改 after_data 應被擋");
+    assert_blocked(
+        &err,
+        &["after_data"],
+        &format!("分區 {partition} 改 after_data"),
+    );
+
+    // 合法流程走分區同樣要放行：封印欄 NULL → 值一次。
+    let seal_sql =
+        format!("UPDATE {partition} SET integrity_hash = 'seal-test-hash' WHERE id = $1");
+    sqlx::query(sqlx::AssertSqlSafe(seal_sql))
+        .bind(id)
+        .execute(&pool)
+        .await
+        .expect("直接對分區做封印欄 NULL -> 值 應成功");
     assert_eq!(
-        actual, covered,
-        "user_activity_logs 的 jsonb 欄位集合與本檔涵蓋的欄位不一致。\
-         新增 jsonb 欄位時，請同時在 029_audit_trigger_seal_cols.sql 的第 1b 步加上 \
-         `OLD.<col> IS DISTINCT FROM NEW.<col>`，並把該欄加進 JSONB_NULL_SWAPS。"
+        read_sealed(&pool, id).await,
+        (Some("seal-test-hash".to_string()), None, None, None),
+        "分區路徑的封印寫入結果應與走 parent 時相同"
     );
 }
