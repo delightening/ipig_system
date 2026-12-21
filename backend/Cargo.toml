@@ -60,7 +60,7 @@ regex = "1"
 rand = "0.10"
 
 # Excel generation
-rust_xlsxwriter = "0.105"
+rust_xlsxwriter = "0.106"
 
 # Excel/CSV parsing
 calamine = { version = "0.40", features = ["chrono"] }
