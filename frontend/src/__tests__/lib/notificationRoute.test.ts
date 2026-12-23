@@ -67,14 +67,27 @@ describe('notificationTargetPath', () => {
         }
     })
 
-    it('安樂死類以動物為落點；沒帶 id 就無處可去，回 null', () => {
+    it('安樂死單的 id 是單據 id，不是動物 id：經中繼頁查出動物，不直接拼動物路徑', () => {
+        // 原本回 `/animals/<單據 id>`，點下去是一隻不存在的動物。
         expect(
             notificationTargetPath({
                 related_entity_type: 'euthanasia_order',
-                related_entity_id: 'a9',
+                related_entity_id: 'o9',
             }),
-        ).toBe('/animals/a9')
-        expect(notificationTargetPath({ related_entity_type: 'euthanasia_appeal' })).toBeNull()
+        ).toBe('/euthanasia/orders/o9')
+        expect(notificationTargetPath({ related_entity_type: 'euthanasia_order' })).toBeNull()
+    })
+
+    it('舊的暫緩申請通知無法反查動物，一律落在儀表板的安樂死待辦', () => {
+        expect(notificationTargetPath({ related_entity_type: 'euthanasia_appeal' })).toBe(
+            '/dashboard',
+        )
+        expect(
+            notificationTargetPath({
+                related_entity_type: 'euthanasia_appeal',
+                related_entity_id: 'ap1',
+            }),
+        ).toBe('/dashboard')
     })
 
     it('沒有實體或不認得的實體回 null，呼叫端據此不顯示外連圖示', () => {
