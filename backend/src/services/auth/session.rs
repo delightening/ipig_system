@@ -6,11 +6,12 @@ use uuid::Uuid;
 use crate::{
     config::Config,
     constants::{
-        REFRESH_TOKEN_REUSE_RACE_WINDOW_SECS, REFRESH_TOKEN_REUSE_STALE_THRESHOLD_SECS,
+        ABSOLUTE_SESSION_TIMEOUT_MINUTES, REFRESH_TOKEN_REUSE_RACE_WINDOW_SECS,
+        REFRESH_TOKEN_REUSE_STALE_THRESHOLD_SECS, REFRESH_TOKEN_REVOKED_ABSOLUTE_TIMEOUT,
         REFRESH_TOKEN_REVOKED_ADMIN_LOGOUT, REFRESH_TOKEN_REVOKED_IDLE_TIMEOUT,
         REFRESH_TOKEN_REVOKED_NORMAL_ROTATION, REFRESH_TOKEN_REVOKED_PASSWORD_CHANGED,
         REFRESH_TOKEN_REVOKED_REUSE_DETECTED, SEC_EVENT_REFRESH_TOKEN_REUSE,
-        SESSION_ERROR_IDLE_TIMEOUT,
+        SESSION_ERROR_ABSOLUTE_TIMEOUT, SESSION_ERROR_IDLE_TIMEOUT,
     },
     middleware::Claims,
     models::{LoginResponse, RefreshToken, User, UserResponse},
@@ -63,6 +64,8 @@ impl AuthService {
 
         // R41-1: 閒置 session 強制 revoke
         Self::reject_if_idle_timeout(pool, config, &token_record).await?;
+        // SEC-AUDIT-009: 絕對 session 上限（自登入起算，rotation 不延長）
+        Self::reject_if_absolute_timeout(pool, &token_record).await?;
 
         // 查詢用戶
         let user =
@@ -182,6 +185,49 @@ impl AuthService {
         );
         Err(AppError::InvalidCredentials(
             SESSION_ERROR_IDLE_TIMEOUT.to_string(),
+        ))
+    }
+
+    /// SEC-AUDIT-009：絕對 session 上限檢查（refresh 流程內呼叫）。
+    ///
+    /// refresh token 每次 rotation 都換到一個全新的 `expires_at`，只要持續有活動就能
+    /// 無限續期；idle timeout 管不到「一直有人在用」的情況，包含 token 被偷走之後。
+    /// 這裡以 token family 的起點計時（登入當下發出的第一顆 token，rotation 沿用同一個
+    /// `family_id`）：距今超過 [`ABSOLUTE_SESSION_TIMEOUT_MINUTES`] → 撤銷整個 family
+    /// 並拒絕，使用者必須重新登入。
+    ///
+    /// 這道上限原本寫在 `SessionManager::update_activity` 裡，但 2026-05-18 heartbeat
+    /// 改呼叫 `update_activity_by_user` 之後它就沒有任何呼叫端，上限從那時起沒有生效。
+    /// `user_sessions` 只是活動紀錄、不參與驗證，真正決定「能不能續用」的是 refresh，
+    /// 所以檢查放在這裡；`user_sessions` 那一側由排程 `end_absolute_timeout` 收尾。
+    async fn reject_if_absolute_timeout(pool: &PgPool, token_record: &RefreshToken) -> Result<()> {
+        let family_started_at: Option<chrono::DateTime<Utc>> =
+            sqlx::query_scalar("SELECT MIN(created_at) FROM refresh_tokens WHERE family_id = $1")
+                .bind(token_record.family_id)
+                .fetch_one(pool)
+                .await?;
+        let age = Utc::now() - family_started_at.unwrap_or(token_record.created_at);
+        if age <= Duration::minutes(ABSOLUTE_SESSION_TIMEOUT_MINUTES) {
+            return Ok(());
+        }
+        // 整個 family 一起撤：同一次登入衍生的 token 都已超過上限。
+        sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = NOW(), revoked_reason = $2 \
+             WHERE family_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(token_record.family_id)
+        .bind(REFRESH_TOKEN_REVOKED_ABSOLUTE_TIMEOUT)
+        .execute(pool)
+        .await?;
+        tracing::info!(
+            user_id = %token_record.user_id,
+            family_id = %token_record.family_id,
+            session_age_minutes = age.num_minutes(),
+            limit_minutes = ABSOLUTE_SESSION_TIMEOUT_MINUTES,
+            "[SEC-AUDIT-009] refresh rejected: absolute session timeout"
+        );
+        Err(AppError::InvalidCredentials(
+            SESSION_ERROR_ABSOLUTE_TIMEOUT.to_string(),
         ))
     }
 

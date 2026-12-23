@@ -4,6 +4,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::constants::ABSOLUTE_SESSION_TIMEOUT_MINUTES;
 use crate::Result;
 
 pub struct SessionManager;
@@ -34,55 +35,6 @@ impl SessionManager {
         .await?;
 
         Ok(session_id)
-    }
-
-    /// SEC-AUDIT-009: 絕對 session 最大存活時間（分鐘）
-    /// 無論活動與否，超過此時間的 session 一律失效
-    ///
-    /// 2026-05-18: 480 (8h) → 1440 (24h)。原值 8h 與 idle timeout (8h) 重疊，
-    /// 違反「連續操作不被登出」需求。改成 24h 上限，仍能阻止被偷的 token
-    /// 永久續期，又允許「整個工作日 + 加班 + 跨日」連續使用不被打斷。
-    const ABSOLUTE_SESSION_TIMEOUT_MINUTES: i32 = 1440; // 24 小時
-
-    /// 更新 Session 活動時間
-    ///
-    /// SEC-AUDIT-009: 加入絕對 session timeout 檢查，
-    /// 即使持續有活動，超過 8 小時的 session 也會被強制結束。
-    pub async fn update_activity(pool: &PgPool, session_id: Uuid, ip: Option<&str>) -> Result<()> {
-        let result = sqlx::query(
-            r#"
-            UPDATE user_sessions
-            SET last_activity_at = NOW(),
-                page_view_count = page_view_count + 1,
-                ip_address = COALESCE($2::INET, ip_address)
-            WHERE id = $1 AND is_active = true
-              AND (NOW() - started_at) < INTERVAL '1 minute' * $3
-            "#,
-        )
-        .bind(session_id)
-        .bind(ip)
-        .bind(Self::ABSOLUTE_SESSION_TIMEOUT_MINUTES)
-        .execute(pool)
-        .await?;
-
-        // 若沒有更新任何列，表示 session 已超過絕對 timeout
-        if result.rows_affected() == 0 {
-            // 自動關閉超時 session
-            sqlx::query(
-                r#"
-                UPDATE user_sessions
-                SET is_active = false, ended_at = NOW(), ended_reason = 'absolute_timeout'
-                WHERE id = $1 AND is_active = true
-                  AND (NOW() - started_at) >= INTERVAL '1 minute' * $2
-                "#,
-            )
-            .bind(session_id)
-            .bind(Self::ABSOLUTE_SESSION_TIMEOUT_MINUTES)
-            .execute(pool)
-            .await?;
-        }
-
-        Ok(())
     }
 
     /// 透過 user_id 更新最近的 active session 活動時間與 IP
@@ -180,6 +132,30 @@ impl SessionManager {
             "#,
         )
         .bind(inactive_minutes)
+        .execute(pool)
+        .await?;
+
+        Ok(result.rows_affected() as i64)
+    }
+
+    /// SEC-AUDIT-009：結束超過絕對上限的 Sessions（排程呼叫）。
+    ///
+    /// 真正擋住續用的是 refresh 流程（`AuthService::reject_if_absolute_timeout`）。
+    /// 這裡只讓 `user_sessions` 這份活動紀錄跟上：登入滿
+    /// `ABSOLUTE_SESSION_TIMEOUT_MINUTES` 的 session 標為結束，原因 `absolute_timeout`，
+    /// 管理頁才不會把早已不能續用的 session 顯示為進行中。
+    pub async fn end_absolute_timeout(pool: &PgPool) -> Result<i64> {
+        let result = sqlx::query(
+            r#"
+            UPDATE user_sessions
+            SET is_active = false,
+                ended_at = NOW(),
+                ended_reason = 'absolute_timeout'
+            WHERE is_active = true
+              AND started_at < NOW() - INTERVAL '1 minute' * $1
+            "#,
+        )
+        .bind(ABSOLUTE_SESSION_TIMEOUT_MINUTES as i32)
         .execute(pool)
         .await?;
 
