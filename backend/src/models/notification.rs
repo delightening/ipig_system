@@ -202,27 +202,6 @@ pub struct ExpiryAlert {
 // 定期報表相關
 // ============================================
 
-/// 排程類型
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, sqlx::Type)]
-#[sqlx(type_name = "schedule_type", rename_all = "lowercase")]
-pub enum ScheduleType {
-    Daily,
-    Weekly,
-    Monthly,
-}
-
-/// 報表類型
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, sqlx::Type)]
-#[sqlx(type_name = "report_type", rename_all = "snake_case")]
-pub enum ReportType {
-    StockOnHand,
-    StockLedger,
-    PurchaseSummary,
-    CostSummary,
-    ExpiryReport,
-    LowStockReport,
-}
-
 /// 定期報表設定
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct ScheduledReport {

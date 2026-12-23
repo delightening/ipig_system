@@ -32,14 +32,6 @@ pub struct SkuSubcategory {
 // 無敏感欄位
 impl crate::models::audit_diff::AuditRedact for SkuSubcategory {}
 
-/// SKU 流水號
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct SkuSequence {
-    pub category_code: String,
-    pub subcategory_code: String,
-    pub last_sequence: i32,
-}
-
 /// SKU 片段
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SkuSegment {
@@ -74,15 +66,6 @@ pub struct SkuPreviewResponse {
     pub segments: Vec<SkuSegment>,
     pub rule_version: String,
     pub rule_updated_at: Option<String>,
-}
-
-/// SKU 預覽錯誤
-#[derive(Debug, Serialize)]
-pub struct SkuPreviewError {
-    pub code: String,
-    pub message: String,
-    pub suggestion: Option<String>,
-    pub field: Option<String>,
 }
 
 /// 取得類別選項回應

@@ -498,20 +498,6 @@ pub struct ProxyRejectRequest {
 // Leave Approvals (審核記錄)
 // ============================================
 
-// 審核事件記錄，欄位全為系統/使用者填入的審核資訊，無敏感欄位
-impl crate::models::audit_diff::AuditRedact for LeaveApproval {}
-
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct LeaveApproval {
-    pub id: Uuid,
-    pub leave_request_id: Uuid,
-    pub approver_id: Uuid,
-    pub approval_level: String,
-    pub action: String,
-    pub comments: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
 // ============================================
 // Balances (餘額)
 // ============================================
