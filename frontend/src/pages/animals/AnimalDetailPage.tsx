@@ -9,6 +9,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { ExportDialog } from '@/components/animal/ExportDialog'
 import { EmergencyMedicationDialog } from '@/components/animal/EmergencyMedicationDialog'
 import { EuthanasiaOrderDialog } from '@/components/animal/EuthanasiaOrderDialog'
+import { EuthanasiaOrdersSection } from '@/components/animal/euthanasia/EuthanasiaOrdersSection'
 import { useAuthIsAdmin } from '@/stores/auth'
 import { useUIPreferences } from '@/stores/uiPreferences'
 import { GuestHide } from '@/components/ui/guest-hide'
@@ -141,6 +142,9 @@ export function AnimalDetailPage() {
         onEuthanasiaOrder={() => setShowEuthanasiaOrderDialog(true)}
         onSuddenDeath={() => mutations.setShowSuddenDeathDialog(true)}
       />
+
+      {/* 進行中的安樂死單：PI 回應、主席裁決、執行、撤回都在這裡 */}
+      <EuthanasiaOrdersSection animalId={animalId} />
 
       {/* Animal Header Card */}
       <AnimalHeaderCard
