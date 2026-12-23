@@ -59,17 +59,6 @@ impl AnimalMedicalService {
         Ok(vaccinations)
     }
 
-    /// 取得單一疫苗紀錄（SDD before snapshot 用）
-    pub async fn get_vaccination_by_id(pool: &PgPool, id: Uuid) -> Result<AnimalVaccination> {
-        sqlx::query_as::<_, AnimalVaccination>(
-            "SELECT * FROM animal_vaccinations WHERE id = $1 AND deleted_at IS NULL",
-        )
-        .bind(id)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Vaccination not found".to_string()))
-    }
-
     /// 建立疫苗紀錄 — Service-driven audit
     pub async fn create_vaccination(
         pool: &PgPool,
@@ -654,39 +643,6 @@ impl AnimalMedicalService {
         .bind(total_rows)
         .bind(ImportStatus::Processing)
         .bind(created_by)
-        .fetch_one(pool)
-        .await?;
-
-        Ok(batch)
-    }
-
-    /// 更新匯入批次結果
-    pub async fn update_import_batch_result(
-        pool: &PgPool,
-        batch_id: Uuid,
-        success_count: i32,
-        error_count: i32,
-        error_details: Option<serde_json::Value>,
-    ) -> Result<AnimalImportBatch> {
-        let status = ImportStatus::Completed; // 無論部分成功或全部成功都標記為完成
-
-        let batch = sqlx::query_as::<_, AnimalImportBatch>(
-            r#"
-            UPDATE animal_import_batches SET
-                success_count = $2,
-                error_count = $3,
-                error_details = $4,
-                status = $5,
-                completed_at = NOW()
-            WHERE id = $1
-            RETURNING *
-            "#,
-        )
-        .bind(batch_id)
-        .bind(success_count)
-        .bind(error_count)
-        .bind(error_details)
-        .bind(status)
         .fetch_one(pool)
         .await?;
 
