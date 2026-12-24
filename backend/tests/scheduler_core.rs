@@ -23,6 +23,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use common::test_db;
 use erp_backend::config::Config;
 use erp_backend::constants::SCHEDULER_LEADER_LOCK_ID;
 use erp_backend::services::scheduler::SchedulerService;
@@ -107,7 +108,7 @@ async fn seed_warehouse(pool: &PgPool, suffix: &str) -> Uuid {
     id
 }
 
-/// 低庫存用品項（safety_stock 設定，走 inventory_snapshots）。
+/// 低庫存用品項（safety_stock 設定，現有量走 stock_ledger）。
 async fn seed_low_stock_product(pool: &PgPool, suffix: &str, safety: i64) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
@@ -121,19 +122,6 @@ async fn seed_low_stock_product(pool: &PgPool, suffix: &str, safety: i64) -> Uui
     .await
     .expect("seed low stock product");
     id
-}
-
-async fn seed_inventory_snapshot(pool: &PgPool, wh: Uuid, prod: Uuid, qty: i64) {
-    sqlx::query(
-        "INSERT INTO inventory_snapshots (warehouse_id, product_id, on_hand_qty_base, updated_at) \
-         VALUES ($1, $2, $3, NOW())",
-    )
-    .bind(wh)
-    .bind(prod)
-    .bind(rust_decimal::Decimal::new(qty, 0))
-    .execute(pool)
-    .await
-    .expect("seed inventory snapshot");
 }
 
 /// 效期用品項（track_expiry=true，走 stock_ledger + v_expiry_alerts）。
@@ -307,7 +295,7 @@ async fn low_stock_trigger_notifies_routed_role_when_alert_exists() {
 
     let wh = seed_warehouse(&pool, &suffix).await;
     let prod = seed_low_stock_product(&pool, &suffix, 100).await;
-    seed_inventory_snapshot(&pool, wh, prod, 10).await; // 10 < safety 100 → 低庫存
+    test_db::seed_ledger_in(&pool, wh, prod, 10).await; // 10 < safety 100 → 低庫存
 
     SchedulerService::trigger_low_stock_check(&pool, &config)
         .await
@@ -329,7 +317,7 @@ async fn low_stock_trigger_does_not_notify_unrelated_role() {
 
     let wh = seed_warehouse(&pool, &suffix).await;
     let prod = seed_low_stock_product(&pool, &suffix, 100).await;
-    seed_inventory_snapshot(&pool, wh, prod, 10).await;
+    test_db::seed_ledger_in(&pool, wh, prod, 10).await;
 
     SchedulerService::trigger_low_stock_check(&pool, &config)
         .await
@@ -352,7 +340,7 @@ async fn low_stock_trigger_repeated_call_same_day_does_not_duplicate() {
 
     let wh = seed_warehouse(&pool, &suffix).await;
     let prod = seed_low_stock_product(&pool, &suffix, 100).await;
-    seed_inventory_snapshot(&pool, wh, prod, 10).await;
+    test_db::seed_ledger_in(&pool, wh, prod, 10).await;
 
     SchedulerService::trigger_low_stock_check(&pool, &config)
         .await
@@ -396,7 +384,7 @@ async fn low_stock_trigger_respects_per_recipient_settings_including_missing_row
 
     let wh = seed_warehouse(&pool, &suffix).await;
     let prod = seed_low_stock_product(&pool, &suffix, 100).await;
-    seed_inventory_snapshot(&pool, wh, prod, 10).await;
+    test_db::seed_ledger_in(&pool, wh, prod, 10).await;
 
     SchedulerService::trigger_low_stock_check(&pool, &config)
         .await

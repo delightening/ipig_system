@@ -8,7 +8,7 @@ export const DEMO_LOW_STOCK_ALERTS = [
   {
     product_id: 'demo-prod1', product_sku: 'MED-001', product_name: '範例藥品 A',
     base_uom: '盒', total_on_hand: '8', safety_stock: '10', reorder_point: null,
-    stock_status: 'low',
+    stock_status: 'below_safety',
     warehouse_breakdown: [
       { warehouse_id: 'demo-wh1', warehouse_code: 'WH-1', warehouse_name: '範例主倉庫', qty_on_hand: '5' },
       { warehouse_id: 'demo-wh2', warehouse_code: 'WH-2', warehouse_name: '範例冷藏倉', qty_on_hand: '3' },
@@ -17,7 +17,7 @@ export const DEMO_LOW_STOCK_ALERTS = [
   {
     product_id: 'demo-prod3', product_sku: 'FED-001', product_name: '範例飼料 C',
     base_uom: '包', total_on_hand: '15', safety_stock: '20', reorder_point: null,
-    stock_status: 'low',
+    stock_status: 'below_safety',
     warehouse_breakdown: [
       { warehouse_id: 'demo-wh1', warehouse_code: 'WH-1', warehouse_name: '範例主倉庫', qty_on_hand: '15' },
     ],

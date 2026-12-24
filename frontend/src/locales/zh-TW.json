@@ -373,7 +373,7 @@
         "my_projects": "顯示您參與的計畫及動物統計",
         "animals_on_medication": "顯示正在用藥的動物清單",
         "vet_comments": "顯示獸醫師評論與建議",
-        "low_stock_alert": "顯示庫存低於安全存量的品項",
+        "low_stock_alert": "顯示全公司庫存低於安全庫存或補貨點的品項",
         "expiry_alert": "顯示 7 天內到期或已過期的庫存批號",
         "pending_documents": "顯示等待審核或處理的單據數量",
         "today_inbound": "顯示今日已完成的進貨/入庫單據",
@@ -7308,6 +7308,7 @@
       "inventoryDescription": "安全庫存與補貨點",
       "safetyStockUnit": "安全庫存單位",
       "reorderPointUnit": "補貨點單位",
+      "thresholdUnitUndefined": "「{{unit}}」沒有設定換算率，系統會直接把數字當成基本單位比較，請改選其他單位或補上包裝數量。",
       "trackingDescription": "批號、效期追蹤",
       "defaultExpiryDays": "預設有效天數",
       "expiryDaysPlaceholder": "例：365",
@@ -8136,6 +8137,7 @@
     },
     "inventory": {
       "safetyStock": "安全庫存",
+      "reorderPoint": "補貨點",
       "loadingData": "正在調度庫存數據...",
       "viewLotHistory": "查此批號完整履歷",
       "direction": {
@@ -8150,7 +8152,7 @@
         "description": "查看各倉庫與貨架的即時庫存現況",
         "clearAllFilters": "清除所有篩選",
         "expiryBanner": "效期預警篩選中 — 顯示 60 天內到期的品項",
-        "lowStockBanner": "低庫存篩選中 — 顯示全公司總量低於安全庫存的品項（含缺貨）；點品項可展開各倉分布",
+        "lowStockBanner": "低庫存篩選中 — 顯示全公司總量低於安全庫存或補貨點的品項（含缺貨，不計入關閉低庫存警報的倉庫）；點品項可展開各倉分布",
         "searchPlaceholder": "搜尋品項名稱、SKU...",
         "batchSearchPlaceholder": "搜尋批號...",
         "onHand": "現有量",
@@ -8169,15 +8171,17 @@
         "noBatchDetail": "無批號明細資料",
         "unassignedStock": "未分配庫存（尚未上架至儲位）",
         "assignToLocation": "分配至儲位",
-        "viewLedger": "查入庫/異動紀錄"
+        "viewLedger": "查入庫/異動紀錄",
+        "companyLowStock": "全公司合計已低於安全庫存或補貨點"
       },
       "lowStock": {
         "outOfStock": "缺貨",
         "belowSafety": "低於安全庫存",
+        "belowReorder": "低於補貨點",
         "noStockInWarehouses": "各倉庫皆無此品項庫存",
         "companyOnHand": "全公司現有量",
         "emptyTitle": "沒有低庫存品項",
-        "emptyDesc": "目前所有已設定安全庫存的品項，全公司總量都在安全水位之上。"
+        "emptyDesc": "目前所有品項的全公司總量都在安全庫存與補貨點之上。"
       },
       "assign": {
         "errQtyPositive": "分配數量必須大於 0",

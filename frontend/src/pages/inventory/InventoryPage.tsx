@@ -60,12 +60,17 @@ export function InventoryPage() {
     enabled: !lowStockFilter,
   })
 
-  // 低庫存改全公司總量（一品項一筆 + 各倉分布），與逐倉庫概覽分流
+  // 低庫存以全公司總量判斷（一品項一筆 + 各倉分布）。逐倉庫列表也用它標紅，
+  // 不拿單一列的數量去比：安全庫存是全公司共用一個值，單倉或單批偏低不代表缺貨。
   const { data: lowStockData, isLoading: lowStockLoading } = useQuery({
     queryKey: ['inventory', 'low-stock-totals'],
     queryFn: async () => (await api.get<LowStockTotal[]>('/inventory/low-stock')).data,
-    enabled: lowStockFilter,
   })
+
+  const lowStockProductIds = useMemo(
+    () => new Set(lowStockData?.map((d) => d.product_id)),
+    [lowStockData],
+  )
 
   const filteredLowStock = useMemo(() => {
     if (!lowStockData) return undefined
@@ -223,6 +228,7 @@ export function InventoryPage() {
                     <InventoryRow
                       key={`${item.warehouse_id}-${item.storage_location_id ?? 'wh'}-${item.product_id}-${item.batch_no ?? 'all'}`}
                       item={item}
+                      isLowStock={lowStockProductIds.has(item.product_id)}
                       isShelfQuery={isShelfQuery}
                       showBatchColumns={showBatchColumns}
                       isOverviewMode={isOverviewMode}
