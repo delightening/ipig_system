@@ -29,6 +29,8 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { toast } from '@/components/ui/use-toast'
+import { getApiErrorMessage } from '@/lib/apiError'
 import { useAuthHasPermission } from '@/stores/auth'
 import {
   listSchedules, getSchedule, createSchedule, updateScheduleItem,
@@ -133,6 +135,7 @@ export function QASchedulePage() {
       queryClient.invalidateQueries({ queryKey: ['qa-schedules'] })
       setOpen(false)
     },
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.createFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
   const updateItemMutation = useMutation({
@@ -144,6 +147,7 @@ export function QASchedulePage() {
       queryClient.invalidateQueries({ queryKey: ['qa-schedule-detail', expandedId] })
       setUpdateItemId(null)
     },
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.saveFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
   const setItem = (idx: number, field: keyof ScheduleItemDraft, value: string) => {
@@ -310,7 +314,7 @@ export function QASchedulePage() {
                                                 value={itemActualDate}
                                                 onChange={e => setItemActualDate(e.target.value)}
                                               />
-                                              <Button size="sm" className="h-7 text-xs" onClick={() => updateItemMutation.mutate()}>
+                                              <Button size="sm" className="h-7 text-xs" onClick={() => updateItemMutation.mutate()} disabled={updateItemMutation.isPending}>
                                                 {t('common.confirm')}
                                               </Button>
                                               <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setUpdateItemId(null)}>

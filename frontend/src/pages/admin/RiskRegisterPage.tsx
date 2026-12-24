@@ -6,6 +6,7 @@ import { useAuthHasPermission } from '@/stores/auth'
 import {
   listRisks,
   createRisk,
+  type RiskEntry,
 } from '@/lib/api/glpCompliance'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +26,8 @@ import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TableEmptyRow } from '@/components/ui/empty-state'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+
+import { RiskEditDialog } from './components/RiskEditDialog'
 
 // labelKey 是 i18n 鍵（渲染時才 t()），避免 module 級常數凍結語言。
 const CATEGORIES = [
@@ -67,6 +70,7 @@ export function RiskRegisterPage() {
   const [filterCategory, setFilterCategory] = useState<string>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [showCreate, setShowCreate] = useState(false)
+  const [editing, setEditing] = useState<RiskEntry | null>(null)
   const [form, setForm] = useState(INITIAL_FORM)
 
   const { data: risks = [], isLoading } = useQuery({
@@ -151,13 +155,14 @@ export function RiskRegisterPage() {
                 <TableHead>{t('adminGlp.riskRegister.col.riskScore')}</TableHead>
                 <TableHead>{t('adminGlp.shared.status')}</TableHead>
                 <TableHead>{t('adminGlp.shared.owner')}</TableHead>
+                {canManage && <TableHead>{t('common.actions')}</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? (
-                <TableRow><TableCell colSpan={8} className="p-0"><TableSkeleton rows={5} cols={8} /></TableCell></TableRow>
+                <TableRow><TableCell colSpan={9} className="p-0"><TableSkeleton rows={5} cols={9} /></TableCell></TableRow>
               ) : risks.length === 0 ? (
-                <TableEmptyRow colSpan={8} icon={ShieldAlert} title={t('adminGlp.riskRegister.empty')} />
+                <TableEmptyRow colSpan={9} icon={ShieldAlert} title={t('adminGlp.riskRegister.empty')} />
               ) : (
                 risks.map((r) => {
                   const score = r.risk_score ?? r.severity * r.likelihood
@@ -177,6 +182,11 @@ export function RiskRegisterPage() {
                       </TableCell>
                       <TableCell>{RISK_STATUS_LABEL_KEYS[r.status] ? t(RISK_STATUS_LABEL_KEYS[r.status]) : r.status}</TableCell>
                       <TableCell>{r.owner_name ?? '-'}</TableCell>
+                      {canManage && (
+                        <TableCell>
+                          <Button variant="ghost" size="sm" onClick={() => setEditing(r)}>{t('common.edit')}</Button>
+                        </TableCell>
+                      )}
                     </TableRow>
                   )
                 })
@@ -254,6 +264,16 @@ export function RiskRegisterPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {editing && (
+        <RiskEditDialog
+          key={editing.id}
+          risk={editing}
+          statusLabelKeys={RISK_STATUS_LABEL_KEYS}
+          scoreOptions={SEVERITY_OPTIONS}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   )
 }

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { StatusBadge } from '@/components/ui/status-badge'
 import { DataTable, type ColumnDef } from '@/components/ui/data-table'
-import { Check, Plus, X, FileText, RotateCcw } from 'lucide-react'
+import { Check, PenLine, Plus, X, FileText, RotateCcw } from 'lucide-react'
 import { format } from 'date-fns'
 import { getDateFnsLocale } from '@/lib/utils'
 
@@ -15,6 +15,7 @@ import { PendingOwnerBadge } from '@/components/PendingOwnerBadge'
 
 import type { DisposalWithDetails, DisposalStatus } from '../types'
 import { DISPOSAL_STATUS_LABELS } from '../types'
+import type { DisposalSignMode } from './DisposalSignDialog'
 
 interface DisposalTabContentProps {
   canApprove: boolean
@@ -24,7 +25,9 @@ interface DisposalTabContentProps {
   page: number
   totalPages: number
   onPageChange: (page: number) => void
-  onApprove: (id: string, approved: boolean) => void
+  /** 目前登入者；只有申請人本人可以補簽申請簽章 */
+  currentUserId?: string
+  onAction: (record: DisposalWithDetails, mode: DisposalSignMode) => void
   onRestore?: (id: string) => void
   onRequestDisposal?: () => void
 }
@@ -44,7 +47,8 @@ export function DisposalTabContent({
   page,
   totalPages,
   onPageChange,
-  onApprove,
+  currentUserId,
+  onAction,
   onRestore,
   onRequestDisposal,
 }: DisposalTabContentProps) {
@@ -76,12 +80,17 @@ export function DisposalTabContent({
       key: 'actions', header: t('common.actions'), className: 'w-[120px] text-right',
       cell: (r) => (
         <div className="flex items-center justify-end gap-1">
-          {canApprove && r.status === 'pending' && (
+          {canRequest && r.status === 'pending' && !r.applicant_signature_id && r.applied_by === currentUserId && (
+            <Button variant="ghost" size="icon" onClick={() => onAction(r, 'applicant')} aria-label={t('admin.disposalTabContent.applicantSign')} title={t('admin.disposalTabContent.applicantSign')}>
+              <PenLine className="h-4 w-4" />
+            </Button>
+          )}
+          {canApprove && r.status === 'pending' && r.applied_by !== currentUserId && (
             <>
-              <Button variant="ghost" size="icon" className="text-status-success-text hover:text-status-success-text/80" onClick={() => onApprove(r.id, true)} aria-label={t('admin.disposalTabContent.approve')}>
+              <Button variant="ghost" size="icon" className="text-status-success-text hover:text-status-success-text/80" onClick={() => onAction(r, 'approve')} aria-label={t('admin.disposalTabContent.approve')}>
                 <Check className="h-4 w-4" />
               </Button>
-              <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" onClick={() => onApprove(r.id, false)} aria-label={t('admin.disposalTabContent.reject')}>
+              <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" onClick={() => onAction(r, 'reject')} aria-label={t('admin.disposalTabContent.reject')}>
                 <X className="h-4 w-4" />
               </Button>
             </>
@@ -94,7 +103,7 @@ export function DisposalTabContent({
         </div>
       ),
     },
-  ], [canApprove, onApprove, onRestore, t])
+  ], [canApprove, canRequest, currentUserId, onAction, onRestore, t])
 
   return (
     <Card>

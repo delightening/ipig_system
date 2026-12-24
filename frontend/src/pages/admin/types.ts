@@ -189,6 +189,8 @@ export interface DisposalWithDetails {
   approver_name: string | null
   approved_at: string | null
   rejection_reason: string | null
+  applicant_signature_id: string | null
+  approver_signature_id: string | null
   notes: string | null
   /** 這筆現在卡在誰手上；僅 pending 有值 */
   pending_owner?: PendingOwner

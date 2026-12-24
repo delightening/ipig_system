@@ -62,6 +62,9 @@ pub fn validate_status_transition(from: &EquipmentStatus, to: &EquipmentStatus) 
 /// 同一實體不可同時存在多個有效簽章）。定義為常數供 service 與測試共用單一事實來源。
 pub const MAINTENANCE_RESIGN_SUPERSEDE_REASON: &str = "重新簽章取代前次未完成驗收殘留的簽章";
 
+/// 重新簽章取代報廢申請待核准殘留的核准人簽章時，作廢舊簽章的原因（理由同上）。
+pub const DISPOSAL_RESIGN_SUPERSEDE_REASON: &str = "重新簽章取代前次未完成核准殘留的簽章";
+
 /// SEC-SoD 職權分離守衛：申請 / 登錄者不得核准或驗收自己送出的紀錄。
 ///
 /// 集中設備模組的自核檢查（報廢 `approve_disposal` / 閒置 `approve_idle_request` /

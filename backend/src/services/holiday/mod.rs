@@ -13,7 +13,7 @@
 //!
 //! ⚠️ 實際政府端點格式須於有對外網路的環境驗證；建置沙箱因 egress 政策（403）無法 live 驗證。
 
-mod parse;
+pub(crate) mod parse;
 
 use std::collections::HashMap;
 use std::collections::HashSet;

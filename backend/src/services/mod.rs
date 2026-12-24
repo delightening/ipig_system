@@ -79,6 +79,7 @@ pub use animal::iacuc_event_date::{
     BackfillIacucEventDateRequest, BackfillIacucEventDateResponse, IacucEventBackfill,
 };
 pub use animal::pen_alignment;
+pub use animal::quarantine::{QuarantineEndResponse, SetQuarantineEndRequest};
 pub use animal::sacrifice_backfill;
 pub use animal::vet_advice::{
     AnimalVetAdvice, UpsertVetAdviceRequest, VetAdviceRecord, VetAdviceRecordService,
@@ -105,7 +106,9 @@ pub use auth::{google_oidc, AuthService};
 pub use calendar::CalendarService;
 pub use document::DocumentService;
 pub use email::{EmailService, PasswordChangeKind, RenderedEmail};
-pub use equipment::{EquipmentService, MAINTENANCE_RESIGN_SUPERSEDE_REASON};
+pub use equipment::{
+    EquipmentService, DISPOSAL_RESIGN_SUPERSEDE_REASON, MAINTENANCE_RESIGN_SUPERSEDE_REASON,
+};
 pub use euthanasia::EuthanasiaService;
 pub use facility::FacilityService;
 pub use file::{FileCategory, FileService, UploadResult};
@@ -187,7 +190,7 @@ mod glp_compliance;
 mod invitation;
 pub use glp_compliance::GlpComplianceService;
 mod data_export;
-mod data_import;
+pub(crate) mod data_import;
 pub mod legacy_import;
 mod schema_mapping;
 pub use data_export::{export_full_database, get_schema_version, ExportFormat, ExportParams};

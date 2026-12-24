@@ -23,7 +23,7 @@ use crate::{
 
 use super::{
     assert_not_self_approval, check_manage_permission, check_view_permission,
-    validate_status_transition, EquipmentService,
+    validate_status_transition, EquipmentService, DISPOSAL_RESIGN_SUPERSEDE_REASON,
 };
 
 impl EquipmentService {
@@ -58,7 +58,8 @@ impl EquipmentService {
                    d.status, d.disposal_date, d.reason, d.disposal_method,
                    d.applied_by, u1.display_name AS applicant_name, d.applied_at,
                    d.approved_by, u2.display_name AS approver_name, d.approved_at,
-                   d.rejection_reason, d.notes, d.created_at
+                   d.rejection_reason, d.applicant_signature_id, d.approver_signature_id,
+                   d.notes, d.created_at
             FROM equipment_disposals d
             INNER JOIN equipment e ON d.equipment_id = e.id
             INNER JOIN users u1 ON d.applied_by = u1.id
@@ -120,7 +121,8 @@ impl EquipmentService {
                    ins.status, ins.disposal_date, ins.reason, ins.disposal_method,
                    ins.applied_by, u1.display_name AS applicant_name, ins.applied_at,
                    ins.approved_by, NULL::text AS approver_name, ins.approved_at,
-                   ins.rejection_reason, ins.notes, ins.created_at
+                   ins.rejection_reason, ins.applicant_signature_id, ins.approver_signature_id,
+                   ins.notes, ins.created_at
             FROM ins
             INNER JOIN equipment e ON ins.equipment_id = e.id
             INNER JOIN users u1 ON ins.applied_by = u1.id
@@ -255,11 +257,12 @@ impl EquipmentService {
     ///
     /// 流程（同一 tx 內）：
     ///   1. RBAC：`equipment.disposal.approve`（2026-08-26 起不再認 `equipment.manage`
-    ///      ——見 `access::require_equipment_disposal_approve` 的說明；放寬會讓
-    ///      簽得了章卻核准不了的人把單子卡在下面第 2 步的「已簽章不得覆寫」硬擋）
-    ///   2. SELECT FOR UPDATE 鎖 row + 狀態守衛（pending / **已簽章不得覆寫**）+ 申請人不能自核
+    ///      ——見 `access::require_equipment_disposal_approve` 的說明；簽章與核准
+    ///      必須是同一種權限，否則會有人簽得了章卻核准不了）
+    ///   2. SELECT FOR UPDATE 鎖 row + 狀態守衛（pending）+ 申請人不能自核
     ///      （applied_by != current_user.id；防止 self-approve 提權）
-    ///   3. `SignatureService::sign_record_tx` 寫 electronic_signatures
+    ///   3. `SignatureService::sign_record_tx` 寫 electronic_signatures；待核准的單若殘留
+    ///      前次「簽了章但核准沒完成」的簽章，於同 tx 作廢（與維修驗收一致）
     ///   4. UPDATE approver_signature_id
     ///   5. audit log（log_activity_tx）
     pub async fn sign_disposal_approver_tx(
@@ -287,11 +290,6 @@ impl EquipmentService {
         if existing.status != DisposalStatus::Pending {
             return Err(AppError::BadRequest("此報廢申請非待處理狀態".into()));
         }
-        if existing.approver_signature_id.is_some() {
-            return Err(AppError::Conflict(
-                "此報廢申請的核准人已簽章，不得覆寫".into(),
-            ));
-        }
         if existing.applied_by == current_user.id {
             return Err(AppError::Forbidden("申請人不得自核自簽（職權分離）".into()));
         }
@@ -311,6 +309,29 @@ impl EquipmentService {
             stroke_data,
         )
         .await?;
+
+        // 簽章與核准是兩支請求。待核准的單若已有核准人簽章，必為前次簽章後核准沒完成的殘留
+        // （已核准的單由上方狀態守衛擋下）。不硬擋重簽，否則單子會永遠卡住；改為作廢舊簽章，
+        // 維持同一實體只有一個有效簽章。
+        if let Some(orphan_sig_id) = existing.approver_signature_id {
+            // 殘留簽章可能已由管理員在簽章作廢功能處理過，此時不必（也不能）再作廢一次。
+            let still_valid: bool = sqlx::query_scalar(
+                "SELECT is_valid FROM electronic_signatures WHERE id = $1 FOR UPDATE",
+            )
+            .bind(orphan_sig_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if still_valid {
+                SignatureService::invalidate_tx(
+                    &mut tx,
+                    actor,
+                    orphan_sig_id,
+                    DISPOSAL_RESIGN_SUPERSEDE_REASON,
+                    current_user.id,
+                )
+                .await?;
+            }
+        }
 
         let updated = sqlx::query_as::<_, EquipmentDisposal>(
             "UPDATE equipment_disposals \
@@ -379,6 +400,29 @@ impl EquipmentService {
         // #167：包進 transaction + status 守衛 + 同 tx 稽核（原為多筆裸 pool 寫入、無 audit、無原子性）
         let actor = ActorContext::User(current_user.clone());
         let mut tx = pool.begin().await?;
+
+        // 核准前必須已有「本人、仍有效」的核准簽章（21 CFR Part 11）。在 tx 內鎖住申請列與
+        // 簽章列再檢查，避免檢查後簽章被換掉或作廢。駁回不需簽章。
+        if payload.approved {
+            let signed_by_approver: Option<Uuid> = sqlx::query_scalar(
+                r#"
+                SELECT s.id
+                FROM equipment_disposals d
+                INNER JOIN electronic_signatures s ON s.id = d.approver_signature_id
+                WHERE d.id = $1 AND s.signer_id = $2 AND s.is_valid
+                FOR UPDATE
+                "#,
+            )
+            .bind(id)
+            .bind(current_user.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if signed_by_approver.is_none() {
+                return Err(AppError::BusinessRule(
+                    "核准報廢前，核准人須先完成電子簽章".into(),
+                ));
+            }
+        }
 
         // 核准要報廢時，先在 tx 內 FOR UPDATE 鎖定設備列再驗證狀態轉換，避免 TOCTOU
         // （原本在 tx 外用 pool 讀取驗證，驗證與寫入之間設備狀態可能被其他請求改動）
@@ -469,7 +513,8 @@ impl EquipmentService {
                    d.status, d.disposal_date, d.reason, d.disposal_method,
                    d.applied_by, u1.display_name AS applicant_name, d.applied_at,
                    d.approved_by, u2.display_name AS approver_name, d.approved_at,
-                   d.rejection_reason, d.notes, d.created_at
+                   d.rejection_reason, d.applicant_signature_id, d.approver_signature_id,
+                   d.notes, d.created_at
             FROM equipment_disposals d
             INNER JOIN equipment e ON d.equipment_id = e.id
             INNER JOIN users u1 ON d.applied_by = u1.id
@@ -604,7 +649,8 @@ impl EquipmentService {
                    d.status, d.disposal_date, d.reason, d.disposal_method,
                    d.applied_by, u1.display_name AS applicant_name, d.applied_at,
                    d.approved_by, u2.display_name AS approver_name, d.approved_at,
-                   d.rejection_reason, d.notes, d.created_at
+                   d.rejection_reason, d.applicant_signature_id, d.approver_signature_id,
+                   d.notes, d.created_at
             FROM equipment_disposals d
             INNER JOIN equipment e ON d.equipment_id = e.id
             INNER JOIN users u1 ON d.applied_by = u1.id

@@ -2511,7 +2511,7 @@
       "rejectDescription": "將紀錄退回維修人員重新處理",
       "approveSuccessTitle": "驗收通過",
       "rejectSuccessTitle": "已退回",
-      "approveSuccessDescription": "設備已恢復啟用",
+      "approveSuccessDescription": "驗收完成，維修中的設備已恢復啟用",
       "rejectSuccessDescription": "紀錄已退回維修人員",
       "operationFailed": "操作失敗",
       "tryAgainLater": "請稍後再試",
@@ -3586,7 +3586,8 @@
       "reject": "駁回",
       "restoreEquipment": "恢復設備",
       "restoreEquipmentTitle": "恢復設備為啟用",
-      "emptyTitle": "尚無紀錄"
+      "emptyTitle": "尚無紀錄",
+      "applicantSign": "申請人簽章"
     },
     "idleTabContent": {
       "title": "閒置管理",
@@ -3749,6 +3750,24 @@
         "OQ": "OQ 作業確效",
         "PQ": "PQ 效能確效"
       }
+    },
+    "disposalSignDialog": {
+      "approveTitle": "核准報廢",
+      "rejectTitle": "駁回報廢",
+      "applicantTitle": "申請人簽章",
+      "approveDescription": "核准後設備狀態會改為報廢，並以您的電子簽章記錄。",
+      "rejectDescription": "請說明駁回原因，申請人會收到通知。",
+      "applicantDescription": "請為您的報廢申請簽章。若現在不簽，之後可從報廢清單補簽。",
+      "equipmentLabel": "設備：",
+      "reasonLabel": "報廢原因：",
+      "rejectionReason": "駁回原因",
+      "signatureLabel": "電子簽章",
+      "passwordLabel": "登入密碼",
+      "passwordPlaceholder": "請輸入您的登入密碼以完成簽章",
+      "approveButton": "簽章並核准",
+      "rejectButton": "確認駁回",
+      "applicantButton": "完成簽章",
+      "signed": "簽章已完成"
     }
   },
   "facility": {
@@ -5478,6 +5497,17 @@
       },
       "unreserve": "解除預約",
       "viewAnimalDetails": "查看動物詳情"
+    },
+    "quarantine": {
+      "active": "隔離中，{{date}} 起可分配",
+      "adjust": "調整",
+      "description": "預設為進場後 14 天。獸醫師可提前或延後，調整原因會留下紀錄。",
+      "dialogTitle": "調整隔離結束日（耳號 {{earTag}}）",
+      "done": "已於 {{date}} 結束",
+      "endDate": "隔離結束日（當天起可分配）",
+      "label": "隔離期",
+      "reason": "調整原因",
+      "updated": "隔離結束日已更新"
     },
     "shared": {
       "addFailed": "新增失敗",
@@ -8429,6 +8459,17 @@
         "overdue": "逾期",
         "pendingVerification": "待驗證",
         "verified": "已驗證"
+      },
+      "submitForReview": "送審",
+      "submitted": "已送審",
+      "submitFailed": "送審失敗",
+      "saved": "已儲存",
+      "saveFailed": "儲存失敗",
+      "signApproval": {
+        "password": "登入密碼",
+        "passwordPlaceholder": "請輸入您的登入密碼以完成簽章",
+        "confirm": "簽章並核准",
+        "signing": "簽章中…"
       }
     },
     "qaDashboard": {
@@ -8552,7 +8593,10 @@
         "selectAssignee": "選擇指派人",
         "unassigned": "不指派",
         "dueDate": "截止日期"
-      }
+      },
+      "rootCause": "根本原因",
+      "closureNotes": "結案說明",
+      "closedAt": "結案時間"
     },
     "qaSop": {
       "title": "SOP 文件管理",
@@ -8746,6 +8790,10 @@
         "approved": "文件已核准",
         "acknowledged": "已簽收",
         "acknowledgeFailed": "簽收失敗"
+      },
+      "sign": {
+        "title": "核准受控文件",
+        "description": "核准「{{name}}」將以您的電子簽章記錄。文件擁有者不得核准自己的文件。"
       }
     },
     "changeControl": {
@@ -8769,8 +8817,7 @@
       },
       "confirm": {
         "title": "確認核准變更請求",
-        "description": "核准後此變更請求將進入已核准狀態。確認核准？",
-        "label": "確認核准"
+        "description": "核准「{{name}}」將以您的電子簽章記錄。申請人不得核准自己的申請。"
       },
       "dialog": {
         "changeTypeRequired": "變更類型 *",
@@ -8808,11 +8855,13 @@
         "categoryRequired": "類別 *",
         "severityRange": "嚴重度 (1-5) *",
         "likelihoodRange": "可能性 (1-5) *",
-        "mitigationPlan": "緩解計畫"
+        "mitigationPlan": "緩解計畫",
+        "residualScore": "殘餘風險分數"
       },
       "toast": {
         "created": "風險已登記"
-      }
+      },
+      "edit": "編輯風險"
     },
     "competencyAssessment": {
       "title": "能力評鑑",
@@ -8902,11 +8951,15 @@
       "dialog": {
         "title": "新增管理審查",
         "reviewDateRequired": "審查日期 *",
-        "agenda": "議程"
+        "agenda": "議程",
+        "minutes": "會議紀錄",
+        "decisions": "決議（每行一項）",
+        "actionItems": "待辦事項（每行一項）"
       },
       "toast": {
         "created": "管理審查已建立"
-      }
+      },
+      "edit": "編輯管理審查"
     },
     "fieldCorrections": {
       "title": "修正審核",
@@ -8988,8 +9041,6 @@
       "confirm": {
         "deleteEquipment": "確定要刪除設備「{{name}}」嗎？",
         "deleteRecord": "確定要刪除此紀錄嗎？",
-        "approveDisposal": "確定核准此報廢申請？",
-        "rejectDisposal": "確定駁回此報廢申請？",
         "restoreEquipment": "確定要恢復此設備為啟用狀態？",
         "approveIdle": "確定核准此閒置申請？"
       },
@@ -9465,6 +9516,7 @@
         "animalDelete": "刪除動物",
         "animalBatchAssign": "批次分配",
         "animalBatchCreate": "批次新增動物",
+        "animalQuarantineEndSet": "調整隔離結束日",
         "observationCreate": "建立觀察",
         "observationUpdate": "更新觀察",
         "observationDelete": "刪除觀察",

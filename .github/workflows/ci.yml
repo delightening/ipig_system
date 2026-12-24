@@ -272,7 +272,7 @@ jobs:
   #
   # 涵蓋：
   #   🔄 migration down.sql 配對 (R30-26)
-  #   🛑 SQL injection (format! 拼接 SQL)
+  #   🛑 動態 SQL 必須附理由 (AssertSqlSafe / QueryBuilder)
   #   🔐 SDD audit pattern (handler 層 tokio::spawn audit, R26 DoD-5)
   #   🔐 Audit redaction (R26-14, sensitive entity redact decision)
   #   🚫 Unsafe code (require // SAFETY: 註解)
@@ -340,14 +340,12 @@ jobs:
           fi
           echo "✅ 所有新 migration 皆附 down.sql"
 
-      - name: "🛑 SQL injection (format! 拼接)"
-        working-directory: ./backend
+      - name: "🛑 動態 SQL 必須附理由 (AssertSqlSafe / QueryBuilder)"
+        # 取代舊的逐行 grep `format!(... SELECT`：它漏掉所有多行寫法，實際命中數一直是 0。
+        # 理由與規則見腳本檔頭。先跑守門自己的回歸測試，再跑守門。
         run: |
-          if grep -rn --include="*.rs" -E 'format!\s*\(.*\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER)\b' src/; then
-            echo "::error::發現潛在的 SQL 注入風險！請使用 sqlx 巨集參數綁定。"
-            exit 1
-          fi
-          echo "✅ 未發現 SQL 注入風險"
+          python3 scripts/test_ci_dynamic_sql_guard.py
+          python3 scripts/ci_dynamic_sql_guard.py
 
       - name: "🔐 SDD audit pattern (R26 DoD-5)"
         # 對應 R26_FullPlan.md DoD-5：防止未來新 PR 在 handler 層引入

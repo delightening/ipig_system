@@ -498,6 +498,8 @@ pub struct DisposalWithDetails {
     pub approver_name: Option<String>,
     pub approved_at: Option<DateTime<Utc>>,
     pub rejection_reason: Option<String>,
+    pub applicant_signature_id: Option<Uuid>,
+    pub approver_signature_id: Option<Uuid>,
     pub notes: Option<String>,
     pub created_at: DateTime<Utc>,
     /// 這筆現在卡在誰手上（僅 `pending` 有值）。`skip` 而非 `default` 的理由同

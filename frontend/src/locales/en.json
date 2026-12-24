@@ -2442,7 +2442,7 @@
       "rejectDescription": "Return the record to the maintenance technician for rework",
       "approveSuccessTitle": "Acceptance Approved",
       "rejectSuccessTitle": "Returned",
-      "approveSuccessDescription": "The equipment has been reactivated",
+      "approveSuccessDescription": "Acceptance completed; equipment under repair has been reactivated",
       "rejectSuccessDescription": "The record has been returned to the maintenance technician",
       "operationFailed": "Operation Failed",
       "tryAgainLater": "Please try again later",
@@ -3517,7 +3517,8 @@
       "reject": "Reject",
       "restoreEquipment": "Restore Equipment",
       "restoreEquipmentTitle": "Restore equipment to active",
-      "emptyTitle": "No records yet"
+      "emptyTitle": "No records yet",
+      "applicantSign": "Applicant Signature"
     },
     "idleTabContent": {
       "title": "Idle Management",
@@ -3680,6 +3681,24 @@
         "OQ": "OQ (Operational Qualification)",
         "PQ": "PQ (Performance Qualification)"
       }
+    },
+    "disposalSignDialog": {
+      "approveTitle": "Approve Disposal",
+      "rejectTitle": "Reject Disposal",
+      "applicantTitle": "Applicant Signature",
+      "approveDescription": "The equipment will be marked as decommissioned and your electronic signature recorded.",
+      "rejectDescription": "State the reason; the applicant will be notified.",
+      "applicantDescription": "Sign your disposal request. You can also sign later from the disposal list.",
+      "equipmentLabel": "Equipment: ",
+      "reasonLabel": "Disposal Reason: ",
+      "rejectionReason": "Rejection Reason",
+      "signatureLabel": "Electronic Signature",
+      "passwordLabel": "Login Password",
+      "passwordPlaceholder": "Enter your login password to complete the signature",
+      "approveButton": "Sign and Approve",
+      "rejectButton": "Confirm Rejection",
+      "applicantButton": "Sign",
+      "signed": "Signature recorded"
     }
   },
   "facility": {
@@ -5478,6 +5497,17 @@
       },
       "unreserve": "Cancel Reservation",
       "viewAnimalDetails": "View Animal Details"
+    },
+    "quarantine": {
+      "active": "In quarantine, assignable from {{date}}",
+      "adjust": "Adjust",
+      "description": "Defaults to 14 days after entry. A veterinarian can move it earlier or later; the reason is recorded.",
+      "dialogTitle": "Adjust quarantine end date (ear tag {{earTag}})",
+      "done": "Ended on {{date}}",
+      "endDate": "Quarantine end date (assignable from this day)",
+      "label": "Quarantine",
+      "reason": "Reason",
+      "updated": "Quarantine end date updated"
     },
     "shared": {
       "addFailed": "Failed to add",
@@ -8429,6 +8459,17 @@
         "overdue": "Overdue",
         "pendingVerification": "Pending Verification",
         "verified": "Verified"
+      },
+      "submitForReview": "Submit for Review",
+      "submitted": "Submitted for review",
+      "submitFailed": "Failed to submit",
+      "saved": "Saved",
+      "saveFailed": "Failed to save",
+      "signApproval": {
+        "password": "Login Password",
+        "passwordPlaceholder": "Enter your login password to complete the signature",
+        "confirm": "Sign and Approve",
+        "signing": "Signing…"
       }
     },
     "qaDashboard": {
@@ -8552,7 +8593,10 @@
         "selectAssignee": "Select assignee",
         "unassigned": "Unassigned",
         "dueDate": "Due Date"
-      }
+      },
+      "rootCause": "Root Cause",
+      "closureNotes": "Closure Notes",
+      "closedAt": "Closed At"
     },
     "qaSop": {
       "title": "SOP Document Management",
@@ -8746,6 +8790,10 @@
         "approved": "Document approved",
         "acknowledged": "Acknowledged",
         "acknowledgeFailed": "Acknowledgment failed"
+      },
+      "sign": {
+        "title": "Approve Controlled Document",
+        "description": "Approving \"{{name}}\" is recorded with your electronic signature. Owners cannot approve their own documents."
       }
     },
     "changeControl": {
@@ -8769,8 +8817,7 @@
       },
       "confirm": {
         "title": "Confirm Change Request Approval",
-        "description": "Once approved, this change request will move to Approved status. Confirm approval?",
-        "label": "Confirm Approval"
+        "description": "Approving \"{{name}}\" is recorded with your electronic signature. Requesters cannot approve their own requests."
       },
       "dialog": {
         "changeTypeRequired": "Change Type *",
@@ -8808,11 +8855,13 @@
         "categoryRequired": "Category *",
         "severityRange": "Severity (1-5) *",
         "likelihoodRange": "Likelihood (1-5) *",
-        "mitigationPlan": "Mitigation Plan"
+        "mitigationPlan": "Mitigation Plan",
+        "residualScore": "Residual Risk Score"
       },
       "toast": {
         "created": "Risk registered"
-      }
+      },
+      "edit": "Edit Risk"
     },
     "competencyAssessment": {
       "title": "Competency Assessment",
@@ -8902,11 +8951,15 @@
       "dialog": {
         "title": "New Management Review",
         "reviewDateRequired": "Review Date *",
-        "agenda": "Agenda"
+        "agenda": "Agenda",
+        "minutes": "Minutes",
+        "decisions": "Decisions (one per line)",
+        "actionItems": "Action Items (one per line)"
       },
       "toast": {
         "created": "Management review created"
-      }
+      },
+      "edit": "Edit Management Review"
     },
     "fieldCorrections": {
       "title": "Correction Review",
@@ -8988,8 +9041,6 @@
       "confirm": {
         "deleteEquipment": "Delete equipment \"{{name}}\"?",
         "deleteRecord": "Delete this record?",
-        "approveDisposal": "Approve this disposal request?",
-        "rejectDisposal": "Reject this disposal request?",
         "restoreEquipment": "Restore this equipment to active status?",
         "approveIdle": "Approve this idle request?"
       },
@@ -9465,6 +9516,7 @@
         "animalDelete": "Delete Animal",
         "animalBatchAssign": "Batch Assign",
         "animalBatchCreate": "Batch Add Animals",
+        "animalQuarantineEndSet": "Adjust Quarantine End Date",
         "observationCreate": "Create Observation",
         "observationUpdate": "Update Observation",
         "observationDelete": "Delete Observation",

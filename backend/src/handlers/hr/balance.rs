@@ -161,10 +161,14 @@ pub async fn batch_auto_calculate_annual_leave(
         ));
     }
     let actor = ActorContext::User(current_user.clone());
-    let count =
+    let result =
         HrService::batch_auto_calculate_annual_leave(&state.db, &actor, payload.entitlement_year)
             .await?;
-    Ok(Json(serde_json::json!({ "created_count": count })))
+    Ok(Json(serde_json::json!({
+        "created_count": result.created_count,
+        "failed_count": result.failed_user_ids.len(),
+        "failed_user_ids": result.failed_user_ids,
+    })))
 }
 
 /// 取得過期特休假報表

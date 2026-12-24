@@ -1,0 +1,53 @@
+name: Fuzz
+
+# 每週對匯入解析器做一次 fuzz。獨立於 CI：不擋 PR，失敗時本 workflow 會紅。
+on:
+  schedule:
+    - cron: "23 18 * * 6" # 台北時間週日 02:23
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: "Fuzz: ${{ matrix.target }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [animal_import, product_import, json_import]
+    defaults:
+      run:
+        working-directory: ./backend
+    env:
+      SQLX_OFFLINE: "true"
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 安裝 nightly 與 cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --version 0.13.2 --locked
+
+      - name: 執行 fuzz（10 分鐘）
+        run: |
+          # fuzz crate 沒有自己的 lockfile，沿用後端的，測到的才是正式版本的依賴
+          cp Cargo.lock fuzz/Cargo.lock
+          mkdir -p "fuzz/corpus/${{ matrix.target }}"
+          cargo +nightly fuzz run "${{ matrix.target }}" \
+            "fuzz/corpus/${{ matrix.target }}" "fuzz/seeds/${{ matrix.target }}" \
+            -- -max_total_time=600 -timeout=20 -rss_limit_mb=4096
+
+      - name: 印出會 crash 的輸入（base64）
+        if: failure()
+        run: |
+          find fuzz/artifacts -type f -print -exec base64 {} \; 2>/dev/null || true

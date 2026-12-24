@@ -1110,6 +1110,15 @@ impl AnimalImportExportService {
     // 檔案解析
     // ============================================
 
+    /// 供 cargo-fuzz 呼叫四個匯入解析器（皆為私有函式）。一般編譯不含此函式。
+    #[cfg(fuzzing)]
+    pub fn fuzz_parse_import(file_data: &[u8]) {
+        let _ = Self::parse_excel_file(file_data);
+        let _ = Self::parse_weight_excel_file(file_data);
+        let _ = Self::parse_csv_file(file_data);
+        let _ = Self::parse_weight_csv_file(file_data);
+    }
+
     /// 解析 Excel 檔案（基本資料）
     fn parse_excel_file(file_data: &[u8]) -> Result<Vec<AnimalImportRow>> {
         let range = open_excel_range(file_data)?;

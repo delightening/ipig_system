@@ -597,6 +597,14 @@ pub struct CreateAnnualLeaveRequest {
     pub notes: Option<String>,
 }
 
+/// 特休批次自動計算的結果。
+#[derive(Debug, Default)]
+pub struct AnnualLeaveBatchResult {
+    pub created_count: i32,
+    /// 計算失敗的員工（原因見伺服器記錄）。
+    pub failed_user_ids: Vec<Uuid>,
+}
+
 #[derive(Debug, Deserialize)]
 pub struct AdjustBalanceRequest {
     pub adjustment_days: f64,

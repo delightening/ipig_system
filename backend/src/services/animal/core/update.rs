@@ -80,7 +80,7 @@ impl AnimalService {
     }
 
     /// 歷史資料補登（Excel 匯入、舊系統犧牲補登）專用：計畫編號可以是已結案或
-    /// 不在本系統的舊計畫，因此不檢查計畫是否可分配；其餘規則與 [`Self::update`] 相同。
+    /// 不在本系統的舊計畫，因此不檢查計畫是否可分配，也不檢查隔離期；其餘規則與 [`Self::update`] 相同。
     pub(in crate::services::animal) async fn update_from_history(
         pool: &PgPool,
         actor: &ActorContext,
@@ -201,6 +201,19 @@ impl AnimalService {
             .filter(|_| require_assignable_protocol)
         {
             Self::ensure_protocol_assignable(&mut tx, &change.new_iacuc_no).await?;
+        }
+
+        // 隔離期以「實際分配日」判斷，補登過去的分配也適用（TU-03-07 §6.3）。
+        // 未分配的動物只填計畫編號、不改狀態，也算進入計畫，同樣要檢查。
+        if require_assignable_protocol
+            && current_status != AnimalStatus::InExperiment
+            && (is_assigning_to_experiment || iacuc_change.is_some())
+        {
+            let assigned_on = req
+                .experiment_date
+                .or(before.experiment_date)
+                .unwrap_or_else(crate::time::today_taiwan_naive);
+            Self::ensure_quarantine_done(&mut tx, &[id], assigned_on).await?;
         }
 
         // 本次更新後的有效狀態（SQL COALESCE($2, status) 的 Rust 對應）。

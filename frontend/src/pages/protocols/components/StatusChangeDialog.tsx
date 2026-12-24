@@ -80,8 +80,12 @@ export function StatusChangeDialog({
     (newStatus === 'APPROVED' || newStatus === 'APPROVED_WITH_CONDITIONS')
     && hasProtocolSignature === false
 
-  // 後端規定這兩種變更必填理由：否決，以及不經雙簽的結案
-  const requiresReason = newStatus === 'REJECTED' || newStatus === 'CLOSED'
+  // 後端規定必填理由：否決、不經雙簽的結案，以及補件中未經申請人重送就改回審查
+  const withdrawsRevisionRequest =
+    (currentStatus === 'PRE_REVIEW_REVISION_REQUIRED' && newStatus === 'PRE_REVIEW')
+    || (currentStatus === 'VET_REVISION_REQUIRED' && newStatus === 'VET_REVIEW')
+  const requiresReason =
+    newStatus === 'REJECTED' || newStatus === 'CLOSED' || withdrawsRevisionRequest
   const bypassesDualSignature = newStatus === 'CLOSED' && currentStatus !== 'DEFERRED'
 
   const isDisabled = !newStatus
