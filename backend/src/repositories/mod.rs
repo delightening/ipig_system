@@ -38,3 +38,25 @@ pub mod sku;
 pub mod user;
 pub mod user_preference;
 pub mod warehouse;
+
+/// 以台灣時間的日曆日（含起訖兩日）篩選 `timestamptz` 欄位，附加在既有的 `WHERE` 之後。
+///
+/// 裸日期直接跟 `timestamptz` 比時，PostgreSQL 會用 session 時區（實際上是 UTC）解讀成午夜，
+/// 台灣凌晨 0 到 8 點的資料因此落到前一天；結束日用 `<=` 比也只會含到當天的第一瞬間。
+pub fn push_taiwan_date_range(
+    qb: &mut sqlx::QueryBuilder<sqlx::Postgres>,
+    column: &'static str,
+    date_from: Option<chrono::NaiveDate>,
+    date_to: Option<chrono::NaiveDate>,
+) {
+    if let Some(from) = date_from {
+        qb.push(format!(" AND {column} >= ("));
+        qb.push_bind(from);
+        qb.push("::date::timestamp AT TIME ZONE 'Asia/Taipei')");
+    }
+    if let Some(to) = date_to {
+        qb.push(format!(" AND {column} < (("));
+        qb.push_bind(to);
+        qb.push("::date + 1)::timestamp AT TIME ZONE 'Asia/Taipei')");
+    }
+}

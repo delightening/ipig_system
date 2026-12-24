@@ -460,11 +460,14 @@ impl AuthService {
     }
 
     /// 透過 token 重設密碼
+    ///
+    /// 回傳被重設密碼的 user id：token 用過即失效，呼叫端（handler）沒有別的途徑
+    /// 得知是誰的密碼被改了，而寄「密碼變更成功通知」需要這個 id。
     pub async fn reset_password_with_token(
         pool: &PgPool,
         token: &str,
         new_password: &str,
-    ) -> Result<()> {
+    ) -> Result<Uuid> {
         let token_hash = Self::hash_token(token);
 
         // 先驗證 token（未鎖）取得 user_id；無效則直接回，避免對無效 token 做 Argon2（DoS 防護）
@@ -542,6 +545,6 @@ impl AuthService {
         .await?;
 
         tx.commit().await?;
-        Ok(())
+        Ok(token_record.user_id)
     }
 }

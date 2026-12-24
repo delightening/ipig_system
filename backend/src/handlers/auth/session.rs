@@ -105,15 +105,22 @@ pub async fn heartbeat(
 ) -> Result<Json<serde_json::Value>> {
     let ip = extract_real_ip_with_trust(&headers, &addr, state.config.trust_proxy_headers);
 
-    // F1 fix (2026-05-18): 原本錯誤地呼叫 update_activity(session_id) 但傳 user_id，
-    // SQL `WHERE id = $1` 永遠 0 rows affected → sliding session 完全失效。
-    // 改呼叫 update_activity_by_user，依 user_id 找最新 active session 更新。
-    if let Err(e) =
-        SessionManager::update_activity_by_user(&state.db, current_user.id, Some(&ip)).await
+    // 活動要記在「發出這次請求的那個 session」上。refresh token cookie 的 Path 是 `/`，
+    // heartbeat 也收得到，用它認出是哪個裝置；認不出來才退回該使用者最近的 session。
+    // 模擬登入期間坐在鍵盤前的是管理員，cookie 也是管理員的，活動記在管理員名下。
+    let session_owner = current_user.impersonated_by.unwrap_or(current_user.id);
+    let refresh_token = extract_cookie_value(&headers, "refresh_token");
+    if let Err(e) = SessionManager::record_heartbeat(
+        &state.db,
+        session_owner,
+        refresh_token.as_deref(),
+        Some(&ip),
+    )
+    .await
     {
         tracing::warn!(
             "Failed to update session activity for user {}: {}",
-            current_user.id,
+            session_owner,
             e
         );
     }
