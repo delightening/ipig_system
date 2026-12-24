@@ -42,6 +42,19 @@ pub(super) fn format_protocol_no(prefix: &str, seq: i32) -> String {
     format!("{}{:03}", prefix, seq)
 }
 
+/// 已使用的 APIG 編號：審查中的在 `iacuc_no`，核准後移到 `application_no`。
+/// 兩處都要算，否則核准後保留下來的申請編號會被下一份新申請重複使用。
+const USED_APIG_NOS_SQL: &str = "SELECT iacuc_no FROM protocols WHERE iacuc_no LIKE $1 \
+     UNION SELECT application_no FROM protocols WHERE application_no LIKE $1";
+
+/// 核准換發 PIG 編號時要保留的申請編號；不是由 APIG 換發時回 `None`。
+pub(super) fn application_no_to_keep<'a>(
+    current: Option<&'a str>,
+    new: Option<&str>,
+) -> Option<&'a str> {
+    current.filter(|no| no.starts_with("APIG-") && new.is_some_and(|n| n.starts_with("PIG-")))
+}
+
 impl ProtocolService {
     /// Pool-based wrapper：在獨立 mini-tx 內呼叫 `generate_apig_no`。
     ///
@@ -84,12 +97,10 @@ impl ProtocolService {
         let roc_year = now.year() - 1911;
 
         let apig_prefix = format!("APIG-{}", roc_year);
-        let apig_nos: Vec<String> = sqlx::query_scalar(
-            "SELECT iacuc_no FROM protocols WHERE iacuc_no LIKE $1 AND iacuc_no IS NOT NULL",
-        )
-        .bind(format!("{}%", apig_prefix))
-        .fetch_all(&mut **tx)
-        .await?;
+        let apig_nos: Vec<String> = sqlx::query_scalar(USED_APIG_NOS_SQL)
+            .bind(format!("{}%", apig_prefix))
+            .fetch_all(&mut **tx)
+            .await?;
 
         let iacuc_prefix = format!("PIG-{}", roc_year);
         let iacuc_nos: Vec<String> = sqlx::query_scalar(
@@ -144,12 +155,10 @@ impl ProtocolService {
         let iacuc_prefix = format!("PIG-{}", roc_year);
 
         // 序列化執行（tx 不可被兩個 future 同時借用）
-        let apig_nos: Vec<String> = sqlx::query_scalar(
-            "SELECT iacuc_no FROM protocols WHERE iacuc_no LIKE $1 AND iacuc_no IS NOT NULL",
-        )
-        .bind(format!("{}%", apig_prefix))
-        .fetch_all(&mut **tx)
-        .await?;
+        let apig_nos: Vec<String> = sqlx::query_scalar(USED_APIG_NOS_SQL)
+            .bind(format!("{}%", apig_prefix))
+            .fetch_all(&mut **tx)
+            .await?;
         let iacuc_nos: Vec<String> = sqlx::query_scalar(
             "SELECT iacuc_no FROM protocols WHERE iacuc_no LIKE $1 AND iacuc_no IS NOT NULL",
         )
@@ -219,7 +228,19 @@ impl ProtocolService {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_protocol_no, parse_no_sequence};
+    use super::{application_no_to_keep, format_protocol_no, parse_no_sequence};
+
+    #[test]
+    fn test_application_no_to_keep_only_when_apig_becomes_pig() {
+        let apig = Some("APIG-115005");
+        assert_eq!(application_no_to_keep(apig, Some("PIG-115003")), apig);
+        assert_eq!(application_no_to_keep(apig, apig), None);
+        assert_eq!(
+            application_no_to_keep(Some("PIG-115003"), Some("PIG-115003")),
+            None
+        );
+        assert_eq!(application_no_to_keep(None, Some("PIG-115003")), None);
+    }
 
     // --- parse_no_sequence ---
 

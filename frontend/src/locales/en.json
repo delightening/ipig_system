@@ -570,6 +570,7 @@
       "softDeleteConfirmLabel": "Confirm soft delete",
       "info": {
         "apigNo": "APIG No.",
+        "applicationNo": "Application No.: {{no}}",
         "iacucNo": "IACUC No.",
         "notIssued": "Not yet issued",
         "pi": "Principal Investigator",

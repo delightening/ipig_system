@@ -570,6 +570,7 @@
       "softDeleteConfirmLabel": "確認軟刪除",
       "info": {
         "apigNo": "APIG 編號",
+        "applicationNo": "申請編號：{{no}}",
         "iacucNo": "IACUC 編號",
         "notIssued": "尚未核發",
         "pi": "計畫主持人",
