@@ -4,7 +4,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::constants::ABSOLUTE_SESSION_TIMEOUT_MINUTES;
+use crate::constants::{ABSOLUTE_SESSION_TIMEOUT_MINUTES, REFRESH_TOKEN_REVOKED_SESSION_LIMIT};
 use crate::services::AuthService;
 use crate::Result;
 
@@ -273,34 +273,54 @@ impl SessionManager {
     /// 被砍，正在使用的 tab 即使較舊也保留。`NULLS LAST` 在 DESC 排序時把
     /// last_activity_at IS NULL 的 row 排到最後（即 ROW_NUMBER 最大），確保
     /// 從未發 heartbeat 的 session **最先被砍** (WHERE rn > $2)。
+    ///
+    /// 2026-12-25: 一併撤銷該裝置的 refresh token。`user_sessions` 只是活動紀錄，
+    /// 光把它標成結束擋不住任何人；撤銷後，那台裝置手上的 access token 到期
+    /// （預設 15 分鐘）就無法續用，必須重新登入。session 只連到登入當下那顆 token，
+    /// 輪替後的 token 要透過 `family_id` 找。沒有連結的 session（連結功能上線前
+    /// 建立的）只會標成結束。
     pub async fn end_excess_sessions(
         pool: &PgPool,
         user_id: Uuid,
         max_sessions: i64,
     ) -> Result<()> {
-        // 原子性操作：在單一 SQL 中計算超額 sessions 並關閉最不活躍的
-        // 使用 subquery 避免先 SELECT COUNT 再 UPDATE 的 TOCTOU 問題
+        // 單一 SQL：挑出超額 session、標記結束、撤銷它們的 refresh token 一次完成。
+        // 分開做的話，中途失敗會留下「標成已結束卻還能續用」的裝置。
         sqlx::query(
             r#"
-            UPDATE user_sessions
-            SET is_active = false,
-                ended_at = NOW(),
-                ended_reason = 'session_limit'
-            WHERE id IN (
-                SELECT id FROM (
-                    SELECT id, ROW_NUMBER() OVER (
-                        PARTITION BY user_id
-                        ORDER BY last_activity_at DESC NULLS LAST
-                    ) AS rn
-                    FROM user_sessions
-                    WHERE user_id = $1 AND is_active = true
-                ) ranked
-                WHERE rn > $2
+            WITH ended AS (
+                UPDATE user_sessions
+                SET is_active = false,
+                    ended_at = NOW(),
+                    ended_reason = 'session_limit'
+                WHERE id IN (
+                    SELECT id FROM (
+                        SELECT id, ROW_NUMBER() OVER (
+                            PARTITION BY user_id
+                            ORDER BY last_activity_at DESC NULLS LAST
+                        ) AS rn
+                        FROM user_sessions
+                        WHERE user_id = $1 AND is_active = true
+                    ) ranked
+                    WHERE rn > $2
+                )
+                RETURNING refresh_token_id
             )
+            UPDATE refresh_tokens
+            SET revoked_at = NOW(),
+                revoked_reason = $3
+            WHERE user_id = $1
+              AND revoked_at IS NULL
+              AND family_id IN (
+                  SELECT login_token.family_id
+                  FROM ended
+                  JOIN refresh_tokens login_token ON login_token.id = ended.refresh_token_id
+              )
             "#,
         )
         .bind(user_id)
         .bind(max_sessions)
+        .bind(REFRESH_TOKEN_REVOKED_SESSION_LIMIT)
         .execute(pool)
         .await?;
         Ok(())
