@@ -4,7 +4,7 @@ import { Label } from '@/components/ui/label'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { FileUpload } from '@/components/ui/file-upload'
+import { ProtocolFileUpload } from '../ProtocolFileUpload'
 import { Plus } from 'lucide-react'
 import type { SectionProps } from '../types'
 
@@ -121,7 +121,7 @@ export function ControlledSubstancesSection({ formData, updateWorkingContent, t,
               </div>
               <div className="space-y-2">
                 <Label className="text-sm">{t('aup.items.photos')}</Label>
-                <FileUpload
+                <ProtocolFileUpload
                   value={item.photos || []}
                   onChange={(photos) => {
                     const items = [...controlled_substances.items]

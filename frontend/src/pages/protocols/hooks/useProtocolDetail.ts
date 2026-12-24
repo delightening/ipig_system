@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import api, { signatureApi } from '@/lib/api'
+import api, { aiReviewApi, signatureApi } from '@/lib/api'
 import type {
   ProtocolResponse,
   ProtocolStatus,
@@ -14,7 +14,11 @@ import { toast } from '@/components/ui/use-toast'
 import { useAuthUser, useAuthHasPermission, useAuthIsAdmin } from '@/stores/auth'
 import { useSidebarStore } from '@/stores/sidebar'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
+import { normalizeFormVersion } from '@/lib/constants/protocolVersionManifests'
 import { allowedTransitions, REQUIRED_REVIEWERS, REVIEWABLE_STATUSES } from '../constants'
+import { defaultFormData } from '../protocol-edit/constants'
+import { mergeProtocolData } from '../protocol-edit/mergeProtocolData'
+import { validateRequiredFields } from '../protocol-edit/validation'
 import type { ProtocolVersion } from '@/types/aup'
 import { useProtocolMutations } from './useProtocolMutations'
 
@@ -212,14 +216,36 @@ export function useProtocolDetail() {
 
   // --- Handlers ---
 
+  // 送出前的內容檢查，與編輯頁的「送出審查」同一套規則
+  const findSubmitError = useCallback(async (): Promise<string | null> => {
+    if (!protocol) return null
+    const missing = validateRequiredFields(
+      mergeProtocolData(protocol, defaultFormData, t),
+      t,
+      normalizeFormVersion(protocol.source_form_version),
+    )
+    if (missing) return missing
+    try {
+      const { errors } = await aiReviewApi.validate(protocol.id)
+      return errors.length > 0 ? errors.map((e) => e.message).join('；') : null
+    } catch {
+      return null // 檢查 API 失敗不阻擋送出（與編輯頁一致）
+    }
+  }, [protocol, t])
+
   const handleSubmit = useCallback(async () => {
+    const submitError = await findSubmitError()
+    if (submitError) {
+      toast({ title: t('protocols.detail.submitIncomplete'), description: submitError, variant: 'destructive' })
+      return
+    }
     const ok = await confirm({
       title: t('protocolPages.shared.submitConfirmTitle'),
       description: t('protocols.detail.submitConfirm'),
       confirmLabel: t('protocolPages.shared.submitConfirmLabel'),
     })
     if (ok) submitMutation.mutate()
-  }, [confirm, t, submitMutation])
+  }, [confirm, t, submitMutation, findSubmitError])
 
   const handleSoftDelete = useCallback(async () => {
     const ok = await confirm({

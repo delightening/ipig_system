@@ -43,8 +43,12 @@ export function AnesthesiaSection({ formData, updateWorkingContent, t }: Props) 
       if (!surgery.surgery_description || surgery.surgery_description === '略' || surgery.surgery_description === t('common.na')) {
         updateWorkingContent('surgery', 'surgery_description', t('aup.design.templates.surgery_description'))
       }
-      if (!surgery.monitoring) {
+      if (!surgery.monitoring || surgery.monitoring === t('common.na')) {
         updateWorkingContent('surgery', 'monitoring', t('aup.design.templates.monitoring'))
+      }
+      // 先前選過「否」或免手術麻醉時填入的 N/A 要清掉，否則會被當成已填寫而通過必填檢查
+      for (const field of ['postop_expected_impact', 'postop_care', 'expected_end_point'] as const) {
+        if (surgery[field] === t('common.na')) updateWorkingContent('surgery', field, '')
       }
       updateWorkingContent('surgery', 'aseptic_techniques', [])
     } else if (value && value !== '') {

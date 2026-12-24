@@ -33,7 +33,8 @@ export function mergeProtocolData(
   t: TFunction,
 ): ProtocolFormData {
   const serverContent = protocol.working_content || {}
-  const mergedWorkingContent = deepMerge(defaultFormData.working_content, serverContent) as ProtocolWorkingContent
+  // 表單各章節會就地修改陣列元素，預設值必須複製，否則會帶到下一份計畫
+  const mergedWorkingContent = deepMerge(structuredClone(defaultFormData.working_content), serverContent) as ProtocolWorkingContent
 
   applyBasicDefaults(mergedWorkingContent, t)
   normalizeItems(mergedWorkingContent)

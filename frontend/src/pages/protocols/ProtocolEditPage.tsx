@@ -28,6 +28,7 @@ import {
 } from 'lucide-react'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { sumAnimals } from '@/lib/protocolAnimals'
 import {
   normalizeFormVersion,
   PROTOCOL_FORM_VERSIONS,
@@ -44,6 +45,7 @@ import { defaultFormData, sectionKeys } from './protocol-edit/constants'
 import { DEMO_PROTOCOL_DETAIL_P1 } from '@/lib/guest-demo/protocols'
 import { validateRequiredFields, findNextEmptyField } from './protocol-edit/validation'
 import { mergeProtocolData } from './protocol-edit/mergeProtocolData'
+import { ProtocolUploadContext } from './protocol-edit/protocolUploadContext'
 import { AddPersonnelDialog } from './protocol-edit/AddPersonnelDialog'
 import type { SdFieldMode } from './protocol-edit/SectionBasic'
 import { ApplyAmendmentPanel } from './components/ApplyAmendmentPanel'
@@ -102,7 +104,7 @@ export function ProtocolEditPage() {
     next.set('section', key)
     setSearchParams(next, { replace: false })
   }
-  const [formData, setFormData] = useState<FormData>(defaultFormData)
+  const [formData, setFormData] = useState<FormData>(() => structuredClone(defaultFormData))
   const [isAddPersonnelDialogOpen, setIsAddPersonnelDialogOpen] = useState(false)
   // 編輯中的人員列 index；null 表示新增模式
   const [editingPersonnelIndex, setEditingPersonnelIndex] = useState<number | null>(null)
@@ -274,7 +276,14 @@ export function ProtocolEditPage() {
       sdMode === 'select' ? sdUserId : sdMode === 'self' && isNew ? user?.id : undefined
     return {
       title: formData.title,
-      working_content: { ...formData.working_content, basic: basicContent },
+      working_content: {
+        ...formData.working_content,
+        basic: basicContent,
+        animals: {
+          ...formData.working_content.animals,
+          total_animals: sumAnimals(formData.working_content.animals.animals),
+        },
+      },
       start_date: formData.start_date || undefined,
       end_date: formData.end_date || undefined,
       study_director_user_id: sdSubmitId || undefined,
@@ -407,10 +416,16 @@ export function ProtocolEditPage() {
     })
   }
 
+  // 各章節直接寫 formData 的欄位（名稱、日期、附件、簽名）也要標記未儲存
+  const setFormDataFromSection: typeof setFormData = (update) => {
+    setIsDirty(true)
+    setFormData(update)
+  }
+
   const sectionProps = {
     formData,
     updateWorkingContent,
-    setFormData,
+    setFormData: setFormDataFromSection,
     t,
     isIACUCStaff: isIACUCStaff ?? false,
     isNew,
@@ -635,9 +650,11 @@ export function ProtocolEditPage() {
                 </span>
               </div>
             )}
-            <Suspense fallback={<SectionFallback />}>
-              {sectionComponents[activeSection]}
-            </Suspense>
+            <ProtocolUploadContext.Provider value={id}>
+              <Suspense fallback={<SectionFallback />}>
+                {sectionComponents[activeSection]}
+              </Suspense>
+            </ProtocolUploadContext.Provider>
           </fieldset>
         </div>
       </div>

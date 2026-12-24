@@ -215,11 +215,26 @@ fn check_animal_count(
     passed: &mut Vec<String>,
     errors: &mut Vec<ValidationIssue>,
 ) {
-    let total = content
-        .get("animals")
-        .and_then(|a| a.get("total_animals"))
-        .and_then(|v| v.as_i64())
+    // 表單只有動物清單、沒有總數欄位，既有草稿的 total_animals 一律是 0，故以清單加總為準；
+    // 清單沒有數量時才看 total_animals。
+    let animals = content.get("animals");
+    let listed: i64 = animals
+        .and_then(|a| a.get("animals"))
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|a| a.get("number").and_then(|n| n.as_i64()))
+                .sum()
+        })
         .unwrap_or(0);
+    let total = if listed > 0 {
+        listed
+    } else {
+        animals
+            .and_then(|a| a.get("total_animals"))
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+    };
     if total > 0 {
         passed.push("ANIMAL_COUNT".to_string());
     } else {
@@ -524,7 +539,14 @@ fn check_attachments(
     let has_attachments = content
         .get("attachments")
         .and_then(|a| a.as_array())
-        .map(|arr| !arr.is_empty())
+        .map(|arr| {
+            // 舊版表單只存檔名、沒有上傳檔案（file_path 為空），不算已附檔
+            arr.iter().any(|f| {
+                f.get("file_path")
+                    .and_then(|p| p.as_str())
+                    .is_some_and(|p| !p.is_empty())
+            })
+        })
         .unwrap_or(false);
 
     if has_attachments {
@@ -614,6 +636,29 @@ mod tests {
         });
         let result = validate_protocol(&content);
         assert!(result.passed.contains(&"ANIMAL_COUNT".to_string()));
+    }
+
+    #[test]
+    fn test_animal_count_sums_list_when_total_is_zero() {
+        let content = json!({
+            "animals": { "animals": [{ "number": 4 }, { "number": 2 }], "total_animals": 0 }
+        });
+        let result = validate_protocol(&content);
+        assert!(result.passed.contains(&"ANIMAL_COUNT".to_string()));
+    }
+
+    #[test]
+    fn test_attachment_without_uploaded_file_warns() {
+        let name_only = json!({ "attachments": [{ "file_name": "a.pdf", "file_path": "" }] });
+        let uploaded =
+            json!({ "attachments": [{ "file_name": "a.pdf", "file_path": "protocols/a.pdf" }] });
+        assert!(validate_protocol(&name_only)
+            .warnings
+            .iter()
+            .any(|w| w.code == "ATTACHMENTS_EMPTY"));
+        assert!(validate_protocol(&uploaded)
+            .passed
+            .contains(&"ATTACHMENTS".to_string()));
     }
 
     #[test]

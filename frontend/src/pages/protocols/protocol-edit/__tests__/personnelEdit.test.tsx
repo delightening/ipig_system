@@ -118,7 +118,13 @@ describe('SectionPersonnel 編輯入口', () => {
     const onEditPersonnel = vi.fn()
     render(
       <SectionPersonnel
-        formData={defaultFormData}
+        formData={{
+          ...defaultFormData,
+          working_content: {
+            ...defaultFormData.working_content,
+            personnel: [samplePerson, { ...samplePerson, id: 10, name: '陳小華' }],
+          },
+        }}
         updateWorkingContent={() => {}}
         setFormData={() => {}}
         t={i18n.t}
@@ -130,9 +136,15 @@ describe('SectionPersonnel 編輯入口', () => {
     )
 
     const editButtons = screen.getAllByRole('button', { name: '編輯' })
-    expect(editButtons.length).toBe(defaultFormData.working_content.personnel.length)
+    expect(editButtons.length).toBe(2)
 
     fireEvent.click(editButtons[0])
     expect(onEditPersonnel).toHaveBeenCalledWith(0)
+  })
+})
+
+describe('新計畫的預設人員', () => {
+  it('不預填任何人員，避免範例姓名與證號隨計畫送審', () => {
+    expect(defaultFormData.working_content.personnel).toEqual([])
   })
 })

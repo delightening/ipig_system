@@ -4,7 +4,7 @@
 import { useState } from 'react'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
-import { FileUpload } from '@/components/ui/file-upload'
+import { ProtocolFileUpload } from './ProtocolFileUpload'
 import { Button } from '@/components/ui/button'
 import { HandwrittenSignaturePad, type SignatureData } from '@/components/ui/handwritten-signature-pad'
 import { PenLine, Upload } from 'lucide-react'
@@ -71,7 +71,7 @@ export function SectionSignature({ formData, setFormData, t }: SectionProps) {
         {signMode === 'upload' && (
           <div className="space-y-2">
             <Label>{t('aup.signature.label')}</Label>
-            <FileUpload
+            <ProtocolFileUpload
               value={formData.working_content.signature || []}
               onChange={(signature) => {
                 setFormData((prev) => ({

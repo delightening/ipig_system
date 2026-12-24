@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { FileUpload } from '@/components/ui/file-upload'
+import { ProtocolFileUpload } from '../ProtocolFileUpload'
 import { Plus } from 'lucide-react'
 import type { SectionProps } from '../types'
 
@@ -138,7 +138,7 @@ export function HazardsSection({ formData, updateWorkingContent, t }: Props) {
                       </div>
                       <div className="space-y-2">
                         <Label className="text-sm">{t('aup.items.photos')}</Label>
-                        <FileUpload
+                        <ProtocolFileUpload
                           value={material.photos || []}
                           onChange={(photos) => {
                             const materials = [...hazards.materials]

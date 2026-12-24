@@ -560,6 +560,7 @@
       "submitConfirm": "確定要提交此計畫書進行審查嗎？",
       "submitSuccess": "計畫書已提交審查",
       "submitFailed": "提交失敗",
+      "submitIncomplete": "計畫書尚未填寫完整，無法送出",
       "statusChangeSuccess": "狀態已變更",
       "statusChangeFailed": "狀態變更失敗",
       "softDelete": "軟刪除",
@@ -1775,7 +1776,9 @@
       "subtitle": "上傳相關文件",
       "label": "附件（PDF）",
       "placeholder": "拖曳PDF檔案到此處，或點擊選擇檔案",
-      "hint": "僅支援 PDF 格式，單個檔案大小上限 20MB，最多可上傳 10 個檔案"
+      "hint": "僅支援 PDF 格式，單個檔案大小上限 20MB，最多可上傳 10 個檔案",
+      "saveDraftFirst": "請先儲存草稿，再上傳檔案",
+      "missingFile": "部分檔案只有檔名，當時沒有上傳成功。請移除後重新選擇檔案。"
     },
     "signature": {
       "title": "電子簽名",
