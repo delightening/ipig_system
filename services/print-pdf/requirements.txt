@@ -43,6 +43,8 @@ pypdf==7.3.1
 # 所以不屬於「只處理自產內容」的可豁免情形。
 # ⚠️ 13.x 要求 Python >= 3.11：Dockerfile 因此由 *-jammy（Python 3.10）換成 *-noble
 # （Python 3.12）。若把 base image 退回 jammy，pip 只能解到 12.3.0，這條會裝不起來。
+# GHSA-rr9w-vmjp-9cg9（ImageMath，非影像解碼）上游尚無修正版，暫時豁免；
+# 理由、解除條件與到期日見同目錄的 osv-scanner.toml。
 Pillow==13.0.0
 
 # --- transitive 依賴的安全性下限（2026-08-04）---
