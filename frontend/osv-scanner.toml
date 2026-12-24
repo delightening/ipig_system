@@ -7,4 +7,23 @@
 #   (3) 設 ignoreUntil 強制到期複審（不設等於永久遺忘）
 
 #
-# 目前無豁免項目。新增豁免時請務必寫明原因與到期日。
+# 新增豁免時請務必寫明原因與到期日。
+
+# GHSA-hmmp-q352-cg4j（CVE-2026-142247）koa：Host header 驗證可被繞過，使 ctx.href
+# 指向攻擊者的主機。CVSS 3.1 為 4.2，資料庫標示 LOW。影響到 3.3.0 為止的所有版本，
+# 2026-12-24 查詢時上游尚無修正版，所以無法用升版解決。
+#
+# 適用範圍：frontend/pnpm-lock.yaml 的 koa 3.2.1。唯一的來源是 devDependency
+#   monocart-reporter 2.15.1（Playwright 的 coverage reporter）。
+# 為何不適用：monocart-reporter 只有 lib/cli.js 會載入 koa，用途是 `monocart
+#   show-report`／`serve-report` 這類在本機起一個靜態伺服器看報告的指令。本專案在
+#   playwright.config.ts 把它當 reporter 用，只輸出靜態的 html 與 lcov，從不啟動
+#   那個伺服器。正式環境的前端映像是 nginx 靜態檔，不含 node_modules。
+# 殘餘風險：開發者在自己的機器上手動執行 `npx monocart show-report` 時，那個本機
+#   伺服器會帶有此弱點。它不產生重導或信件連結，也不對外服務。
+# 解除條件：koa 釋出修正版且 monocart-reporter 的相依範圍涵蓋它，或
+#   monocart-reporter 不再依賴 koa。屆時升版並刪除本條。
+[[IgnoredVulns]]
+id = "GHSA-hmmp-q352-cg4j"
+ignoreUntil = 2027-03-01
+reason = "dev-only：koa 只被 monocart-reporter 的本機報告伺服器 CLI 使用，本專案不啟動它；上游尚無修正版"
