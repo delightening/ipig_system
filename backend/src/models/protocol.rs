@@ -1,4 +1,4 @@
-﻿use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, Type};
 use utoipa::ToSchema;
@@ -89,31 +89,56 @@ impl ProtocolStatus {
         }
     }
 
-    /// 泛型 `change_status` 端點允許的狀態轉移（CSO-r2 #2）。
+    /// 按下「送審」後的狀態；目前狀態不能送審時為 `None`。
     ///
-    /// 原本對 Rejected / Suspended / Closed / Deferred / RevisionRequired / Draft /
-    /// Submitted / Resubmitted 完全沒有 from-state 驗證，導致「已核准」計畫可被單一秘書
-    /// 角色退回 review pipeline、否決、暫停、結案甚至刪除，繞過委員會核准完整性。
+    /// 送審與重送只有 `ProtocolService::submit` 一條路：它會檢查須知簽署與計畫內容，
+    /// 並保存版本快照。因此 `can_change_status_to` 刻意不含 `Submitted` / `Resubmitted`
+    /// 這兩個目標（2026-12-24 使用者裁定）。
+    pub fn submission_target(&self) -> Option<ProtocolStatus> {
+        match self {
+            ProtocolStatus::Draft => Some(ProtocolStatus::Submitted),
+            _ => self
+                .resubmission_stage()
+                .map(|_| ProtocolStatus::Resubmitted),
+        }
+    }
+
+    /// 泛型 `change_status` 端點允許的狀態轉移：完整的 from → to 白名單。
     ///
-    /// 此處對「已核准 / 終態」叢集加上 egress 白名單（僅保留合法的結案 / 暫停 / 復原 /
-    /// 達成附條件等生命週期轉移）；其餘審查工作流（非終態、非已核准）維持既有
-    /// per-target entry guard 行為，但額外禁止「直接跳至暫停 / 結案」（此二為已核准後
-    /// 生命週期狀態，不應從草稿 / 審查中等狀態直接到達）。
+    /// **這張表是「從哪裡可以到哪裡」的唯一來源。** `change_status_tx` 只負責轉移成立後的
+    /// 附加條件（重送回原關卡、審查委員人數、簽章、SD、雙簽、動物離場、理由），不再各自
+    /// 檢查來源狀態。`match` 不寫 `_`，新增狀態時編譯器會要求補上規則。
+    ///
+    /// 審查順序為「已提交 → 行政預審 → 獸醫審查 → 正式審查」，不得跳關（2026-12-24
+    /// 使用者裁定）；送審與重送不在此表，見 `submission_target`。
+    ///
+    /// 前端對應表 `frontend/src/pages/protocols/constants.ts` 的 `allowedTransitions`
+    /// 必須是本表的子集，由 `tests/protocol_transition_frontend_sync.rs` 守門。
     pub fn can_change_status_to(&self, to: ProtocolStatus) -> bool {
         use ProtocolStatus::*;
-        // 終態不可離開
-        if self.is_terminal() {
-            return false;
-        }
         match self {
-            // 已核准叢集：僅允許結案 / 暫停（暫停可再復原或結案）。
+            Draft => matches!(to, Deleted),
+            // 預審階段的駁回另限 admin 且必填理由。
+            Submitted => matches!(to, PreReview | Rejected),
+            PreReview => matches!(to, PreReviewRevisionRequired | VetReview | Rejected),
+            PreReviewRevisionRequired => matches!(to, PreReview),
+            VetReview => matches!(to, VetRevisionRequired | UnderReview),
+            VetRevisionRequired => matches!(to, VetReview),
+            UnderReview => matches!(
+                to,
+                RevisionRequired | Approved | ApprovedWithConditions | Deferred | Rejected
+            ),
+            RevisionRequired => matches!(to, Deleted),
+            // 實際只能回到要求補件的那一關，由 `resubmitted_return_stage` 收斂。
+            Resubmitted => matches!(to, PreReview | VetReview | UnderReview),
+            // 延後審議：恢復審查，或不再進行而結案（2026-12-24 使用者裁定）。
+            Deferred => matches!(to, UnderReview | Closed),
+            // 已核准叢集：不可退回審查、否決或刪除（CSO-r2 #2）。
             Approved => matches!(to, Closed | Suspended),
             ApprovedWithConditions => matches!(to, Approved | Closed | Suspended),
             Suspended => matches!(to, Approved | ApprovedWithConditions | Closed),
-            // 延後審議：恢復審查，或不再進行而結案（2026-12-24 使用者裁定）。
-            Deferred => matches!(to, UnderReview | Closed),
-            // 其餘審查工作流：維持既有 entry-guard 行為，但禁止直接跳至暫停 / 結案。
-            _ => !matches!(to, Suspended | Closed),
+            // 終態不可離開。
+            Rejected | Closed | Deleted => false,
         }
     }
 }
@@ -1057,24 +1082,117 @@ mod tests {
         }
     }
 
+    const ALL_STATUSES: [ProtocolStatus; 16] = [
+        ProtocolStatus::Draft,
+        ProtocolStatus::Submitted,
+        ProtocolStatus::PreReview,
+        ProtocolStatus::PreReviewRevisionRequired,
+        ProtocolStatus::VetReview,
+        ProtocolStatus::VetRevisionRequired,
+        ProtocolStatus::UnderReview,
+        ProtocolStatus::RevisionRequired,
+        ProtocolStatus::Resubmitted,
+        ProtocolStatus::Approved,
+        ProtocolStatus::ApprovedWithConditions,
+        ProtocolStatus::Deferred,
+        ProtocolStatus::Rejected,
+        ProtocolStatus::Suspended,
+        ProtocolStatus::Closed,
+        ProtocolStatus::Deleted,
+    ];
+
+    /// 16 × 16 全組合：每一格都要跟這張獨立抄寫的期望表一致。
+    ///
+    /// 期望表刻意不呼叫實作。改規則時兩邊都要改，這是用來擋「順手放寬一條」的摩擦力。
     #[test]
-    fn test_can_change_status_to_review_pipeline_unrestricted() {
+    fn test_can_change_status_to_exhaustive_matrix() {
         use ProtocolStatus::*;
-        // 非終態 / 非已核准的審查工作流維持既有行為（由 change_status_tx 既有 entry guard 控制）
-        assert!(Draft.can_change_status_to(Submitted));
-        assert!(Submitted.can_change_status_to(UnderReview));
-        assert!(UnderReview.can_change_status_to(Approved));
-        assert!(RevisionRequired.can_change_status_to(Resubmitted));
-        // 附條件核准可達成轉正 / 結案 / 暫停，但不可退回審查
-        assert!(ApprovedWithConditions.can_change_status_to(Approved));
-        assert!(ApprovedWithConditions.can_change_status_to(Closed));
-        assert!(ApprovedWithConditions.can_change_status_to(Suspended));
-        assert!(!ApprovedWithConditions.can_change_status_to(UnderReview));
-        // 暫停可復原（轉回 Approved / ApprovedWithConditions）或結案
-        assert!(Suspended.can_change_status_to(Approved));
-        assert!(Suspended.can_change_status_to(ApprovedWithConditions));
-        assert!(Suspended.can_change_status_to(Closed));
-        assert!(!Suspended.can_change_status_to(Draft));
+        let expected: [(ProtocolStatus, &[ProtocolStatus]); 16] = [
+            (Draft, &[Deleted]),
+            (Submitted, &[PreReview, Rejected]),
+            (PreReview, &[PreReviewRevisionRequired, VetReview, Rejected]),
+            (PreReviewRevisionRequired, &[PreReview]),
+            (VetReview, &[VetRevisionRequired, UnderReview]),
+            (VetRevisionRequired, &[VetReview]),
+            (
+                UnderReview,
+                &[
+                    RevisionRequired,
+                    Approved,
+                    ApprovedWithConditions,
+                    Deferred,
+                    Rejected,
+                ],
+            ),
+            (RevisionRequired, &[Deleted]),
+            (Resubmitted, &[PreReview, VetReview, UnderReview]),
+            (Approved, &[Closed, Suspended]),
+            (ApprovedWithConditions, &[Approved, Closed, Suspended]),
+            (Deferred, &[UnderReview, Closed]),
+            (Rejected, &[]),
+            (Suspended, &[Approved, ApprovedWithConditions, Closed]),
+            (Closed, &[]),
+            (Deleted, &[]),
+        ];
+        assert_eq!(expected.map(|(from, _)| from), ALL_STATUSES);
+
+        for (from, allowed) in expected {
+            for to in ALL_STATUSES {
+                assert_eq!(
+                    from.can_change_status_to(to),
+                    allowed.contains(&to),
+                    "{from:?} → {to:?} 與期望表不符"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_submission_target() {
+        use ProtocolStatus::*;
+        for from in ALL_STATUSES {
+            let expected = match from {
+                Draft => Some(Submitted),
+                PreReviewRevisionRequired | VetRevisionRequired | RevisionRequired => {
+                    Some(Resubmitted)
+                }
+                _ => None,
+            };
+            assert_eq!(from.submission_target(), expected, "{from:?}");
+        }
+    }
+
+    /// 從草稿出發，拿掉任一審查關卡就到不了核准：三關都不能跳過。
+    ///
+    /// 重送依 `resubmission_stage` 視為直接回到要求補件的那一關（執行期由
+    /// `resubmitted_return_stage` 強制），所以不展開 `Resubmitted` 在白名單上的三個出口。
+    #[test]
+    fn test_approval_unreachable_when_any_review_stage_is_skipped() {
+        use ProtocolStatus::*;
+        let reachable = |skipped: Option<ProtocolStatus>| {
+            let mut reached = vec![Draft];
+            let mut queue = vec![Draft];
+            while let Some(from) = queue.pop() {
+                for to in ALL_STATUSES {
+                    let allowed = from.can_change_status_to(to)
+                        || (from == Draft && from.submission_target() == Some(to))
+                        || from.resubmission_stage() == Some(to);
+                    if allowed && Some(to) != skipped && !reached.contains(&to) {
+                        reached.push(to);
+                        queue.push(to);
+                    }
+                }
+            }
+            reached
+        };
+        assert_eq!(reachable(None).len(), 15, "除已重送外都應該走得到");
+        for stage in [PreReview, VetReview, UnderReview] {
+            let reached = reachable(Some(stage));
+            assert!(
+                !reached.contains(&Approved) && !reached.contains(&ApprovedWithConditions),
+                "跳過 {stage:?} 仍可核准"
+            );
+        }
     }
 
     // gemini review：非終態 / 非已核准狀態不得直接跳至暫停 / 結案（CSO-r2 #2 收緊）。

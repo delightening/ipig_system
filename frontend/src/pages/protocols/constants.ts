@@ -21,15 +21,18 @@ export const statusColors: Record<ProtocolStatus, StatusColorVariant> = {
   DELETED: 'outline',
 }
 
+// 必須是後端 `ProtocolStatus::can_change_status_to` 的子集，
+// 由 backend/tests/protocol_transition_frontend_sync.rs 守門。
+// 送審與重送不在此表：只能由「送審」按鈕（POST /protocols/:id/submit）進行。
 export const allowedTransitions: Record<ProtocolStatus, ProtocolStatus[]> = {
-  DRAFT: ['SUBMITTED'],
-  SUBMITTED: ['PRE_REVIEW', 'VET_REVIEW'],
+  DRAFT: [],
+  SUBMITTED: ['PRE_REVIEW'],
   PRE_REVIEW: ['VET_REVIEW', 'PRE_REVIEW_REVISION_REQUIRED'],
   PRE_REVIEW_REVISION_REQUIRED: ['PRE_REVIEW'],
   VET_REVIEW: ['UNDER_REVIEW', 'VET_REVISION_REQUIRED'],
   VET_REVISION_REQUIRED: ['VET_REVIEW'],
   UNDER_REVIEW: ['REVISION_REQUIRED', 'APPROVED', 'APPROVED_WITH_CONDITIONS', 'REJECTED', 'DEFERRED'],
-  REVISION_REQUIRED: ['RESUBMITTED'],
+  REVISION_REQUIRED: [],
   // 實際只能回到要求補件的那一關，由後端回傳的 `resubmitted_return_stage` 收斂
   RESUBMITTED: ['PRE_REVIEW', 'VET_REVIEW', 'UNDER_REVIEW'],
   APPROVED: ['SUSPENDED', 'CLOSED'],

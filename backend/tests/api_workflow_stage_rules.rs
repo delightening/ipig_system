@@ -1,6 +1,7 @@
 //! 流程關卡規則（2026-12-24 盤點 A4、A5、A6、B5、B6、B7、B8）。
 //!
-//! - 補件重送只能回到要求補件的那一關。
+//! - 補件重送只能回到要求補件的那一關；送審與重送只能走送審端點。
+//! - 已提交只能進行政預審，不得跳關。
 //! - 沒有計劃負責人（SD）不得進入審查；送審後仍可由執行秘書補指派。
 //! - 變更申請的核准／否決不得繞過還沒決定的委員；無委員可決定時留下簽章與稽核。
 //! - 動物不得直接改成死亡狀態、只能分配到已核准的計畫、分配後清掉預約。
@@ -83,10 +84,11 @@ async fn protocol_status(app: &TestApp, id: Uuid) -> String {
 #[serial]
 async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
     let app = TestApp::spawn().await;
-    let (pi, _) = seed_user(&app, ROLE_PI).await;
+    let (pi, pi_email) = seed_user(&app, ROLE_PI).await;
     let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
     let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
     let staff = login(&app, &staff_email).await;
+    let pi_token = login(&app, &pi_email).await;
 
     for (from, expected, skipped) in [
         ("PRE_REVIEW_REVISION_REQUIRED", "PRE_REVIEW", "VET_REVIEW"),
@@ -94,10 +96,35 @@ async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
     ] {
         let (id, _) = seed_protocol(&app, from, pi, Some(sd)).await;
         let url = format!("/api/v1/protocols/{id}/status");
+        let content = json!({"basic": {"study_title": "補件測試", "project_type": ["1"]}});
+        sqlx::query("UPDATE protocols SET working_content = $2 WHERE id = $1")
+            .bind(id)
+            .bind(&content)
+            .execute(&app.db_pool)
+            .await
+            .expect("set content");
+
         let res = app
             .auth_post(&url, &json!({"to_status": "RESUBMITTED"}), &staff)
             .await;
-        assert!(res.status().is_success(), "{from} 應可重送");
+        assert!(res.status().is_client_error(), "不得從狀態選單重送");
+        assert_eq!(protocol_status(&app, id).await, from);
+
+        let submit_url = format!("/api/v1/protocols/{id}/submit");
+        let res = app.auth_post(&submit_url, &json!({}), &pi_token).await;
+        assert!(
+            res.status().is_success(),
+            "{from} 應可重送，實得 {}",
+            res.status()
+        );
+        let snapshot: Value = sqlx::query_scalar(
+            "SELECT content_snapshot FROM protocol_versions WHERE protocol_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("重送必須保存版本快照");
+        assert_eq!(snapshot, content);
 
         let detail: Value = app
             .auth_get(&format!("/api/v1/protocols/{id}"), &staff)
@@ -128,6 +155,38 @@ async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
     }
 }
 
+/// 送審端點以外的捷徑都要擋下，且狀態與版本快照不變。
+#[tokio::test]
+#[serial]
+async fn submission_and_review_stages_cannot_be_skipped() {
+    let app = TestApp::spawn().await;
+    let admin = app.login_as_admin().await;
+    let (pi, _) = seed_user(&app, ROLE_PI).await;
+    let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
+
+    for (from, to) in [
+        ("DRAFT", "SUBMITTED"),
+        ("DRAFT", "RESUBMITTED"),
+        ("REVISION_REQUIRED", "RESUBMITTED"),
+        ("SUBMITTED", "VET_REVIEW"),
+        ("SUBMITTED", "UNDER_REVIEW"),
+        ("PRE_REVIEW", "UNDER_REVIEW"),
+        ("UNDER_REVIEW", "DRAFT"),
+    ] {
+        let (id, _) = seed_protocol(&app, from, pi, Some(sd)).await;
+        let body = json!({"to_status": to, "reviewer_ids": [pi, sd], "remark": "捷徑"});
+        let res = app
+            .auth_post(&format!("/api/v1/protocols/{id}/status"), &body, &admin)
+            .await;
+        assert!(
+            res.status().is_client_error(),
+            "{from} → {to} 應被拒絕，實得 {}",
+            res.status()
+        );
+        assert_eq!(protocol_status(&app, id).await, from);
+    }
+}
+
 #[tokio::test]
 #[serial]
 async fn review_requires_study_director_and_staff_can_assign_one_after_submission() {
@@ -142,9 +201,9 @@ async fn review_requires_study_director_and_staff_can_assign_one_after_submissio
     let status_url = format!("/api/v1/protocols/{id}/status");
     let url = format!("/api/v1/protocols/{id}");
 
-    let vet_review = json!({"to_status": "VET_REVIEW"});
-    let res = app.auth_post(&status_url, &vet_review, &staff).await;
-    assert!(res.status().is_client_error(), "沒有 SD 不得進入獸醫審查");
+    let pre_review = json!({"to_status": "PRE_REVIEW"});
+    let res = app.auth_post(&status_url, &pre_review, &staff).await;
+    assert!(res.status().is_client_error(), "沒有 SD 不得進入行政預審");
     assert_eq!(protocol_status(&app, id).await, "SUBMITTED");
 
     let res = app
@@ -170,8 +229,8 @@ async fn review_requires_study_director_and_staff_can_assign_one_after_submissio
         .await;
     assert!(res.status().is_client_error(), "例外只適用首次指派");
 
-    let res = app.auth_post(&status_url, &vet_review, &staff).await;
-    assert!(res.status().is_success(), "指派後應可進入獸醫審查");
+    let res = app.auth_post(&status_url, &pre_review, &staff).await;
+    assert!(res.status().is_success(), "指派後應可進入行政預審");
 }
 
 async fn seed_amendment(app: &TestApp, protocol_id: Uuid, by: Uuid) -> Uuid {
