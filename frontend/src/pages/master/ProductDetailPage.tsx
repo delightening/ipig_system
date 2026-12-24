@@ -395,14 +395,14 @@ export function ProductDetailPage() {
               <InfoRow
                 label={t('erpMaster.products.safetyStock')}
                 value={product.safety_stock
-                  ? `${formatNumber(product.safety_stock, 0)} ${formatUom(product.base_uom)}`
+                  ? `${formatNumber(product.safety_stock, 0)} ${formatUom(product.safety_stock_uom || product.base_uom)}`
                   : t('erpMaster.productDetail.notSet')
                 }
               />
               <InfoRow
                 label={t('erpMaster.productDetail.reorderPoint')}
                 value={product.reorder_point
-                  ? `${formatNumber(product.reorder_point, 0)} ${formatUom(product.base_uom)}`
+                  ? `${formatNumber(product.reorder_point, 0)} ${formatUom(product.reorder_point_uom || product.base_uom)}`
                   : t('erpMaster.productDetail.notSet')
                 }
               />

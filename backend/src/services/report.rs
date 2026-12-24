@@ -4,7 +4,9 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::{
-    repositories::{accounting::PRODUCT_AVG_COST_SQL, push_taiwan_date_range},
+    repositories::{
+        accounting::PRODUCT_AVG_COST_SQL, product::THRESHOLDS_IN_BASE_SQL, push_taiwan_date_range,
+    },
     Result,
 };
 
@@ -225,8 +227,7 @@ impl ReportService {
                 COALESCE(i.qty_on_hand, 0) as qty_on_hand,
                 pac.avg_cost,
                 COALESCE(i.qty_on_hand, 0) * COALESCE(pac.avg_cost, 0) as total_value,
-                p.safety_stock,
-                p.reorder_point
+                {THRESHOLDS_IN_BASE_SQL}
             FROM warehouses w
             CROSS JOIN products p
             LEFT JOIN inventory i ON w.id = i.warehouse_id AND p.id = i.product_id

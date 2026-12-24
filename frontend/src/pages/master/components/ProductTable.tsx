@@ -325,7 +325,7 @@ function ProductRow({
           <span>
             {formatNumber(product.safety_stock, 0)}
             <span className="text-muted-foreground text-xs ml-1">
-              {formatUom(product.base_uom)}
+              {formatUom(product.safety_stock_uom || product.base_uom)}
             </span>
           </span>
         ) : (
@@ -463,7 +463,7 @@ function ProductCard({
         {product.safety_stock ? (
           <span>
             {t('erpMaster.products.table.safetyStockLabel')}
-            <span className="text-foreground tabular-nums">{formatNumber(product.safety_stock, 0)} {uom}</span>
+            <span className="text-foreground tabular-nums">{formatNumber(product.safety_stock, 0)} {formatUom(product.safety_stock_uom || product.base_uom)}</span>
           </span>
         ) : null}
         {product.track_batch && <Badge variant="secondary" className="text-[10px] px-1.5">{t('erpMaster.products.table.batchNo')}</Badge>}

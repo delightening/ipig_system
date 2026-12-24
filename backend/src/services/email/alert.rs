@@ -101,7 +101,7 @@ impl EmailService {
         </div>
         <div class="content">
             <p>親愛的 <strong>{display_name}</strong>，您好！</p>
-            <p>以下 <strong>{alert_count}</strong> 項品項庫存已低於安全庫存，請安排補貨。</p>
+            <p>以下 <strong>{alert_count}</strong> 項品項的全公司庫存已低於安全庫存或補貨點，請安排補貨。</p>
             {alerts_html}
             <center><a href="{inventory_url}" class="button">登入系統處理</a></center>
         </div>
