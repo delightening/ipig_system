@@ -424,7 +424,7 @@ async fn category_summary_uses_the_posted_cost_and_the_sku_category() {
     .fetch_one(&f.pool)
     .await
     .expect("free category code");
-    let name = format!("成本測試類別 {}", f.product.simple());
+    let name = format!("成本測試類別 {code}");
     sqlx::query("INSERT INTO sku_categories (code, name) VALUES ($1, $2)")
         .bind(&code)
         .bind(&name)
