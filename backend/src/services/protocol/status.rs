@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::history::{activity_type_for_status, event_type_for};
+use super::numbering::application_no_to_keep;
 use super::ProtocolService;
 use crate::{
     middleware::ActorContext,
@@ -17,6 +20,9 @@ use crate::{
     AppError, Result,
 };
 use validator::Validate;
+
+/// 每份計畫送正式審查時須指派的審查委員人數。
+const REQUIRED_REVIEWERS: usize = 3;
 
 impl ProtocolService {
     /// Transaction 版本：在既有 transaction 內變更計畫狀態（R26-8 Phase 2 核心）
@@ -134,15 +140,26 @@ impl ProtocolService {
             //
             // 若日後有人回報「以前結得了現在結不了」，正確的回答是「請先完成補登」，
             // 不是放寬這道 gate。要改變這個行為需要使用者重新裁定回溯範圍。
-            let closure_ready = super::closure::dual_signature_ready(
-                tx,
-                protocol.id,
-                protocol.pi_user_id,
-                protocol.study_director_user_id,
-                protocol.close_pi_signature_id,
-                protocol.close_sd_signature_id,
-            )
-            .await?;
+            // 延後審議的計畫從未核准，沒有試驗要具結完成，故不適用雙簽，改為必填理由
+            //（2026-12-24 使用者裁定）。`close_own` 的人已在上面被擋下，走到這裡的
+            // 一定持有完整 change_status 權限。
+            let closing_deferred = protocol.status == ProtocolStatus::Deferred;
+            if closing_deferred && req.remark.as_deref().unwrap_or("").trim().is_empty() {
+                return Err(AppError::Validation(
+                    "延後審議的計畫結案必須填寫理由".to_string(),
+                ));
+            }
+
+            let closure_ready = closing_deferred
+                || super::closure::dual_signature_ready(
+                    tx,
+                    protocol.id,
+                    protocol.pi_user_id,
+                    protocol.study_director_user_id,
+                    protocol.close_pi_signature_id,
+                    protocol.close_sd_signature_id,
+                )
+                .await?;
 
             if !closure_ready {
                 // admin 旁路（裁定 3 / 設計文件 §5.5）。
@@ -253,16 +270,17 @@ impl ProtocolService {
             ));
         }
 
-        // 驗證 UNDER_REVIEW 狀態必須提供 2-3 位審查委員
+        // 驗證 UNDER_REVIEW 狀態必須提供三位審查委員
         if req.to_status == ProtocolStatus::UnderReview {
-            // 檢查上一個狀態（從預審、獸醫審查或提交/重送進入）
+            // 檢查上一個狀態（從預審、獸醫審查、提交/重送或延後審議進入）
             if protocol.status != ProtocolStatus::VetReview
                 && protocol.status != ProtocolStatus::Resubmitted
                 && protocol.status != ProtocolStatus::PreReview
                 && protocol.status != ProtocolStatus::Submitted
+                && protocol.status != ProtocolStatus::Deferred
             {
                 return Err(AppError::BusinessRule(
-                    "必須從提交、預審、獸醫審查或重送狀態進入正式審查".to_string(),
+                    "必須從提交、預審、獸醫審查、重送或延後審議狀態進入正式審查".to_string(),
                 ));
             }
 
@@ -271,31 +289,55 @@ impl ProtocolService {
                 .as_ref()
                 .ok_or_else(|| AppError::Validation("必須選擇審查委員".to_string()))?;
 
-            if reviewer_ids.len() < 2 || reviewer_ids.len() > 3 {
-                return Err(AppError::Validation("必須選擇 2-3 位審查委員".to_string()));
+            // 一律三位，與 SOP 一致（2026-12-24 使用者裁定）；同一人重複填寫不算數。
+            let distinct: HashSet<&Uuid> = reviewer_ids.iter().collect();
+            if reviewer_ids.len() != REQUIRED_REVIEWERS || distinct.len() != REQUIRED_REVIEWERS {
+                return Err(AppError::Validation(format!(
+                    "必須選擇 {REQUIRED_REVIEWERS} 位不同的審查委員"
+                )));
             }
         }
 
-        // 驗證 PRE_REVIEW 狀態必須從 SUBMITTED、RESUBMITTED 或 PRE_REVIEW_REVISION_REQUIRED 進入
-        if req.to_status == ProtocolStatus::PreReview {
-            if protocol.status != ProtocolStatus::Submitted
-                && protocol.status != ProtocolStatus::Resubmitted
-                && protocol.status != ProtocolStatus::PreReviewRevisionRequired
-            {
-                return Err(AppError::BusinessRule(
-                    "必須從已送審或行政補件狀態進入行政預審".to_string(),
-                ));
+        // 補件重送後回到要求補件的那一關（2026-12-24 使用者裁定）：行政要求的補件由行政複核、
+        // 獸醫要求的由獸醫複核，不得略過。查不到來源的舊資料不限制。
+        if protocol.status == ProtocolStatus::Resubmitted
+            && matches!(
+                req.to_status,
+                ProtocolStatus::PreReview | ProtocolStatus::VetReview | ProtocolStatus::UnderReview
+            )
+        {
+            if let Some(stage) = Self::resubmitted_return_stage(&mut **tx, id).await? {
+                if req.to_status != stage {
+                    return Err(AppError::BusinessRule(format!(
+                        "此計畫是依「{0}」階段的要求補件，須先回到「{0}」",
+                        stage.display_name()
+                    )));
+                }
             }
+        }
 
-            // 只有從 SUBMITTED 進入時才需檢查已指派 SD（計劃負責人，內部試驗工作人員）。
-            // 取代原「須有 ≥1 CO_EDITOR」規則（CO_EDITOR 角色已拆除，SD 為其內部負責人後繼）。
-            if protocol.status == ProtocolStatus::Submitted
-                && protocol.study_director_user_id.is_none()
-            {
-                return Err(AppError::BusinessRule(
-                    "進入行政預審前必須指派計劃負責人（Study Director）".to_string(),
-                ));
-            }
+        // 計劃負責人（SD）是結案雙簽的其中一方，進入任何審查關卡前都要指派。只檢查
+        // 「已送審 → 行政預審」的話，從已送審直接送獸醫審查就會繞過。
+        // 未指派者隨時可由執行秘書補指派（見 `update` 的首次指派例外），不會因此卡住。
+        if matches!(
+            req.to_status,
+            ProtocolStatus::PreReview | ProtocolStatus::VetReview | ProtocolStatus::UnderReview
+        ) && protocol.study_director_user_id.is_none()
+        {
+            return Err(AppError::BusinessRule(
+                "進入審查前必須指派計劃負責人（Study Director）".to_string(),
+            ));
+        }
+
+        // 驗證 PRE_REVIEW 狀態必須從 SUBMITTED、RESUBMITTED 或 PRE_REVIEW_REVISION_REQUIRED 進入
+        if req.to_status == ProtocolStatus::PreReview
+            && protocol.status != ProtocolStatus::Submitted
+            && protocol.status != ProtocolStatus::Resubmitted
+            && protocol.status != ProtocolStatus::PreReviewRevisionRequired
+        {
+            return Err(AppError::BusinessRule(
+                "必須從已送審或行政補件狀態進入行政預審".to_string(),
+            ));
         }
 
         // 驗證 PRE_REVIEW_REVISION_REQUIRED 狀態必須從 PRE_REVIEW 進入
@@ -478,12 +520,18 @@ impl ProtocolService {
             protocol.iacuc_no.clone()
         };
 
+        // 核准換發 PIG 編號時，把原本的 APIG 編號留在 application_no
+        //（2026-12-24 使用者裁定：保留申請編號、核准號另編）。
+        let kept_application_no =
+            application_no_to_keep(protocol.iacuc_no.as_deref(), new_iacuc_no.as_deref());
+
         // 更新計畫狀態
         let updated = sqlx::query_as::<_, Protocol>(
             r#"
             UPDATE protocols SET
                 status = $2,
                 iacuc_no = $3,
+                application_no = COALESCE(application_no, $4),
                 updated_at = NOW()
             WHERE id = $1
             RETURNING *
@@ -492,6 +540,7 @@ impl ProtocolService {
         .bind(id)
         .bind(req.to_status)
         .bind(&new_iacuc_no)
+        .bind(kept_application_no)
         .fetch_one(&mut **tx)
         .await?;
 
@@ -891,6 +940,36 @@ impl ProtocolService {
         tx.commit().await?;
 
         Ok(after)
+    }
+
+    /// 已重送的計畫應回到哪一關：由最近一次重送時的來源狀態推得。
+    /// 查不到來源（例如匯入的舊資料）時為 `None`，呼叫端不應限制。
+    pub(super) async fn resubmitted_return_stage<'e, E>(
+        executor: E,
+        id: Uuid,
+    ) -> Result<Option<ProtocolStatus>>
+    where
+        E: sqlx::Executor<'e, Database = Postgres>,
+    {
+        let from: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT from_value FROM protocol_activities \
+             WHERE protocol_id = $1 AND to_value = $2 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(id)
+        .bind(ProtocolStatus::Resubmitted.as_str())
+        .fetch_optional(executor)
+        .await?;
+        Ok(from.flatten().and_then(|from| {
+            [
+                ProtocolStatus::PreReviewRevisionRequired,
+                ProtocolStatus::VetRevisionRequired,
+                ProtocolStatus::RevisionRequired,
+            ]
+            .into_iter()
+            .find(|s| s.as_str() == from)
+            .and_then(|s| s.resubmission_stage())
+        }))
     }
 
     /// 變更狀態

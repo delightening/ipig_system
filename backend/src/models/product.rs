@@ -19,21 +19,6 @@ pub enum ProductStatus {
     Discontinued,
 }
 
-/// 保存條件
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub enum StorageCondition {
-    #[serde(rename = "RT")]
-    RoomTemperature, // 常溫 15-25°C
-    #[serde(rename = "RF")]
-    Refrigerated, // 冷藏 2-8°C
-    #[serde(rename = "FZ")]
-    Frozen, // 冷凍 -20°C 以下
-    #[serde(rename = "DK")]
-    Dark, // 避光
-    #[serde(rename = "DY")]
-    Dry, // 乾燥
-}
-
 // 產品主檔，無敏感欄位（SKU / 規格 / 庫存設定皆稽核項目）
 impl crate::models::audit_diff::AuditRedact for Product {}
 
@@ -218,25 +203,6 @@ pub struct ProductWithUom {
     pub subcategory_name: Option<String>,
 }
 
-/// 產品列表回應（含類別名稱）
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct ProductListItem {
-    pub id: Uuid,
-    pub sku: String,
-    pub name: String,
-    pub spec: Option<String>,
-    pub category_code: Option<String>,
-    pub category_name: Option<String>,
-    pub subcategory_code: Option<String>,
-    pub subcategory_name: Option<String>,
-    pub base_uom: String,
-    pub safety_stock: Option<Decimal>,
-    pub track_batch: bool,
-    pub track_expiry: bool,
-    pub status: String,
-    pub is_active: bool,
-}
-
 #[derive(Debug, Deserialize, Validate, ToSchema)]
 pub struct CreateCategoryRequest {
     #[validate(length(min = 1, max = 50, message = "Code must be 1-50 characters"))]
@@ -246,41 +212,10 @@ pub struct CreateCategoryRequest {
     pub parent_id: Option<Uuid>,
 }
 
-/// 重複產品檢查請求
-#[derive(Debug, Deserialize)]
-pub struct CheckDuplicateRequest {
-    pub name: String,
-    pub spec: String,
-    pub category_code: String,
-    pub subcategory_code: String,
-}
-
-/// 重複產品檢查回應
-#[derive(Debug, Serialize)]
-pub struct CheckDuplicateResponse {
-    pub is_duplicate: bool,
-    pub similar_products: Vec<SimilarProduct>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SimilarProduct {
-    pub id: Uuid,
-    pub sku: String,
-    pub name: String,
-    pub spec: Option<String>,
-    pub similarity: f64,
-}
-
 /// 產品狀態變更請求
 #[derive(Debug, Deserialize)]
 pub struct ChangeProductStatusRequest {
     pub status: String,
-}
-
-/// 產品圖片上傳回應
-#[derive(Debug, Serialize)]
-pub struct ProductImageUploadResponse {
-    pub image_url: String,
 }
 
 /// 產品匯入 CSV 列

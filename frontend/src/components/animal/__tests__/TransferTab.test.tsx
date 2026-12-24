@@ -165,16 +165,19 @@ describe('TransferTab 動作閘', () => {
         expect(card()).toHaveAttribute('data-can-vet-evaluate', 'false')
     })
 
-    // ── 核准：後端是 check_transfer_signing_authority（VET 或兩造 PI），非權限碼 ──
-    it('VET 角色在 plan_assigned 時看得到核准', async () => {
-        roles = ['VET']
+    // ── 核准：後端是 check_transfer_signing_authority（限兩造 PI），非權限碼 ──
+    it.each([
+        ['PI', 'true'],
+        ['VET', 'false'],
+    ])('%s 角色在 plan_assigned 時 canApprove 為 %s', async (role, expected) => {
+        roles = [role]
         transfers = [{ id: 't-1', status: 'plan_assigned' }]
         await renderTab()
-        expect(card()).toHaveAttribute('data-can-approve', 'true')
+        expect(card()).toHaveAttribute('data-can-approve', expected)
     })
 
     // 協調權 ≠ 簽署權責：執秘推得動流程，但簽不了名。
-    it('只持協調權（非 VET / 非 PI）者不得核准', async () => {
+    it('只持協調權（非 PI）者不得核准', async () => {
         granted.add(PERMISSIONS.ANIMAL_TRANSFER_MANAGE)
         transfers = [{ id: 't-1', status: 'plan_assigned' }]
         await renderTab()

@@ -7,7 +7,9 @@ import type {
   RecordAmendmentDecisionRequest,
   ClassifyAmendmentRequest,
   ChangeAmendmentStatusRequest,
+  ApplyAmendmentRequest,
 } from '@/types/amendment'
+import type { ProtocolVersion } from '@/types/aup'
 
 /**
  * 計畫變更申請（Amendment）API。對齊後端 backend/src/routes/protocol.rs 的 `/amendments/*`。
@@ -30,4 +32,7 @@ export const amendmentApi = {
     api.post<Amendment>(`${base(id)}/start-review`),
   changeStatus: (id: string, data: ChangeAmendmentStatusRequest) =>
     api.post<Amendment>(`${base(id)}/status`, data),
+  /** 執行秘書把已核准的變更套用到計畫書，存成新版本；之後才能標記生效 */
+  apply: (id: string, data: ApplyAmendmentRequest) =>
+    api.post<ProtocolVersion>(`${base(id)}/apply`, data),
 }

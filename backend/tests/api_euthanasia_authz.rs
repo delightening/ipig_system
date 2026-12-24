@@ -772,3 +772,350 @@ async fn appeal_rejected_when_delegation_revoked() {
             .expect("count appeals");
     assert_eq!(appeal_count, 0, "被擋下時不得留下任何暫緩申請紀錄");
 }
+
+// ── 流程補完：依動物列單、待辦、撤回、無主席暫緩 ─────────────────
+
+/// 種一筆**沒有指定裁決者**的暫緩申請（申請當下找不到在職主席的情況）。
+async fn seed_unassigned_appeal(app: &TestApp, order_id: Uuid, pi_user_id: Uuid) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO euthanasia_appeals (id, order_id, pi_user_id, reason, chair_user_id)
+           VALUES ($1, $2, $3, 'unassigned appeal', NULL)"#,
+    )
+    .bind(id)
+    .bind(order_id)
+    .bind(pi_user_id)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert unassigned appeal");
+    id
+}
+
+async fn order_status(app: &TestApp, order_id: Uuid) -> String {
+    sqlx::query_scalar("SELECT status::text FROM euthanasia_orders WHERE id = $1")
+        .bind(order_id)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("fetch order status")
+}
+
+/// GET by-animal 回來的第一張單的 `actions`。
+async fn first_order_actions(app: &TestApp, animal_id: Uuid, token: &str) -> serde_json::Value {
+    let res = app
+        .auth_get(
+            &format!("/api/v1/euthanasia/orders/by-animal/{animal_id}"),
+            token,
+        )
+        .await;
+    assert!(
+        res.status().is_success(),
+        "by-animal 應成功，實得 {}",
+        res.status()
+    );
+    let body: serde_json::Value = res.json().await.expect("parse by-animal body");
+    body[0]["actions"].clone()
+}
+
+#[tokio::test]
+#[serial]
+async fn orders_by_animal_reports_actions_per_viewer() {
+    let app = TestApp::spawn().await;
+    let (pi_id, pi_email) = seed_login_user(&app, "pi-list", "PI").await;
+    let (vet_id, vet_email) = seed_login_user(&app, "vet-list", "VET").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    seed_order(&app, animal_id, vet_id, pi_id, "pending_pi").await;
+
+    let pi_token = app.login(&pi_email, PASSWORD).await.expect("pi login");
+    let pi_actions = first_order_actions(&app, animal_id, &pi_token).await;
+    assert_eq!(
+        pi_actions["can_respond"], true,
+        "PI 應可回應 pending_pi 的單"
+    );
+    assert_eq!(pi_actions["can_withdraw"], false, "PI 不能替獸醫撤單");
+    assert_eq!(pi_actions["can_execute"], false);
+
+    let vet_token = app.login(&vet_email, PASSWORD).await.expect("vet login");
+    let vet_actions = first_order_actions(&app, animal_id, &vet_token).await;
+    assert_eq!(
+        vet_actions["can_withdraw"], true,
+        "開單獸醫應可撤回 pending_pi 的單"
+    );
+    assert_eq!(vet_actions["can_respond"], false, "獸醫不是 PI");
+    assert_eq!(vet_actions["can_execute"], false, "PI 尚未同意，不能執行");
+}
+
+#[tokio::test]
+#[serial]
+async fn orders_by_animal_hidden_from_unrelated_user() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-hidden", "PI").await;
+    let (vet_id, _) = seed_login_user(&app, "vet-hidden", "VET").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    seed_order(&app, animal_id, vet_id, pi_id, "pending_pi").await;
+
+    // 另一位與這張單無關的 PI：不是單據 PI、不是代理人、沒有仲裁或執行權
+    let (_other, other_email) = seed_login_user(&app, "pi-other", "PI").await;
+    let token = app
+        .login(&other_email, PASSWORD)
+        .await
+        .expect("other login");
+
+    let res = app
+        .auth_get(
+            &format!("/api/v1/euthanasia/orders/by-animal/{animal_id}"),
+            &token,
+        )
+        .await;
+    assert!(res.status().is_success());
+    let body: serde_json::Value = res.json().await.expect("parse body");
+    assert_eq!(
+        body.as_array().map(Vec::len),
+        Some(0),
+        "無關使用者不應看到別人的安樂死單"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn todo_lists_only_orders_the_viewer_can_act_on() {
+    let app = TestApp::spawn().await;
+    let (pi_id, pi_email) = seed_login_user(&app, "pi-todo", "PI").await;
+    let (vet_id, vet_email) = seed_login_user(&app, "vet-todo", "VET").await;
+    let animal_a = seed_protocol_and_animal(&app, pi_id).await;
+    let animal_b = seed_protocol_and_animal(&app, pi_id).await;
+    let pending = seed_order(&app, animal_a, vet_id, pi_id, "pending_pi").await;
+    let approved = seed_order(&app, animal_b, vet_id, pi_id, "approved").await;
+
+    let ids = |body: &serde_json::Value| -> Vec<String> {
+        body.as_array()
+            .expect("todo should be an array")
+            .iter()
+            .map(|o| o["id"].as_str().expect("order id").to_string())
+            .collect()
+    };
+
+    let pi_token = app.login(&pi_email, PASSWORD).await.expect("pi login");
+    let pi_body: serde_json::Value = app
+        .auth_get("/api/v1/euthanasia/orders/todo", &pi_token)
+        .await
+        .json()
+        .await
+        .expect("parse pi todo");
+    let pi_ids = ids(&pi_body);
+    assert!(
+        pi_ids.contains(&pending.to_string()),
+        "PI 待辦應含待回應的單"
+    );
+    assert!(
+        !pi_ids.contains(&approved.to_string()),
+        "已同意的單輪到執行者，不在 PI 待辦"
+    );
+
+    let vet_token = app.login(&vet_email, PASSWORD).await.expect("vet login");
+    let vet_body: serde_json::Value = app
+        .auth_get("/api/v1/euthanasia/orders/todo", &vet_token)
+        .await
+        .json()
+        .await
+        .expect("parse vet todo");
+    let vet_ids = ids(&vet_body);
+    assert!(
+        vet_ids.contains(&approved.to_string()),
+        "獸醫待辦應含可執行的單"
+    );
+    assert!(
+        vet_ids.contains(&pending.to_string()),
+        "開單獸醫對 pending_pi 的單有撤回動作，也列入待辦"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn withdraw_by_ordering_vet_cancels_order_and_records_reason() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-wd", "PI").await;
+    let (vet_id, vet_email) = seed_login_user(&app, "vet-wd", "VET").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    let order_id = seed_order(&app, animal_id, vet_id, pi_id, "pending_pi").await;
+    let token = app.login(&vet_email, PASSWORD).await.expect("vet login");
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/orders/{order_id}/withdraw"),
+            &serde_json::json!({ "reason": "animal recovered" }),
+            &token,
+        )
+        .await;
+    assert!(
+        res.status().is_success(),
+        "開單獸醫應可撤回，實得 {}",
+        res.status()
+    );
+    assert_eq!(order_status(&app, order_id).await, "cancelled");
+
+    let reason: Option<String> = sqlx::query_scalar(
+        "SELECT reason FROM change_reasons \
+         WHERE entity_type = 'euthanasia_order' AND entity_id = $1 AND change_type = 'WITHDRAW'",
+    )
+    .bind(order_id.to_string())
+    .fetch_optional(&app.db_pool)
+    .await
+    .expect("fetch change reason");
+    assert_eq!(
+        reason.as_deref(),
+        Some("animal recovered"),
+        "撤回理由應落地"
+    );
+
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_activity_logs \
+         WHERE event_type = 'EuthanasiaOrderWithdrawn' AND entity_id = $1",
+    )
+    .bind(order_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("count withdraw audit");
+    assert_eq!(audits, 1, "撤回應留下一筆 audit");
+}
+
+#[tokio::test]
+#[serial]
+async fn withdraw_rejected_for_other_vet_and_after_pi_responded() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-wd2", "PI").await;
+    let (vet_id, vet_email) = seed_login_user(&app, "vet-wd2", "VET").await;
+    let (_other_vet, other_email) = seed_login_user(&app, "vet-wd2-other", "VET").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    let pending = seed_order(&app, animal_id, vet_id, pi_id, "pending_pi").await;
+    let body = serde_json::json!({ "reason": "should not work" });
+
+    // 別的獸醫：不是開單人 → 404（不洩漏單據存在與否）
+    let other_token = app
+        .login(&other_email, PASSWORD)
+        .await
+        .expect("other vet login");
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/orders/{pending}/withdraw"),
+            &body,
+            &other_token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 404, "非開單獸醫不可撤回");
+    assert_eq!(order_status(&app, pending).await, "pending_pi");
+
+    // PI 已同意之後：開單獸醫本人也不能再撤回
+    let animal_b = seed_protocol_and_animal(&app, pi_id).await;
+    let approved = seed_order(&app, animal_b, vet_id, pi_id, "approved").await;
+    let vet_token = app.login(&vet_email, PASSWORD).await.expect("vet login");
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/orders/{approved}/withdraw"),
+            &body,
+            &vet_token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 400, "PI 回應後不可撤回");
+    assert_eq!(order_status(&app, approved).await, "approved");
+}
+
+/// 申請暫緩當下沒有主席 → 暫緩申請沒有指定裁決者、單據停在 `appealed`。
+/// 修正前這種單沒有任何人能裁決；現在由持仲裁權的人接手，並留下裁決者紀錄。
+#[tokio::test]
+#[serial]
+async fn unassigned_appeal_can_be_decided_by_arbitrator() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-unassigned", "PI").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    let order_id = seed_order(&app, animal_id, pi_id, pi_id, "appealed").await;
+    let appeal_id = seed_unassigned_appeal(&app, order_id, pi_id).await;
+    let (chair_id, chair_email) = seed_login_user(&app, "chair-late", "IACUC_CHAIR").await;
+    let token = app
+        .login(&chair_email, PASSWORD)
+        .await
+        .expect("chair login");
+
+    let actions = first_order_actions(&app, animal_id, &token).await;
+    assert_eq!(
+        actions["can_decide"], true,
+        "沒有指定裁決者的暫緩申請，持仲裁權者應可裁決"
+    );
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/appeals/{appeal_id}/decide"),
+            &serde_json::json!({ "decision": "approve_appeal", "password": PASSWORD }),
+            &token,
+        )
+        .await;
+    assert!(
+        res.status().is_success(),
+        "持仲裁權者應可接手無主的暫緩申請，實得 {}",
+        res.status()
+    );
+    assert_eq!(order_status(&app, order_id).await, "cancelled");
+
+    let decided_by: Option<Uuid> =
+        sqlx::query_scalar("SELECT chair_user_id FROM euthanasia_appeals WHERE id = $1")
+            .bind(appeal_id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("fetch chair_user_id");
+    assert_eq!(decided_by, Some(chair_id), "接手裁決的人應被記為裁決者");
+}
+
+/// 已指定裁決者的暫緩申請仍只認被指定的人（既有行為，不因本次放寬而改變）。
+#[tokio::test]
+#[serial]
+async fn assigned_appeal_still_bound_to_assigned_chair() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-bound", "PI").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    let order_id = seed_order(&app, animal_id, pi_id, pi_id, "chair_arbitration").await;
+    let (assigned_chair, _) = seed_login_user(&app, "chair-assigned", "IACUC_CHAIR").await;
+    let appeal_id = seed_appeal(&app, order_id, pi_id, assigned_chair).await;
+    let (_other_chair, other_email) = seed_login_user(&app, "chair-other", "IACUC_CHAIR").await;
+    let token = app
+        .login(&other_email, PASSWORD)
+        .await
+        .expect("other chair login");
+
+    let actions = first_order_actions(&app, animal_id, &token).await;
+    assert_eq!(actions["can_decide"], false, "不是被指定的裁決者");
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/appeals/{appeal_id}/decide"),
+            &serde_json::json!({ "decision": "approve_appeal", "password": PASSWORD }),
+            &token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 404, "非被指定的主席不可裁決");
+    assert_eq!(order_status(&app, order_id).await, "chair_arbitration");
+}
+
+/// 暫緩申請還沒裁決，但單據已經不在等待裁決的狀態 → 拒絕，不得改寫單據。
+#[tokio::test]
+#[serial]
+async fn decide_rejected_when_order_no_longer_awaits_decision() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-guard", "PI").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    let order_id = seed_order(&app, animal_id, pi_id, pi_id, "executed").await;
+    let (chair_id, chair_email) = seed_login_user(&app, "chair-guard", "IACUC_CHAIR").await;
+    let appeal_id = seed_appeal(&app, order_id, pi_id, chair_id).await;
+    let token = app
+        .login(&chair_email, PASSWORD)
+        .await
+        .expect("chair login");
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/appeals/{appeal_id}/decide"),
+            &serde_json::json!({ "decision": "approve_appeal", "password": PASSWORD }),
+            &token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 400, "已執行的單不可再被裁決改寫");
+    assert_eq!(order_status(&app, order_id).await, "executed");
+}

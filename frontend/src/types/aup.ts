@@ -148,6 +148,8 @@ export interface ProtocolResponse {
     created_by_name?: string
     status_display: string
     vet_review?: VetReviewAssignment
+    /** 狀態為「已重送」時應回到哪一關複審；其他狀態或查不到來源時為 null */
+    resubmitted_return_stage?: ProtocolStatus | null
     /** 後端權威：當前使用者是否可編輯此計畫（admin / PI / SD / 補登管理者） */
     can_edit?: boolean
     /** 後端權威：當前使用者是否可建立/更新/提交此計畫的變更申請（admin / PI，不含 SD） */
@@ -179,6 +181,8 @@ export interface ProtocolVersion {
     content_snapshot: ProtocolWorkingContent
     submitted_at: string
     submitted_by: string
+    /** 由哪一筆變更申請套用而來；無 = 送審或補登產生的版本 */
+    amendment_id?: string | null
 }
 
 export interface ProtocolStatusHistory {
@@ -272,7 +276,7 @@ export interface UpdateProtocolRequest {
 export interface ChangeStatusRequest {
     to_status: ProtocolStatus
     remark?: string
-    /** 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填 2-3 位） */
+    /** 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填三位） */
     reviewer_ids?: string[]
     /** 獸醫師 ID（當目標狀態為 VET_REVIEW 時可選，未設定則使用預設獸醫） */
     vet_id?: string

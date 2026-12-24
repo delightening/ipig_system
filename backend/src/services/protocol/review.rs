@@ -314,8 +314,9 @@ impl ProtocolService {
             .and_then(|c| c.get("basic"));
         let application_no = protocol
             .protocol
-            .iacuc_no
+            .application_no
             .clone()
+            .or_else(|| protocol.protocol.iacuc_no.clone())
             .or_else(|| {
                 basic.and_then(|b| {
                     b.get("apply_study_number")

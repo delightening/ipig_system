@@ -439,6 +439,10 @@ pub fn routes() -> Router<AppState> {
         // 的把關，一個是申請方對「試驗做完了」的具結。共用前綴會讓人以為是
         // 同一種簽章的變體，進而寫出「查這份計畫的簽章」卻只查一種的程式碼。
         .route(
+            "/signatures/protocol-closure/{id}",
+            get(handlers::get_protocol_closure_status),
+        )
+        .route(
             "/signatures/protocol-closure/{id}/pi",
             post(handlers::sign_protocol_closure_pi),
         )
@@ -465,6 +469,14 @@ pub fn routes() -> Router<AppState> {
             get(handlers::euthanasia::get_pending_orders),
         )
         .route(
+            "/euthanasia/orders/todo",
+            get(handlers::euthanasia::list_todo_orders),
+        )
+        .route(
+            "/euthanasia/orders/by-animal/{animal_id}",
+            get(handlers::euthanasia::list_orders_by_animal),
+        )
+        .route(
             "/euthanasia/orders/{id}",
             get(handlers::euthanasia::get_order),
         )
@@ -479,6 +491,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/euthanasia/orders/{id}/execute",
             post(handlers::euthanasia::execute_order),
+        )
+        .route(
+            "/euthanasia/orders/{id}/withdraw",
+            post(handlers::euthanasia::withdraw_order),
         )
         .route(
             "/euthanasia/appeals/{id}/decide",

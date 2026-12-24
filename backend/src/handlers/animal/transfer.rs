@@ -167,15 +167,11 @@ pub async fn approve_transfer(
         existing.animal_id,
     )
     .await?;
-    // #179 SoD：核准（PI 同意）須具轉讓簽署權責——VET 或轉出/入計劃 PI。
+    // #179 SoD：核准（PI 同意）須具轉讓簽署權責——轉出/入計劃 PI。
     // 發起人自核另由 service 層擋。
     //
-    // P0-3（2026-09-05）：本處原本還疊了一道 `require_permission!("animal.record.create")`，
-    // 那是既有缺陷——VET 角色**沒有**該權限碼（`startup/permissions.rs` 的 VET 清單），
-    // 於是純獸醫（未兼 EXPERIMENT_STAFF）在走到本檢查之前就被 403 擋掉，
-    // 這個函式從來沒有被 VET-only 使用者真正通過過，與下方檢查自己的錯誤訊息
-    //「僅獸醫師或轉出 / 轉入計劃主持人可簽署此轉讓」直接矛盾。
-    // 簽署權責由 check_transfer_signing_authority 單獨認定，不再另加權限碼閘。
+    // 簽署權責由 check_transfer_signing_authority 單獨認定，不另加權限碼閘：PI 角色沒有
+    // `animal.record.create`，疊上去會讓唯一有權同意的人先被 403 擋掉（P0-3，2026-09-05）。
     crate::services::SignatureService::check_transfer_signing_authority(
         &state.db,
         transfer_id,

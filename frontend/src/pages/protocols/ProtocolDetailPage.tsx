@@ -13,6 +13,8 @@ import { ProtocolTabContent } from './components/ProtocolTabContent'
 import { StatusChangeDialog } from './components/StatusChangeDialog'
 import { NoticeAcknowledgementCard } from './components/application-notices/NoticeAcknowledgementCard'
 import { PiDelegateCard } from './components/PiDelegateCard'
+import { AssignStudyDirectorCard } from './components/AssignStudyDirectorCard'
+import { ProtocolClosureCard } from './components/ProtocolClosureCard'
 import { StaffReviewAssistPanel } from '@/components/protocol/StaffReviewAssistPanel'
 
 const STAFF_REVIEW_STATUSES = [
@@ -65,6 +67,7 @@ export function ProtocolDetailPage() {
     sectionOptions,
     submitMutation,
     changeStatusMutation,
+    signApprovalMutation,
     softDeleteMutation,
     addCommentMutation,
     canSoftDelete,
@@ -142,6 +145,10 @@ export function ProtocolDetailPage() {
 
         <PiDelegateCard protocolId={id} />
 
+        <AssignStudyDirectorCard protocol={protocol} />
+
+        <ProtocolClosureCard protocol={protocol} />
+
         <ProtocolInfoCards
           protocol={protocol}
           piName={pi_name}
@@ -192,6 +199,9 @@ export function ProtocolDetailPage() {
           availableTransitions={availableTransitions}
           availableReviewers={availableReviewers}
           hasProtocolSignature={hasProtocolSignature}
+          canSignApproval={isStaffOrChair}
+          onSignApproval={(payload) => signApprovalMutation.mutate(payload)}
+          isSigningApproval={signApprovalMutation.isPending}
           selectedReviewerIds={selectedReviewerIds}
           onReviewerToggle={handleReviewerToggle}
           onConfirm={handleChangeStatus}

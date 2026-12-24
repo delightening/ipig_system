@@ -1,6 +1,5 @@
 import React, { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import api, { ProtocolVersion } from '@/lib/api'
+import type { ProtocolVersion } from '@/lib/api'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card'
@@ -23,6 +22,7 @@ import {
 } from '@/components/ui/dialog'
 import { Eye, History } from 'lucide-react'
 import { formatDateTime } from '@/lib/utils'
+import { useProtocolVersions } from '@/hooks/useProtocolVersions'
 import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { TableEmptyRow } from '@/components/ui/empty-state'
@@ -36,14 +36,7 @@ interface VersionsTabProps {
 
 export const VersionsTab = React.memo(function VersionsTab({ protocolId, protocolTitle }: VersionsTabProps) {
   const { t } = useTranslation()
-  const { data: versions } = useQuery({
-    queryKey: ['protocol-versions', protocolId],
-    queryFn: async () => {
-      const response = await api.get<ProtocolVersion[]>(`/protocols/${protocolId}/versions`)
-      return response.data
-    },
-    enabled: !!protocolId,
-  })
+  const { data: versions } = useProtocolVersions(protocolId)
 
   const { sortedData: sortedVersions, sort, toggleSort } = useTableSort(versions)
 
@@ -134,7 +127,10 @@ export const VersionsTab = React.memo(function VersionsTab({ protocolId, protoco
                             </TableCell>
                           )}
                           <TableCell style={{ width: 80 }} className="font-medium whitespace-nowrap">v{version.version_no}</TableCell>
-                          <TableCell style={{ minWidth: 160 }} className="text-xs text-muted-foreground">{formatDateTime(version.submitted_at)}</TableCell>
+                          <TableCell style={{ minWidth: 160 }} className="text-xs text-muted-foreground">
+                            {formatDateTime(version.submitted_at)}
+                            {version.amendment_id && <span className="ml-2">{t('amendments.apply.versionTag')}</span>}
+                          </TableCell>
                           <TableCell style={{ width: 120 }}>
                             <div className="flex items-center justify-end gap-1">
                               <Button
@@ -171,7 +167,10 @@ export const VersionsTab = React.memo(function VersionsTab({ protocolId, protoco
                       )}
                       <div className="flex-1">
                         <div className="text-sm font-semibold text-foreground">v{version.version_no}</div>
-                        <div className="text-xs text-muted-foreground">{formatDateTime(version.submitted_at)}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {formatDateTime(version.submitted_at)}
+                          {version.amendment_id && <span className="ml-2">{t('amendments.apply.versionTag')}</span>}
+                        </div>
                       </div>
                       <Button
                         variant="ghost"

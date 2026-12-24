@@ -615,7 +615,7 @@ async fn update_iacuc_if_present(
     if iacuc.is_empty() {
         return;
     }
-    if let Err(e) = AnimalService::update(
+    if let Err(e) = AnimalService::update_from_history(
         pool,
         actor,
         animal_id,

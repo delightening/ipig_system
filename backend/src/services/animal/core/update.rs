@@ -76,6 +76,27 @@ impl AnimalService {
         id: Uuid,
         req: &UpdateAnimalRequest,
     ) -> Result<(Animal, Option<IacucChangeInfo>)> {
+        Self::update_inner(pool, actor, id, req, true).await
+    }
+
+    /// 歷史資料補登（Excel 匯入、舊系統犧牲補登）專用：計畫編號可以是已結案或
+    /// 不在本系統的舊計畫，因此不檢查計畫是否可分配；其餘規則與 [`Self::update`] 相同。
+    pub(in crate::services::animal) async fn update_from_history(
+        pool: &PgPool,
+        actor: &ActorContext,
+        id: Uuid,
+        req: &UpdateAnimalRequest,
+    ) -> Result<(Animal, Option<IacucChangeInfo>)> {
+        Self::update_inner(pool, actor, id, req, false).await
+    }
+
+    async fn update_inner(
+        pool: &PgPool,
+        actor: &ActorContext,
+        id: Uuid,
+        req: &UpdateAnimalRequest,
+        require_assignable_protocol: bool,
+    ) -> Result<(Animal, Option<IacucChangeInfo>)> {
         let user = actor.require_user()?;
         let updated_by = user.id;
 
@@ -129,6 +150,18 @@ impl AnimalService {
             {
                 return Err(AppError::BadRequest("動物轉讓請使用轉讓 API".to_string()));
             }
+
+            // 死亡必須留下對應紀錄，不得直接改狀態（2026-12-24 使用者裁定）。
+            if current_status != new_status
+                && matches!(
+                    new_status,
+                    AnimalStatus::Euthanized | AnimalStatus::SuddenDeath
+                )
+            {
+                return Err(AppError::BadRequest(
+                    "不可直接將動物改為死亡狀態，請使用安樂死單、犧牲紀錄或猝死登記".to_string(),
+                ));
+            }
         }
 
         if current_status == AnimalStatus::InExperiment {
@@ -161,6 +194,14 @@ impl AnimalService {
         } else {
             None
         };
+
+        // 只驗證「換了計畫」的情況：整份表單送出會帶原值，原計畫後來結案不該擋住其他欄位。
+        if let Some(change) = iacuc_change
+            .as_ref()
+            .filter(|_| require_assignable_protocol)
+        {
+            Self::ensure_protocol_assignable(&mut tx, &change.new_iacuc_no).await?;
+        }
 
         // 本次更新後的有效狀態（SQL COALESCE($2, status) 的 Rust 對應）。
         // #999 follow-up High 修復：舊 SQL `CASE WHEN status = 'euthanized'` 讀到的是
@@ -276,9 +317,13 @@ impl AnimalService {
                 iacuc_no = COALESCE($4, iacuc_no),
                 -- 首次分配（轉入實驗中且尚無實驗日期）：請求有帶日期就採用（補登過去的分配），
                 -- 沒帶才用今天。舊寫法無條件取 CURRENT_DATE，補登時填的過去日期會被蓋掉。
-                experiment_date = CASE WHEN $7 AND experiment_date IS NULL THEN COALESCE($5, CURRENT_DATE) ELSE COALESCE($5, experiment_date) END,
+                experiment_date = CASE WHEN $7 AND experiment_date IS NULL THEN COALESCE($5, $14) ELSE COALESCE($5, experiment_date) END,
                 remark = COALESCE($6, remark),
                 experiment_assigned_by = CASE WHEN $7 THEN $8 ELSE experiment_assigned_by END,
+                -- 正式分配進實驗時清空預約，與 `batch_assign` 一致；留著會擋住原預約計畫結案
+                reserved_protocol_id = CASE WHEN $7 THEN NULL ELSE reserved_protocol_id END,
+                reserved_planned_experiment_id =
+                    CASE WHEN $7 THEN NULL ELSE reserved_planned_experiment_id END,
                 version = version + 1,
                 updated_at = NOW()
             WHERE id = $1
@@ -300,6 +345,7 @@ impl AnimalService {
         .bind(req.species_id)
         .bind(leaving_facility)
         .bind(new_breed)
+        .bind(crate::time::today_taiwan_naive())
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| {

@@ -240,6 +240,21 @@ pub struct ChangeAmendmentStatusRequest {
     pub remark: Option<String>,
 }
 
+/// 把已核准的變更套用到計畫書（存成新版本）。
+#[derive(Debug, Deserialize, Validate)]
+pub struct ApplyAmendmentRequest {
+    #[validate(length(min = 1, max = 500, message = "計畫名稱須為 1 到 500 個字"))]
+    pub title: Option<String>,
+    pub working_content: serde_json::Value,
+    pub start_date: Option<chrono::NaiveDate>,
+    pub end_date: Option<chrono::NaiveDate>,
+    /// 編輯時讀到的計畫版次；期間計畫書若被改過則拒絕，避免覆蓋。
+    pub version: i32,
+    /// 套用說明；計畫書內容沒有變動時必填。
+    #[validate(length(max = 1000, message = "套用說明不可超過 1000 字"))]
+    pub remark: Option<String>,
+}
+
 /// R30-25b：標記 amendment 為 EFFECTIVE。
 /// `effective_from` 留空時取 NOW()；指定時可回填過去日期（例如核准後一段時間補登）。
 #[derive(Debug, Deserialize, Validate)]
@@ -312,19 +327,6 @@ pub struct AmendmentQuery {
     pub protocol_id: Option<Uuid>,
     pub status: Option<AmendmentStatus>,
     pub amendment_type: Option<AmendmentType>,
-}
-
-/// 變更申請回應（含關聯資訊）
-#[derive(Debug, Serialize)]
-pub struct AmendmentResponse {
-    #[serde(flatten)]
-    pub amendment: Amendment,
-    pub protocol_iacuc_no: Option<String>,
-    pub protocol_title: Option<String>,
-    pub submitted_by_name: Option<String>,
-    pub classified_by_name: Option<String>,
-    pub status_display: String,
-    pub type_display: String,
 }
 
 /// 變更申請列表項目

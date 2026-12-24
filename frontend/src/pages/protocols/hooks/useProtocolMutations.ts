@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import api from '@/lib/api'
+import api, { signatureApi } from '@/lib/api'
 import type {
   ChangeStatusRequest,
+  SignRecordRequest,
 } from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
 import { getApiErrorMessage } from '@/lib/apiError'
@@ -59,6 +60,23 @@ export function useProtocolMutations({
     },
   })
 
+  // 審查核准簽章（IACUC 主席／執行秘書／admin）：後端規定先簽再核准。
+  const signApprovalMutation = useMutation({
+    mutationFn: async (payload: SignRecordRequest) =>
+      signatureApi.signProtocol(id!, { ...payload, signature_type: 'APPROVE' }),
+    onSuccess: () => {
+      toast({ title: t('common.success'), description: t('signature.signSuccess') })
+      queryClient.invalidateQueries({ queryKey: queryKeys.signatures.protocol(id) })
+    },
+    onError: (error: unknown) => {
+      toast({
+        title: t('common.error'),
+        description: getApiErrorMessage(error, t('signature.signFailed')),
+        variant: 'destructive',
+      })
+    },
+  })
+
   // Admin 軟刪除「已否決」計畫（設為 DELETED，從列表隱藏）
   const softDeleteMutation = useMutation({
     mutationFn: async () => api.post(`/protocols/${id}/soft-delete`),
@@ -108,6 +126,7 @@ export function useProtocolMutations({
   return {
     submitMutation,
     changeStatusMutation,
+    signApprovalMutation,
     softDeleteMutation,
     addCommentMutation,
   }

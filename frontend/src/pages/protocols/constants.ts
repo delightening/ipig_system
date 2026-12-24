@@ -30,11 +30,12 @@ export const allowedTransitions: Record<ProtocolStatus, ProtocolStatus[]> = {
   VET_REVISION_REQUIRED: ['VET_REVIEW'],
   UNDER_REVIEW: ['REVISION_REQUIRED', 'APPROVED', 'APPROVED_WITH_CONDITIONS', 'REJECTED', 'DEFERRED'],
   REVISION_REQUIRED: ['RESUBMITTED'],
-  RESUBMITTED: ['UNDER_REVIEW'],
+  // 實際只能回到要求補件的那一關，由後端回傳的 `resubmitted_return_stage` 收斂
+  RESUBMITTED: ['PRE_REVIEW', 'VET_REVIEW', 'UNDER_REVIEW'],
   APPROVED: ['SUSPENDED', 'CLOSED'],
   APPROVED_WITH_CONDITIONS: ['APPROVED', 'SUSPENDED', 'CLOSED'],
   DEFERRED: ['UNDER_REVIEW', 'CLOSED'],
-  REJECTED: ['CLOSED'],
+  REJECTED: [],
   SUSPENDED: ['APPROVED', 'APPROVED_WITH_CONDITIONS', 'CLOSED'],
   CLOSED: [],
   DELETED: [],
@@ -43,3 +44,6 @@ export const allowedTransitions: Record<ProtocolStatus, ProtocolStatus[]> = {
 export const REVIEWABLE_STATUSES: ProtocolStatus[] = [
   'SUBMITTED', 'PRE_REVIEW', 'VET_REVIEW', 'UNDER_REVIEW', 'APPROVED', 'APPROVED_WITH_CONDITIONS',
 ]
+
+/** 每份計畫送正式審查時須指派的審查委員人數（SOP 規定三位，後端同步檢查） */
+export const REQUIRED_REVIEWERS = 3

@@ -5,7 +5,6 @@ use axum::{
     http::StatusCode,
     Extension, Json,
 };
-use serde::Deserialize;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -22,12 +21,6 @@ use crate::{
     services::{access, NotificationService, ProtocolService, UserService},
     AppError, AppState, Result,
 };
-
-#[derive(Debug, Deserialize)]
-pub struct CopyProtocolRequest {
-    /// 新計畫的 PI（不填則沿用來源計畫的 PI）
-    pub pi_user_id: Option<Uuid>,
-}
 
 /// 建立專案
 #[utoipa::path(post, path = "/api/v1/protocols", request_body = CreateProtocolRequest, responses((status = 201, description = "建立成功", body = Protocol)), tag = "計畫書管理", security(("bearer" = [])))]
@@ -73,16 +66,19 @@ pub async fn import_approved_protocol(
 /// 列出可指派為計畫 PI / Study Director 的在職使用者（精簡資料）。
 /// 供匯入頁下拉選擇 PI / SD；授權門檻同匯入計畫（具 import_approved 權限或 admin），
 /// 因此 EXPERIMENT_STAFF 等匯入者亦可取用，不需 admin.user.view。
+/// 已持有 admin.user.view 者（執行秘書）本來就看得到完整名單，補指派 SD 時也從這裡取。
 #[utoipa::path(get, path = "/api/v1/protocols/assignable-users", responses((status = 200, description = "可指派使用者清單", body = [AssignableUser])), tag = "計畫書管理", security(("bearer" = [])))]
 pub async fn list_assignable_users(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
 ) -> Result<Json<Vec<AssignableUser>>> {
-    let can_view =
-        current_user.has_permission("aup.protocol.import_approved") || current_user.is_admin();
+    let can_view = current_user.has_permission("aup.protocol.import_approved")
+        || current_user.has_permission("admin.user.view")
+        || current_user.is_admin();
     if !can_view {
         return Err(AppError::Forbidden(
-            "Permission denied: requires aup.protocol.import_approved".to_string(),
+            "Permission denied: requires aup.protocol.import_approved or admin.user.view"
+                .to_string(),
         ));
     }
     let users = UserService::list_assignable_users(&state.db).await?;
@@ -318,28 +314,11 @@ pub async fn update_protocol(
     // 純 SD 指派（僅 study_director_user_id / version）允許執秘 / admin 協調指派。
     // update 吃 Scoped<ProtocolEdit> → 漏授權即編譯不過；SD 值的合法性由 service
     // validate_and_authorize_sd 進一步把關。
-    // 窮舉解構：未來 UpdateProtocolRequest 新增欄位時，編譯器強制在此分類為
-    // 內容相關 / 非內容相關，避免漏分類造成授權旁路（Gemini review）。
-    let UpdateProtocolRequest {
-        title,
-        working_content,
-        start_date,
-        end_date,
-        study_director_user_id: _,
-        version: _,
-        source_form_version,
-    } = &req;
-    // source_form_version（重選版本 / 升級最新版）屬結構性內容變更 → 歸內容類、須 can_edit。
-    let touches_content = title.is_some()
-        || working_content.is_some()
-        || start_date.is_some()
-        || end_date.is_some()
-        || source_form_version.is_some();
     let scope = access::Scoped::<access::ProtocolEdit>::authorize_update(
         &state.db,
         &current_user,
         id,
-        touches_content,
+        req.touches_content(),
     )
     .await?;
     req.validate()?;

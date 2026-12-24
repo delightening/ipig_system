@@ -92,28 +92,10 @@ pub async fn list_uom_conversions(
     Ok(conversions)
 }
 
-/// 更新產品欄位（SKU 為 None 時保留原值）。
-pub async fn update_product(
-    pool: &PgPool,
-    id: Uuid,
-    sku: Option<&str>,
-    req: &UpdateProductRequest,
-) -> Result<Option<Product>> {
-    let product = bind_update_product(
-        sqlx::query_as::<_, Product>(UPDATE_PRODUCT_SQL),
-        id,
-        sku,
-        req,
-    )
-    .fetch_optional(pool)
-    .await?;
-    Ok(product)
-}
-
-/// Tx 版本：與 `update_product` 共用相同 SQL / 綁定邏輯，但接 `&mut Transaction`，
-/// 讓 Service 能與後續的 `sync_uom_conversions_tx` + `log_activity_tx` 在同一 tx 內原子落地。
-/// 由 PR #164 Gemini review 指出：原 Service 直接用 `update_product(pool, ...)` 會在
-/// audit 失敗時產生資料不一致（product 已 commit，uom/audit rollback）。
+/// 更新產品（唯一入口，接 `&mut Transaction`），讓 Service 能與後續的
+/// `sync_uom_conversions_tx` + `log_activity_tx` 在同一 tx 內原子落地。
+/// 由 PR #164 Gemini review 指出：原本的非 tx 版 `update_product(pool, ...)`（已移除）
+/// 會在 audit 失敗時產生資料不一致（product 已 commit，uom/audit rollback）。
 pub async fn update_product_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     id: Uuid,

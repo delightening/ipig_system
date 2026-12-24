@@ -46,8 +46,6 @@
     "processed": "Processing...",
     "confirmTitle": "Confirm",
     "deleteTitle": "Confirm Delete",
-    "closeTitle": "Confirm Close",
-    "closeDescription": "Are you sure you want to close this project? This action cannot be undone.",
     "close": "Close",
     "closeDialog": "Close",
     "update": "Update",
@@ -572,6 +570,7 @@
       "softDeleteConfirmLabel": "Confirm soft delete",
       "info": {
         "apigNo": "APIG No.",
+        "applicationNo": "Application No.: {{no}}",
         "iacucNo": "IACUC No.",
         "notIssued": "Not yet issued",
         "pi": "Principal Investigator",
@@ -622,13 +621,15 @@
           "coeditor": "Assign Co-Editor (Optional)",
           "coeditorPlaceholder": "Select experiment staff as co-editor",
           "coeditorHint": "Assign a co-editor to help edit this protocol",
-          "reviewers": "Select Reviewers (2-3) *",
+          "reviewers": "Select Reviewers (3) *",
           "noReviewers": "No reviewers available",
-          "selected": "Selected {{count}} (Need 2-3)",
+          "selected": "Selected {{count}} (Need 3)",
           "remark": "Remarks (Optional)",
           "remarkPlaceholder": "Enter reason or description...",
           "confirm": "Confirm Change",
-          "signatureRequired": "An electronic signature (IACUC chair/secretary) is required before approval. Please sign the protocol first, then approve."
+          "signatureRequired": "An electronic signature (IACUC chair or secretary) is required before approval.",
+          "reasonRequired": "Reason (Required)",
+          "closeBypassWarning": "The PI and the Study Director have not both signed this closure. Closing directly is an administrator exception; the reason is kept in the audit log."
         },
         "comment": {
           "title": "Add Review Comment",
@@ -942,7 +943,24 @@
         "signatures": "10. Electronic Signatures"
       }
     },
-    "deleteTitle": "Delete Protocol"
+    "deleteTitle": "Delete Protocol",
+    "closure": {
+      "title": "Closure Signatures",
+      "description": "The protocol closes automatically once both the PI and the Study Director have signed. This cannot be undone.",
+      "pi": "Principal Investigator (PI)",
+      "sd": "Study Director",
+      "sign": "Sign Closure",
+      "signed": "Signed. The protocol closes once the other party signs.",
+      "closed": "Both parties have signed. The protocol is closed."
+    },
+    "assignSd": {
+      "title": "Assign a study director",
+      "description": "This protocol has no study director yet. One is required before review can start, and must also sign the closure.",
+      "placeholder": "Select an experiment staff member",
+      "assign": "Assign",
+      "success": "Study director assigned",
+      "failed": "Failed to assign"
+    }
   },
   "language": {
     "zhTW": "繁體中文",
@@ -1957,7 +1975,7 @@
       },
       "completed": {
         "def": "Survived through the full experiment ('survived completion'); still in the facility and weight can still be recorded.",
-        "next": "Can be transferred (the status stays 'Completed' while the transfer is under review; the list shows a 'Transfer pending' chip); or sacrificed/euthanized → Euthanized.",
+        "next": "Can be transferred (the status stays 'Completed' while the transfer is under review; the list shows a 'Transfer pending' chip); or sacrificed/euthanized → Euthanized; or register a sudden death if the animal dies unexpectedly.",
         "warn": "'Completed' means the experiment is done — it does NOT mean the animal has died; it still needs transfer or euthanasia handling."
       },
       "euthanized": {
@@ -2011,6 +2029,19 @@
     }
   },
   "amendments": {
+    "apply": {
+      "action": "Apply to Protocol",
+      "again": "Edit Again",
+      "waiting": "Waiting for IACUC staff to apply this to the protocol",
+      "title": "Apply Amendment {{no}}",
+      "description": "Edit the protocol to match the approved changes below, then save it as a new version. The amendment can be marked effective only after this.",
+      "remark": "Note",
+      "remarkHint": "If this amendment does not affect the protocol content, explain why here",
+      "save": "Apply and Save New Version",
+      "success": "Protocol updated and saved as a new version. You can now mark the amendment effective.",
+      "failed": "Failed to apply the amendment",
+      "versionTag": "(amendment applied)"
+    },
     "title": "My Amendments",
     "description": "View and manage protocol amendment requests you've submitted",
     "listTitle": "Amendment Requests",
@@ -2143,7 +2174,8 @@
         "remarkPlaceholder": "Enter the reason (required for Reject)",
         "confirm": "Confirm change",
         "success": "Status changed",
-        "failed": "Failed to change status"
+        "failed": "Failed to change status",
+        "committeeFirst": "The system approves or rejects automatically once every reviewer has decided. Decide here only when no reviewer is left to do so."
       }
     }
   },
@@ -2159,7 +2191,9 @@
     "signRequired": "Signature required",
     "signSuccess": "Signature completed",
     "signFailed": "Signature failed",
-    "resignBtn": "Re-sign"
+    "resignBtn": "Re-sign",
+    "password": "Login Password",
+    "passwordPlaceholder": "Enter your login password to verify your identity"
   },
   "animalDetail": {
     "notFound": "Animal not found",
@@ -5642,6 +5676,49 @@
         "reasonHint": "Describe in detail why euthanasia is needed, including the animal's condition and clinical signs...",
         "confirmCheckbox": "I have read and understood the notes above and confirm creating this euthanasia order",
         "confirmCreate": "Confirm Creation"
+      },
+      "status": {
+        "pending_pi": "Awaiting PI response",
+        "approved": "Approved, awaiting execution",
+        "appealed": "Deferral requested, no arbitrator yet",
+        "chair_arbitration": "Under chair arbitration",
+        "executed": "Executed",
+        "cancelled": "Cancelled"
+      },
+      "card": {
+        "title": "Euthanasia order",
+        "awaitingArbitrator": "No active IACUC chair was found, so this deferral request has no arbitrator. System administrators have been notified; the order will not be approved automatically until someone decides it."
+      },
+      "sign": {
+        "passwordLabel": "Password (signature verification) *",
+        "handwritingLabel": "Handwritten signature (optional)",
+        "approveDescription": "Once you approve, the ordering veterinarian may carry out the euthanasia. Your electronic signature will be recorded."
+      },
+      "execute": {
+        "action": "Carry out euthanasia",
+        "title": "Confirm euthanasia",
+        "description": "The animal will be marked as euthanized and removed from its pen. This cannot be undone and your electronic signature will be recorded.",
+        "confirm": "Confirm",
+        "doneTitle": "Euthanasia recorded",
+        "doneDescription": "The animal status has been updated and the signature recorded."
+      },
+      "withdraw": {
+        "action": "Withdraw order",
+        "title": "Withdraw euthanasia order",
+        "description": "You can withdraw before the PI responds. The order is cancelled and the PI is notified.",
+        "reasonLabel": "Reason for withdrawal *",
+        "reasonHint": "Explain why the order is withdrawn, e.g. the animal recovered, or the order was issued in error...",
+        "confirm": "Withdraw",
+        "doneTitle": "Order withdrawn",
+        "doneDescription": "The order has been cancelled and the PI notified."
+      },
+      "todo": {
+        "title": "Euthanasia orders awaiting your action",
+        "description": "{{count}} in total. These orders have a 24-hour deadline, after which the system proceeds automatically."
+      },
+      "redirect": {
+        "notFound": "This euthanasia order was not found, or you do not have permission to view it.",
+        "backToDashboard": "Back to dashboard"
       }
     },
     "importExport": {
@@ -5781,7 +5858,8 @@
         "otherSamplingHint": "Describe other sampling site",
         "bloodSampled": "Blood Sampled (ml)",
         "bloodVolumeHint": "Enter blood sampling volume",
-        "photoPlaceholder": "Drag photos here, or click to select photos"
+        "photoPlaceholder": "Drag photos here, or click to select photos",
+        "saveBeforeSign": "Save the current changes first, then reopen this record to sign."
       },
       "tab": {
         "description": "Record sacrifice and sampling information after the study ends",
@@ -5879,6 +5957,8 @@
         "fitLabel": "Fit for Transfer",
         "fit": "Fit",
         "notFit": "Not Fit",
+        "fitHint": "Select",
+        "notFitNotice": "Marking the animal as unfit ends this transfer. A new transfer with a new evaluation can be started later.",
         "conditionsLabel": "Conditions",
         "conditionsHint": "Describe any conditions, if applicable",
         "submit": "Submit Evaluation"
@@ -5906,8 +5986,8 @@
       "complete": {
         "completed": "Transfer completed; the animal has been assigned to the new protocol",
         "failed": "Completion failed",
-        "button": "Complete Transfer (Signature Required)",
-        "signatureConfirm": "{{signature}} — Confirm Transfer Completion"
+        "button": "Complete Transfer",
+        "confirmDescription": "Confirm that all steps are done and finish this transfer? This cannot be undone."
       },
       "initiate": {
         "submitted": "Transfer request initiated",
@@ -9421,6 +9501,7 @@
         "amendmentClassifyMinor": "Classified as Minor Amendment",
         "amendmentClassifyMajor": "Classified as Major Amendment",
         "amendmentRevisionRequired": "Amendment Revision Required",
+        "amendmentApply": "Amendment Applied to Protocol",
         "amendmentEffective": "Amendment Effective",
         "amendmentImportBackfilled": "Backfill Imported Amendment",
         "amendmentImportFinalized": "Finalize Imported Amendment",

@@ -274,11 +274,25 @@ impl AnimalTransferService {
         .execute(&mut *tx)
         .await?;
 
+        // 不適合轉讓即結束本次轉讓（TU-03-19 §6.1.3）；日後狀況改善須重新發起並重新評估。
+        let (next_status, rejected_by, rejected_reason) = if req.is_fit_for_transfer {
+            (AnimalTransferStatus::VetEvaluated, None, None)
+        } else {
+            (
+                AnimalTransferStatus::Rejected,
+                Some(vet_id),
+                Some(format!("獸醫評估不適合轉讓：{}", req.health_status)),
+            )
+        };
+
         // 更新轉讓狀態（#179：WHERE 帶 status 防並發重複推進）
         let updated = sqlx::query_as::<_, AnimalTransfer>(
-            "UPDATE animal_transfers SET status = 'vet_evaluated', updated_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *"
+            "UPDATE animal_transfers SET status = $2, rejected_by = $3, rejected_reason = $4, updated_at = NOW() WHERE id = $1 AND status = 'pending' RETURNING *"
         )
         .bind(transfer_id)
+        .bind(next_status)
+        .bind(rejected_by)
+        .bind(rejected_reason)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Conflict("此記錄已被其他人修改，請重新載入後再試。".to_string()))?;
@@ -330,19 +344,21 @@ impl AnimalTransferService {
 
         let mut tx = pool.begin().await?;
 
-        // 驗證目標計劃存在
-        let plan_exists =
-            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM protocols WHERE iacuc_no = $1")
-                .bind(&req.to_iacuc_no)
-                .fetch_one(&mut *tx)
-                .await?;
-
-        if plan_exists == 0 {
-            return Err(AppError::BadRequest(format!(
-                "目標 IACUC No. '{}' 不存在",
-                req.to_iacuc_no
-            )));
+        // 舊資料可能停在「獸醫已評估」但結論是不適合，仍不得續行
+        let fit: Option<bool> = sqlx::query_scalar(
+            "SELECT is_fit_for_transfer FROM transfer_vet_evaluations WHERE transfer_id = $1",
+        )
+        .bind(transfer_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if fit != Some(true) {
+            return Err(AppError::BadRequest(
+                "獸醫未評估為適合轉讓，不可指定新計劃，請拒絕此轉讓".to_string(),
+            ));
         }
+
+        // 目標計劃須存在且已核准
+        super::AnimalService::ensure_protocol_assignable(&mut tx, &req.to_iacuc_no).await?;
 
         // #179：WHERE 帶 status 防並發重複推進
         let updated = sqlx::query_as::<_, AnimalTransfer>(
@@ -391,7 +407,7 @@ impl AnimalTransferService {
             )));
         }
 
-        // #179 SoD：發起轉讓者不得自行核准（職權分離）。簽署權責（VET / 轉出入計劃 PI）
+        // #179 SoD：發起轉讓者不得自行核准（職權分離）。簽署權責（轉出入計劃 PI）
         // 由 handler 端 check_transfer_signing_authority 把關。
         if before.initiated_by == user.id {
             return Err(AppError::Forbidden(

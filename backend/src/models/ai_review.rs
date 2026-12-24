@@ -45,38 +45,6 @@ pub struct ValidationIssue {
 
 // ── AI Review Result (Level 2) ──
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct AiReviewIssue {
-    pub severity: String,
-    pub category: String,
-    pub section: String,
-    pub message: String,
-    pub suggestion: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct AiReviewAiResult {
-    pub summary: String,
-    pub score: Option<i32>,
-    pub issues: Vec<AiReviewIssue>,
-    pub passed: Vec<String>,
-}
-
-/// 執行秘書標註 flag
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct StaffReviewFlag {
-    pub flag_type: String,
-    pub section: String,
-    pub message: String,
-    pub suggestion: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
-pub struct StaffAiResult {
-    pub summary: String,
-    pub flags: Vec<StaffReviewFlag>,
-}
-
 // ── Batch Return Request ──
 
 #[derive(Debug, Deserialize, ToSchema)]

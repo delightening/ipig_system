@@ -207,56 +207,6 @@ impl NotificationService {
         Ok(())
     }
 
-    /// 發送設備報廢申請通知
-    pub async fn send_equipment_disposal_notification(
-        &self,
-        equipment_name: &str,
-        applicant_name: &str,
-        reason: &str,
-    ) -> Result<(), AppError> {
-        let recipients = self.get_recipients_by_event("equipment_disposal").await?;
-
-        for (user_id, email, name, channel) in &recipients {
-            if Self::should_send_in_app(channel) {
-                if let Err(e) = self
-                    .create_notification(CreateNotificationRequest {
-                        user_id: *user_id,
-                        notification_type: NotificationType::SystemAlert,
-                        title: format!("設備報廢申請：{}", equipment_name),
-                        content: Some(format!(
-                            "{} 申請報廢設備「{}」，原因：{}",
-                            applicant_name, equipment_name, reason
-                        )),
-                        related_entity_type: Some("equipment".to_string()),
-                        related_entity_id: None,
-                    })
-                    .await
-                {
-                    tracing::warn!("建立報廢通知失敗: {e}");
-                }
-            }
-
-            if Self::should_send_email(channel) {
-                let rendered = EmailService::render_equipment_disposal_email(
-                    name,
-                    equipment_name,
-                    applicant_name,
-                    reason,
-                );
-                self.dispatch_equipment_email(
-                    "equipment_disposal_notification",
-                    *user_id,
-                    email,
-                    name,
-                    rendered,
-                )
-                .await;
-            }
-        }
-
-        Ok(())
-    }
-
     /// 依 id 反查設備名稱（**查無此列**以「設備」代稱），供審核結果通知組字串用。
     /// DB 錯誤以 `?` 傳播（禁 unwrap_or 靜默降級）：暫時性查詢失敗不得無聲退化成
     /// 泛稱送出，讓呼叫端（核准後通知，best-effort 層）決定如何記錄。

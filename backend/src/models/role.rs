@@ -103,12 +103,6 @@ pub struct RoleWithPermissions {
 }
 
 #[derive(Debug, Deserialize)]
-pub struct AssignUserRoleRequest {
-    pub user_id: Uuid,
-    pub role_id: Uuid,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct PermissionQuery {
     pub module: Option<String>,
 }

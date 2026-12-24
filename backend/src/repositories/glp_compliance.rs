@@ -30,51 +30,6 @@ pub async fn find_reference_standard_by_id(
     Ok(row)
 }
 
-pub async fn update_reference_standard(
-    pool: &PgPool,
-    id: Uuid,
-    req: &UpdateReferenceStandardRequest,
-) -> Result<ReferenceStandard> {
-    let row = sqlx::query_as::<_, ReferenceStandard>(
-        r#"
-        UPDATE reference_standards SET
-            name = COALESCE($2, name),
-            serial_number = COALESCE($3, serial_number),
-            standard_type = COALESCE($4, standard_type),
-            traceable_to = COALESCE($5, traceable_to),
-            national_standard_number = COALESCE($6, national_standard_number),
-            calibration_lab = COALESCE($7, calibration_lab),
-            calibration_lab_accreditation = COALESCE($8, calibration_lab_accreditation),
-            last_calibrated_at = COALESCE($9, last_calibrated_at),
-            next_due_at = COALESCE($10, next_due_at),
-            certificate_number = COALESCE($11, certificate_number),
-            measurement_uncertainty = COALESCE($12, measurement_uncertainty),
-            status = COALESCE($13, status),
-            notes = COALESCE($14, notes),
-            updated_at = NOW()
-        WHERE id = $1
-        RETURNING *
-    "#,
-    )
-    .bind(id)
-    .bind(&req.name)
-    .bind(&req.serial_number)
-    .bind(&req.standard_type)
-    .bind(&req.traceable_to)
-    .bind(&req.national_standard_number)
-    .bind(&req.calibration_lab)
-    .bind(&req.calibration_lab_accreditation)
-    .bind(req.last_calibrated_at)
-    .bind(req.next_due_at)
-    .bind(&req.certificate_number)
-    .bind(&req.measurement_uncertainty)
-    .bind(&req.status)
-    .bind(&req.notes)
-    .fetch_one(pool)
-    .await?;
-    Ok(row)
-}
-
 // ============================================================================
 // Controlled Documents
 // ============================================================================
@@ -330,45 +285,6 @@ pub async fn find_risk_by_id(pool: &PgPool, id: Uuid) -> Result<Option<RiskEntry
     Ok(row)
 }
 
-pub async fn update_risk(pool: &PgPool, id: Uuid, req: &UpdateRiskRequest) -> Result<RiskEntry> {
-    let row = sqlx::query_as::<_, RiskEntry>(
-        r#"
-        UPDATE risk_register SET
-            title = COALESCE($2, title),
-            description = COALESCE($3, description),
-            category = COALESCE($4, category),
-            source = COALESCE($5, source),
-            severity = COALESCE($6, severity),
-            likelihood = COALESCE($7, likelihood),
-            detectability = COALESCE($8, detectability),
-            status = COALESCE($9, status),
-            mitigation_plan = COALESCE($10, mitigation_plan),
-            residual_risk_score = COALESCE($11, residual_risk_score),
-            owner_id = COALESCE($12, owner_id),
-            review_date = COALESCE($13, review_date),
-            updated_at = NOW()
-        WHERE id = $1
-        RETURNING *
-    "#,
-    )
-    .bind(id)
-    .bind(&req.title)
-    .bind(&req.description)
-    .bind(&req.category)
-    .bind(&req.source)
-    .bind(req.severity)
-    .bind(req.likelihood)
-    .bind(req.detectability)
-    .bind(&req.status)
-    .bind(&req.mitigation_plan)
-    .bind(req.residual_risk_score)
-    .bind(req.owner_id)
-    .bind(req.review_date)
-    .fetch_one(pool)
-    .await?;
-    Ok(row)
-}
-
 // ============================================================================
 // Change Requests
 // ============================================================================
@@ -499,39 +415,6 @@ pub async fn find_monitoring_point_by_id(
     Ok(row)
 }
 
-pub async fn update_monitoring_point(
-    pool: &PgPool,
-    id: Uuid,
-    req: &UpdateMonitoringPointRequest,
-) -> Result<EnvironmentMonitoringPoint> {
-    let row = sqlx::query_as::<_, EnvironmentMonitoringPoint>(
-        r#"
-        UPDATE environment_monitoring_points SET
-            name = COALESCE($2, name),
-            location_type = COALESCE($3, location_type),
-            building_id = COALESCE($4, building_id),
-            zone_id = COALESCE($5, zone_id),
-            parameters = COALESCE($6, parameters),
-            monitoring_interval = COALESCE($7, monitoring_interval),
-            is_active = COALESCE($8, is_active),
-            updated_at = NOW()
-        WHERE id = $1
-        RETURNING *
-    "#,
-    )
-    .bind(id)
-    .bind(&req.name)
-    .bind(&req.location_type)
-    .bind(req.building_id)
-    .bind(req.zone_id)
-    .bind(&req.parameters)
-    .bind(&req.monitoring_interval)
-    .bind(req.is_active)
-    .fetch_one(pool)
-    .await?;
-    Ok(row)
-}
-
 pub async fn find_readings(
     pool: &PgPool,
     params: &ReadingQuery,
@@ -595,35 +478,6 @@ pub async fn find_competency_assessments(
     Ok(rows)
 }
 
-pub async fn update_competency_assessment(
-    pool: &PgPool,
-    id: Uuid,
-    req: &UpdateCompetencyRequest,
-) -> Result<CompetencyAssessment> {
-    let row = sqlx::query_as::<_, CompetencyAssessment>(
-        r#"
-        UPDATE competency_assessments SET
-            result = COALESCE($2, result),
-            score = COALESCE($3, score),
-            method = COALESCE($4, method),
-            valid_until = COALESCE($5, valid_until),
-            notes = COALESCE($6, notes),
-            updated_at = NOW()
-        WHERE id = $1
-        RETURNING *
-    "#,
-    )
-    .bind(id)
-    .bind(&req.result)
-    .bind(req.score)
-    .bind(&req.method)
-    .bind(req.valid_until)
-    .bind(&req.notes)
-    .fetch_one(pool)
-    .await?;
-    Ok(row)
-}
-
 pub async fn find_training_requirements(
     pool: &PgPool,
     role_code: Option<&str>,
@@ -641,14 +495,6 @@ pub async fn find_training_requirements(
     .fetch_all(pool)
     .await?;
     Ok(rows)
-}
-
-pub async fn delete_training_requirement(pool: &PgPool, id: Uuid) -> Result<()> {
-    sqlx::query("DELETE FROM role_training_requirements WHERE id = $1")
-        .bind(id)
-        .execute(pool)
-        .await?;
-    Ok(())
 }
 
 // ============================================================================

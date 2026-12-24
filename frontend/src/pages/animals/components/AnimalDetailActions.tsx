@@ -22,7 +22,8 @@ export function AnimalDetailActions({
   onSuddenDeath,
 }: AnimalDetailActionsProps) {
   const { t } = useTranslation()
-  if (status !== 'in_experiment' && status !== 'completed') return null
+  // 尚在場內的動物都可能猝死，包含還沒分配計畫的
+  if (!['unassigned', 'in_experiment', 'completed'].includes(status)) return null
 
   return (
     <GuestHide>

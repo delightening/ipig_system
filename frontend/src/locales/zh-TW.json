@@ -46,8 +46,6 @@
     "processed": "處理中...",
     "confirmTitle": "確認",
     "deleteTitle": "確認刪除",
-    "closeTitle": "確認結案",
-    "closeDescription": "確定要結案此計畫嗎？此操作無法復原。",
     "close": "結案",
     "closeDialog": "關閉",
     "update": "更新",
@@ -572,6 +570,7 @@
       "softDeleteConfirmLabel": "確認軟刪除",
       "info": {
         "apigNo": "APIG 編號",
+        "applicationNo": "申請編號：{{no}}",
         "iacucNo": "IACUC 編號",
         "notIssued": "尚未核發",
         "pi": "計畫主持人",
@@ -622,13 +621,15 @@
           "coeditor": "指定 Co-Editor（選填）",
           "coeditorPlaceholder": "請選擇試驗工作人員作為 co-editor",
           "coeditorHint": "可選擇一位試驗工作人員作為 co-editor，協助編輯此計畫",
-          "reviewers": "選擇審查委員 (2-3 位) *",
+          "reviewers": "選擇審查委員（3 位）*",
           "noReviewers": "沒有可選擇的審查委員",
-          "selected": "已選擇 {{count}} 位（需選擇 2-3 位）",
+          "selected": "已選擇 {{count}} 位（需選擇 3 位）",
           "remark": "備註說明（選填）",
           "remarkPlaceholder": "輸入狀態變更的原因或說明...",
           "confirm": "確認變更",
-          "signatureRequired": "核准前須先完成計畫電子簽章（IACUC 主席/秘書）。請先於「簽署」頁面完成簽章後再核准。"
+          "signatureRequired": "核准前須先完成計畫電子簽章（IACUC 主席或執行秘書）。",
+          "reasonRequired": "理由（必填）",
+          "closeBypassWarning": "此計畫尚未經計畫主持人與計劃負責人雙簽。直接結案屬管理員例外處理，理由會留存於稽核紀錄。"
         },
         "comment": {
           "title": "新增審查意見",
@@ -942,7 +943,24 @@
       "validUntil": "（有效至 {{date}}）",
       "noExpiry": "（未設期限）"
     },
-    "deleteTitle": "刪除計畫書"
+    "deleteTitle": "刪除計畫書",
+    "closure": {
+      "title": "結案簽署",
+      "description": "計畫主持人與計劃負責人都簽署後，計畫會自動結案。結案後無法復原。",
+      "pi": "計畫主持人（PI）",
+      "sd": "計劃負責人（Study Director）",
+      "sign": "簽署結案",
+      "signed": "已簽署，待另一方簽署後結案",
+      "closed": "雙方皆已簽署，計畫已結案"
+    },
+    "assignSd": {
+      "title": "指派計劃負責人",
+      "description": "此計畫還沒有計劃負責人（Study Director）。指派後才能進入審查，日後結案也需要負責人簽署。",
+      "placeholder": "選擇試驗工作人員",
+      "assign": "指派",
+      "success": "已指派計劃負責人",
+      "failed": "指派失敗"
+    }
   },
   "language": {
     "zhTW": "繁體中文",
@@ -2023,7 +2041,7 @@
       },
       "completed": {
         "def": "存活走完實驗流程（存活完成），仍在場內、可繼續登錄體重。",
-        "next": "可辦理轉讓（簽核期間狀態維持「實驗完成」，列表另標示「轉讓中」）；或執行犧牲／安樂死 → 已安樂死。",
+        "next": "可辦理轉讓（簽核期間狀態維持「實驗完成」，列表另標示「轉讓中」）；或執行犧牲／安樂死 → 已安樂死；非預期死亡 → 猝死。",
         "warn": "「實驗完成」＝實驗做完，不等於動物已死亡；仍需後續轉讓或安樂死處置。"
       },
       "euthanized": {
@@ -2080,6 +2098,19 @@
     }
   },
   "amendments": {
+    "apply": {
+      "action": "套用到計畫書",
+      "again": "再次修改",
+      "waiting": "等待執行秘書套用到計畫書",
+      "title": "套用變更 {{no}}",
+      "description": "請依下方核准的內容修改計畫書，再按「套用並存成新版本」。套用後才能把變更標記為生效。",
+      "remark": "套用說明",
+      "remarkHint": "若這筆變更不影響計畫書內容，請在這裡說明原因",
+      "save": "套用並存成新版本",
+      "success": "計畫書已更新並存成新版本，可以標記生效了",
+      "failed": "套用失敗",
+      "versionTag": "（套用變更申請）"
+    },
     "title": "我的變更申請",
     "description": "查看和管理您提交的計畫書變更申請",
     "listTitle": "變更申請列表",
@@ -2212,7 +2243,8 @@
         "remarkPlaceholder": "請填寫變更理由（否決為必填）",
         "confirm": "確認變更",
         "success": "狀態已變更",
-        "failed": "狀態變更失敗"
+        "failed": "狀態變更失敗",
+        "committeeFirst": "審查委員全部決定後，系統會自動核准或否決。只有在沒有委員可以決定時，才能在這裡直接處理。"
       }
     }
   },
@@ -2228,7 +2260,9 @@
     "signRequired": "需要簽名確認",
     "signSuccess": "簽章完成",
     "signFailed": "簽章失敗",
-    "resignBtn": "重新簽名"
+    "resignBtn": "重新簽名",
+    "password": "登入密碼",
+    "passwordPlaceholder": "請輸入您的登入密碼以確認身分"
   },
   "animalDetail": {
     "notFound": "找不到此動物",
@@ -5642,6 +5676,49 @@
         "reasonHint": "詳細說明執行安樂死的原因，包括動物狀況、臨床症狀等...",
         "confirmCheckbox": "我已閱讀並理解上述注意事項，確認開立安樂死單據",
         "confirmCreate": "確認開立"
+      },
+      "status": {
+        "pending_pi": "等待 PI 回應",
+        "approved": "已核准，待執行",
+        "appealed": "已申請暫緩，尚無裁決者",
+        "chair_arbitration": "主席仲裁中",
+        "executed": "已執行",
+        "cancelled": "已取消"
+      },
+      "card": {
+        "title": "安樂死單",
+        "awaitingArbitrator": "系統找不到在職的 IACUC 主席，這筆暫緩申請目前沒有裁決者。已通知系統管理員；在有人裁決之前，這張單不會自動核准。"
+      },
+      "sign": {
+        "passwordLabel": "密碼（簽章驗證）*",
+        "handwritingLabel": "手寫簽名（選填）",
+        "approveDescription": "同意後，開單獸醫即可執行安樂死。此操作會留下您的電子簽章。"
+      },
+      "execute": {
+        "action": "執行安樂死",
+        "title": "確認執行安樂死",
+        "description": "執行後動物狀態會改為已安樂死並移出欄位。此操作無法復原，會留下您的電子簽章。",
+        "confirm": "確認執行",
+        "doneTitle": "已記錄執行安樂死",
+        "doneDescription": "動物狀態已更新，簽章已記錄。"
+      },
+      "withdraw": {
+        "action": "撤回安樂死單",
+        "title": "撤回安樂死單",
+        "description": "PI 尚未回應前可以撤回。撤回後這張單即取消，系統會通知 PI。",
+        "reasonLabel": "撤回理由 *",
+        "reasonHint": "請說明撤回的原因，例如：動物狀況好轉、開單資料有誤等...",
+        "confirm": "確認撤回",
+        "doneTitle": "安樂死單已撤回",
+        "doneDescription": "單據已取消，系統已通知 PI。"
+      },
+      "todo": {
+        "title": "待您處理的安樂死單",
+        "description": "共 {{count}} 筆。這類單據有 24 小時期限，逾時系統會自動放行。"
+      },
+      "redirect": {
+        "notFound": "找不到這張安樂死單，或您沒有權限檢視。",
+        "backToDashboard": "回到儀表板"
       }
     },
     "importExport": {
@@ -5781,7 +5858,8 @@
         "otherSamplingHint": "請輸入其他採樣部位說明",
         "bloodSampled": "採樣血液 (ml)",
         "bloodVolumeHint": "請輸入血液採樣量",
-        "photoPlaceholder": "拖曳照片到此處，或點擊選擇照片"
+        "photoPlaceholder": "拖曳照片到此處，或點擊選擇照片",
+        "saveBeforeSign": "請先儲存目前的內容，再重新開啟此紀錄簽名。"
       },
       "tab": {
         "description": "記錄實驗結束後的犧牲與採樣資訊",
@@ -5879,6 +5957,8 @@
         "fitLabel": "是否適合轉讓",
         "fit": "適合",
         "notFit": "不適合",
+        "fitHint": "請選擇",
+        "notFitNotice": "評為不適合時，這次轉讓會直接結束；日後狀況改善，可重新發起轉讓並再次評估。",
         "conditionsLabel": "附帶條件",
         "conditionsHint": "如有附帶條件請說明",
         "submit": "提交評估"
@@ -5906,8 +5986,8 @@
       "complete": {
         "completed": "轉讓已完成，動物已分配到新計劃",
         "failed": "完成失敗",
-        "button": "完成轉讓（需簽名）",
-        "signatureConfirm": "{{signature}} — 確認完成轉讓"
+        "button": "完成轉讓",
+        "confirmDescription": "確定所有步驟都已完成並結束這筆轉讓嗎？完成後無法復原。"
       },
       "initiate": {
         "submitted": "已發起轉讓申請",
@@ -9421,6 +9501,7 @@
         "amendmentClassifyMinor": "判定為次要修正",
         "amendmentClassifyMajor": "判定為重大修正",
         "amendmentRevisionRequired": "要求修正案補正",
+        "amendmentApply": "套用修正案到計畫書",
         "amendmentEffective": "修正案生效",
         "amendmentImportBackfilled": "補建匯入修正案",
         "amendmentImportFinalized": "完成匯入修正案",

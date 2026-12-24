@@ -414,7 +414,7 @@ impl AnimalObservationService {
                 anesthesia_end, content, no_medication_needed, treatments, remark,
                 created_by, created_at, updated_at
             )
-            VALUES ($1, CURRENT_DATE, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+            VALUES ($1, $11, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
             RETURNING *
             "#,
         )
@@ -428,6 +428,7 @@ impl AnimalObservationService {
         .bind(&source.treatments)
         .bind(&source.remark)
         .bind(created_by)
+        .bind(crate::time::today_taiwan_naive())
         .fetch_one(pool)
         .await?;
 

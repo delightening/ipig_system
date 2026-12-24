@@ -52,10 +52,11 @@ impl SignatureService {
             return Ok(());
         }
         let has_access: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM animal_transfers t
+            r#"SELECT 1::bigint FROM animal_transfers t
                JOIN animals a ON t.animal_id = a.id
-               LEFT JOIN user_protocols up ON up.protocol_id = a.protocol_id
-               WHERE t.id = $1 AND up.user_id = $2"#,
+               JOIN protocols p ON p.iacuc_no = a.iacuc_no
+               LEFT JOIN user_protocols up ON up.protocol_id = p.id AND up.user_id = $2
+               WHERE t.id = $1 AND (p.pi_user_id = $2 OR up.user_id IS NOT NULL)"#,
         )
         .bind(transfer_id)
         .bind(current_user.id)
@@ -90,19 +91,17 @@ impl SignatureService {
 
     /// CSO #2：動物轉讓簽章的簽署權責檢查（非僅計畫成員資格）。
     ///
-    /// 轉讓需三方：獸醫師確認動物狀況 + 轉出計劃 PI + 轉入計劃 PI。
-    /// 簽署者須為 VET 角色，或為轉出 / 轉入計劃（依 from_iacuc_no / to_iacuc_no）的 PI。
-    /// 單純 co-editor / 其他成員不得簽。無 admin escape（依使用者決策）。
+    /// 這一簽是「PI 同意」：簽署者須為轉出 / 轉入計劃（依 from_iacuc_no / to_iacuc_no）的 PI。
+    /// 獸醫師的把關是前一段的 `vet_evaluate`，**不得**代 PI 同意（2026-12-24 使用者裁定，
+    /// 取代 P0-3 當時「VET 亦可核准」的做法）。單純 co-editor / 其他成員不得簽。
+    /// 無 admin escape（依使用者決策）。
     pub async fn check_transfer_signing_authority(
         pool: &PgPool,
         transfer_id: Uuid,
         current_user: &CurrentUser,
     ) -> Result<()> {
-        if current_user.has_role(crate::constants::ROLE_VET) {
-            return Ok(());
-        }
         let is_party_pi: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM animal_transfers t
+            r#"SELECT 1::bigint FROM animal_transfers t
                JOIN protocols p
                  ON p.iacuc_no = t.from_iacuc_no
                  OR p.iacuc_no = t.to_iacuc_no
@@ -117,7 +116,7 @@ impl SignatureService {
             Ok(())
         } else {
             Err(AppError::Forbidden(
-                "僅獸醫師或轉出 / 轉入計劃主持人可簽署此轉讓".into(),
+                "僅轉出 / 轉入計劃主持人可簽署此轉讓".into(),
             ))
         }
     }
@@ -132,7 +131,7 @@ impl SignatureService {
             return Ok(());
         }
         let has_access: Option<(i64,)> = sqlx::query_as(
-            r#"SELECT 1 FROM user_protocols
+            r#"SELECT 1::bigint FROM user_protocols
                WHERE protocol_id = $1 AND user_id = $2"#,
         )
         .bind(protocol_id)
@@ -161,10 +160,11 @@ impl SignatureService {
             return Ok(());
         }
         let query = format!(
-            r#"SELECT 1 FROM {} r
+            r#"SELECT 1::bigint FROM {} r
                JOIN animals a ON r.animal_id = a.id
-               LEFT JOIN user_protocols up ON up.protocol_id = a.protocol_id
-               WHERE r.id = $1 AND up.user_id = $2"#,
+               JOIN protocols p ON p.iacuc_no = a.iacuc_no
+               LEFT JOIN user_protocols up ON up.protocol_id = p.id AND up.user_id = $2
+               WHERE r.id = $1 AND (p.pi_user_id = $2 OR up.user_id IS NOT NULL)"#,
             table
         );
         let has_access: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(query))
@@ -194,10 +194,11 @@ impl SignatureService {
             return Ok(());
         }
         let query = format!(
-            r#"SELECT 1 FROM {} r
+            r#"SELECT 1::bigint FROM {} r
                JOIN animals a ON r.animal_id = a.id
-               LEFT JOIN user_protocols up ON up.protocol_id = a.protocol_id
-               WHERE r.id = $1 AND up.user_id = $2"#,
+               JOIN protocols p ON p.iacuc_no = a.iacuc_no
+               LEFT JOIN user_protocols up ON up.protocol_id = p.id AND up.user_id = $2
+               WHERE r.id = $1 AND (p.pi_user_id = $2 OR up.user_id IS NOT NULL)"#,
             table
         );
         let has_access: Option<(i64,)> = sqlx::query_as(sqlx::AssertSqlSafe(query))

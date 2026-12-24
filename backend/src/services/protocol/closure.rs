@@ -12,8 +12,11 @@
 //! 所以 gate 寫在這裡，用一條 SQL 一次驗完 7 條條件（§5.2a），
 //! 而不是散在呼叫端各自檢查。
 
+use chrono::{DateTime, Utc};
+use serde::Serialize;
 use serde_json::Value as JsonValue;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::status::ensure_no_live_animals_for_closure;
@@ -176,6 +179,47 @@ pub async fn dual_signature_ready(
     // 可能在指派之後才變成同一人（存量資料、或日後放寬規則）。
     // 雙簽的意義是兩個人各自具結，同一人簽兩次不構成雙簽。
     Ok(pi_signer != sd_signer)
+}
+
+/// 結案簽章的顯示用投影。
+#[derive(Debug, Clone, Serialize, FromRow, ToSchema)]
+pub struct ClosureSignature {
+    pub signer_name: Option<String>,
+    pub signed_at: DateTime<Utc>,
+}
+
+/// 讀出兩欄目前**有效**的結案簽章，依序為（PI, SD）；未簽或已作廢為 `None`。
+///
+/// 只供顯示。能不能結案一律由 [`dual_signature_ready`] 判定。
+pub async fn closure_signatures(
+    pool: &PgPool,
+    protocol: &Protocol,
+) -> Result<(Option<ClosureSignature>, Option<ClosureSignature>)> {
+    let pi = valid_closure_signature(pool, protocol.id, protocol.close_pi_signature_id).await?;
+    let sd = valid_closure_signature(pool, protocol.id, protocol.close_sd_signature_id).await?;
+    Ok((pi, sd))
+}
+
+async fn valid_closure_signature(
+    pool: &PgPool,
+    protocol_id: Uuid,
+    signature_id: Option<Uuid>,
+) -> Result<Option<ClosureSignature>> {
+    let Some(signature_id) = signature_id else {
+        return Ok(None);
+    };
+    let signature = sqlx::query_as::<_, ClosureSignature>(
+        r#"SELECT u.display_name AS signer_name, s.signed_at
+           FROM electronic_signatures s
+           LEFT JOIN users u ON u.id = s.signer_id
+           WHERE s.id = $1 AND s.entity_type = $2 AND s.entity_id = $3 AND s.is_valid"#,
+    )
+    .bind(signature_id)
+    .bind(CLOSURE_ENTITY_TYPE)
+    .bind(protocol_id.to_string())
+    .fetch_optional(pool)
+    .await?;
+    Ok(signature)
 }
 
 /// 允許開始簽結案的狀態（設計文件 §5.2）。
