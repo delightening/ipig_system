@@ -134,15 +134,26 @@ impl ProtocolService {
             //
             // 若日後有人回報「以前結得了現在結不了」，正確的回答是「請先完成補登」，
             // 不是放寬這道 gate。要改變這個行為需要使用者重新裁定回溯範圍。
-            let closure_ready = super::closure::dual_signature_ready(
-                tx,
-                protocol.id,
-                protocol.pi_user_id,
-                protocol.study_director_user_id,
-                protocol.close_pi_signature_id,
-                protocol.close_sd_signature_id,
-            )
-            .await?;
+            // 延後審議的計畫從未核准，沒有試驗要具結完成，故不適用雙簽，改為必填理由
+            //（2026-12-24 使用者裁定）。`close_own` 的人已在上面被擋下，走到這裡的
+            // 一定持有完整 change_status 權限。
+            let closing_deferred = protocol.status == ProtocolStatus::Deferred;
+            if closing_deferred && req.remark.as_deref().unwrap_or("").trim().is_empty() {
+                return Err(AppError::Validation(
+                    "延後審議的計畫結案必須填寫理由".to_string(),
+                ));
+            }
+
+            let closure_ready = closing_deferred
+                || super::closure::dual_signature_ready(
+                    tx,
+                    protocol.id,
+                    protocol.pi_user_id,
+                    protocol.study_director_user_id,
+                    protocol.close_pi_signature_id,
+                    protocol.close_sd_signature_id,
+                )
+                .await?;
 
             if !closure_ready {
                 // admin 旁路（裁定 3 / 設計文件 §5.5）。
@@ -255,14 +266,15 @@ impl ProtocolService {
 
         // 驗證 UNDER_REVIEW 狀態必須提供 2-3 位審查委員
         if req.to_status == ProtocolStatus::UnderReview {
-            // 檢查上一個狀態（從預審、獸醫審查或提交/重送進入）
+            // 檢查上一個狀態（從預審、獸醫審查、提交/重送或延後審議進入）
             if protocol.status != ProtocolStatus::VetReview
                 && protocol.status != ProtocolStatus::Resubmitted
                 && protocol.status != ProtocolStatus::PreReview
                 && protocol.status != ProtocolStatus::Submitted
+                && protocol.status != ProtocolStatus::Deferred
             {
                 return Err(AppError::BusinessRule(
-                    "必須從提交、預審、獸醫審查或重送狀態進入正式審查".to_string(),
+                    "必須從提交、預審、獸醫審查、重送或延後審議狀態進入正式審查".to_string(),
                 ));
             }
 

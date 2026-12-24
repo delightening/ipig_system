@@ -72,8 +72,8 @@ export function useProtocolDetail() {
     queryFn: () => signatureApi.getProtocolStatus(id!),
     enabled: !!id && showStatusDialog,
     select: (res) => res.data,
-    // 簽章於獨立「簽署」頁完成（不會 invalidate 此 key），故每次開啟對話框即時重取，
-    // 避免使用者剛簽完、30 秒內重開仍誤顯示「未簽章」而擋下合法核准。
+    // 簽章可能由另一位有權者在別台裝置完成，故每次開啟對話框即時重取，
+    // 避免仍誤顯示「未簽章」而擋下合法核准。
     retry: false,
   })
   // 三態：true=已簽、false=確認未簽、undefined=載入中／查詢失敗（狀態未知）。
@@ -99,7 +99,11 @@ export function useProtocolDetail() {
 
   const availableTransitions = useMemo(() => {
     if (!protocol) return []
-    const base = allowedTransitions[protocol.status] || []
+    // 已核准／暫停的計畫靠雙簽結案（見 ProtocolClosureCard）；從這裡直接結案是管理員
+    // 專用的例外路徑。延後審議從未核准，不需雙簽，有狀態變更權限者皆可結案。
+    const base = (allowedTransitions[protocol.status] || []).filter(
+      status => status !== 'CLOSED' || isAdmin || protocol.status === 'DEFERRED',
+    )
     // Admin 預審駁回通道：SUBMITTED / PRE_REVIEW 階段可駁回（後端亦守衛 admin + 理由必填）
     if (
       isAdmin
@@ -186,6 +190,7 @@ export function useProtocolDetail() {
   const {
     submitMutation,
     changeStatusMutation,
+    signApprovalMutation,
     softDeleteMutation,
     addCommentMutation,
   } = useProtocolMutations({
@@ -346,6 +351,7 @@ export function useProtocolDetail() {
     sectionOptions,
     submitMutation,
     changeStatusMutation,
+    signApprovalMutation,
     softDeleteMutation,
     addCommentMutation,
     canSoftDelete,

@@ -100,6 +100,8 @@ impl ProtocolStatus {
             Approved => matches!(to, Closed | Suspended),
             ApprovedWithConditions => matches!(to, Approved | Closed | Suspended),
             Suspended => matches!(to, Approved | ApprovedWithConditions | Closed),
+            // 延後審議：恢復審查，或不再進行而結案（2026-12-24 使用者裁定）。
+            Deferred => matches!(to, UnderReview | Closed),
             // 其餘審查工作流：維持既有 entry-guard 行為，但禁止直接跳至暫停 / 結案。
             _ => !matches!(to, Suspended | Closed),
         }
@@ -1049,7 +1051,6 @@ mod tests {
             UnderReview,
             RevisionRequired,
             Resubmitted,
-            Deferred,
         ] {
             assert!(
                 !from.can_change_status_to(Suspended),
@@ -1058,6 +1059,20 @@ mod tests {
             assert!(
                 !from.can_change_status_to(Closed),
                 "{from:?} 不應可直接變更為 CLOSED"
+            );
+        }
+    }
+
+    /// 延後審議只有兩條出路：恢復審查、或結案（2026-12-24 使用者裁定）。
+    #[test]
+    fn test_can_change_status_to_deferred_exits() {
+        use ProtocolStatus::*;
+        assert!(Deferred.can_change_status_to(UnderReview));
+        assert!(Deferred.can_change_status_to(Closed));
+        for bad in [Suspended, Approved, ApprovedWithConditions, Rejected, Draft] {
+            assert!(
+                !Deferred.can_change_status_to(bad),
+                "DEFERRED 不應可直接變更為 {bad:?}"
             );
         }
     }

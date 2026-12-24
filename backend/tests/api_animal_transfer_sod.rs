@@ -23,8 +23,9 @@
 //! - 協調段（發起 / 指定 / 完成 / 拒絕）改為 `animal.transfer.manage`，只授予 `IACUC_STAFF`。
 //! - `EXPERIMENT_STAFF` 保留 `animal.record.create`（別處的動物紀錄仍要用），但**不再**能
 //!   推進轉讓——這是「取代而非疊加」的核心回歸。
-//! - 純 `VET` 可核准轉讓。
-//! - 既有的「發起人不得自核」與「非 VET / 非兩造 PI 不得核准」不變。
+//! - 「PI 同意」只有轉出 / 轉入計畫的 PI 能做；獸醫只負責前一段的評估，不得代為同意
+//!   （2026-12-24 使用者裁定，取代 P0-3 當時「純 VET 可核准」的結論，即上列第 2 點）。
+//! - 既有的「發起人不得自核」與「非兩造 PI 不得核准」不變。
 
 mod common;
 
@@ -172,21 +173,28 @@ struct Scene {
     staff_token: String,
     /// 純獸醫（僅 VET，未兼 EXPERIMENT_STAFF）。
     vet_token: String,
-    /// 純獸醫的 user id（驗簽章落庫時的簽署者身分）。
-    vet_id: Uuid,
-    /// 試驗工作人員（僅 EXPERIMENT_STAFF，持 animal.record.create）。
-    worker_token: String,
+    /// 轉出與轉入計畫的 PI——唯一有權「PI 同意」的人。
+    pi_token: String,
+    /// PI 的 user id（驗簽章落庫時的簽署者身分）。
+    pi_id: Uuid,
     animal_id: Uuid,
     /// 轉入計畫的 iacuc_no（與動物目前所屬計畫不同）。
     to_iacuc_no: String,
 }
 
-/// 備妥四個角色 + 兩張計畫 + 一隻可轉讓的動物，並回傳各自的登入 token。
+/// 試驗工作人員（僅 EXPERIMENT_STAFF，持 animal.record.create）的登入 token。
+///
+/// 不放進 [`Scene`]：登入端點每分鐘限 30 次且整個測試執行檔共用，只有用到的測試才登入。
+async fn login_worker(app: &TestApp) -> String {
+    let (_id, email) = seed_login_user(app, "worker", &[ROLE_EXPERIMENT_STAFF]).await;
+    app.login(&email, PASSWORD).await.expect("worker login")
+}
+
+/// 備妥三個角色 + 兩張計畫 + 一隻可轉讓的動物，並回傳各自的登入 token。
 async fn setup_scene(app: &TestApp) -> Scene {
-    let (pi_id, _) = seed_login_user(app, "pi", &[ROLE_PI]).await;
+    let (pi_id, pi_email) = seed_login_user(app, "pi", &[ROLE_PI]).await;
     let (_staff_id, staff_email) = seed_login_user(app, "staff", &[ROLE_IACUC_STAFF]).await;
-    let (vet_id, vet_email) = seed_login_user(app, "vet", &[ROLE_VET]).await;
-    let (_worker_id, worker_email) = seed_login_user(app, "worker", &[ROLE_EXPERIMENT_STAFF]).await;
+    let (_vet_id, vet_email) = seed_login_user(app, "vet", &[ROLE_VET]).await;
 
     let from_iacuc = seed_protocol(app, pi_id).await;
     let to_iacuc_no = seed_protocol(app, pi_id).await;
@@ -199,11 +207,8 @@ async fn setup_scene(app: &TestApp) -> Scene {
             .await
             .expect("staff login"),
         vet_token: app.login(&vet_email, PASSWORD).await.expect("vet login"),
-        vet_id,
-        worker_token: app
-            .login(&worker_email, PASSWORD)
-            .await
-            .expect("worker login"),
+        pi_token: app.login(&pi_email, PASSWORD).await.expect("pi login"),
+        pi_id,
         animal_id,
         to_iacuc_no,
     }
@@ -328,12 +333,12 @@ async fn iacuc_staff_drives_coordination_steps_end_to_end() {
         .auth_post(
             &format!("/api/v1/transfers/{transfer_id}/approve"),
             &serde_json::json!({}),
-            &scene.vet_token,
+            &scene.pi_token,
         )
         .await;
     assert!(
         res.status().is_success(),
-        "獸醫應可核准（簽署權責），實得 {}",
+        "PI 應可核准（簽署權責），實得 {}",
         res.status()
     );
 
@@ -403,12 +408,13 @@ async fn iacuc_staff_can_reject_transfer() {
 async fn experiment_staff_can_no_longer_initiate_transfer() {
     let app = TestApp::spawn().await;
     let scene = setup_scene(&app).await;
+    let worker_token = login_worker(&app).await;
 
     let res = app
         .auth_post(
             &format!("/api/v1/animals/{}/transfers", scene.animal_id),
             &initiate_body(),
-            &scene.worker_token,
+            &worker_token,
         )
         .await;
     assert_eq!(
@@ -430,13 +436,14 @@ async fn experiment_staff_can_no_longer_initiate_transfer() {
 async fn experiment_staff_can_no_longer_assign_complete_or_reject() {
     let app = TestApp::spawn().await;
     let scene = setup_scene(&app).await;
+    let worker_token = login_worker(&app).await;
     let transfer_id = advance_to_plan_assigned(&app, &scene).await;
 
     let res = app
         .auth_put(
             &format!("/api/v1/transfers/{transfer_id}/assign-plan"),
             &serde_json::json!({ "to_iacuc_no": scene.to_iacuc_no }),
-            &scene.worker_token,
+            &worker_token,
         )
         .await;
     assert_eq!(res.status(), 403, "試驗工作人員不得指定轉入計畫");
@@ -445,26 +452,26 @@ async fn experiment_staff_can_no_longer_assign_complete_or_reject() {
         .auth_post(
             &format!("/api/v1/transfers/{transfer_id}/reject"),
             &serde_json::json!({ "reason": "測試" }),
-            &scene.worker_token,
+            &worker_token,
         )
         .await;
     assert_eq!(res.status(), 403, "試驗工作人員不得拒絕轉讓");
 
-    // 完成需先經 PI 同意；先讓獸醫核准，再確認 complete 仍擋住。
+    // 完成需先經 PI 同意；先讓 PI 核准，再確認 complete 仍擋住。
     let res = app
         .auth_post(
             &format!("/api/v1/transfers/{transfer_id}/approve"),
             &serde_json::json!({}),
-            &scene.vet_token,
+            &scene.pi_token,
         )
         .await;
-    assert!(res.status().is_success(), "獸醫核准應成功");
+    assert!(res.status().is_success(), "PI 核准應成功");
 
     let res = app
         .auth_post(
             &format!("/api/v1/transfers/{transfer_id}/complete"),
             &serde_json::json!({}),
-            &scene.worker_token,
+            &worker_token,
         )
         .await;
     assert_eq!(
@@ -474,30 +481,28 @@ async fn experiment_staff_can_no_longer_assign_complete_or_reject() {
     );
 }
 
-// ── 修復第二個既有缺陷：純 VET 可以核准 ────────────────────────────────────────
+// ── 「PI 同意」只限 PI ────────────────────────────────────────────────────────
 
-/// 未兼任 `EXPERIMENT_STAFF` 的獸醫可核准轉讓。
-///
-/// 改動前這裡必然 403：`approve_transfer` 先驗 `animal.record.create`，而 VET
-/// 沒有該權限碼，於是永遠走不到 `check_transfer_signing_authority`——那個檢查
-/// 第一件事就是 `has_role(VET) → Ok`，等於整條 VET 路徑是死的。
+/// 獸醫不得代 PI 同意，且被擋下後流程停在原地、PI 仍可接著同意。
 #[tokio::test]
 #[serial]
-async fn vet_only_user_can_approve_transfer() {
+async fn vet_cannot_approve_in_place_of_pi() {
     let app = TestApp::spawn().await;
     let scene = setup_scene(&app).await;
     let transfer_id = advance_to_plan_assigned(&app, &scene).await;
+    let approve_url = format!("/api/v1/transfers/{transfer_id}/approve");
 
     let res = app
-        .auth_post(
-            &format!("/api/v1/transfers/{transfer_id}/approve"),
-            &serde_json::json!({}),
-            &scene.vet_token,
-        )
+        .auth_post(&approve_url, &serde_json::json!({}), &scene.vet_token)
+        .await;
+    assert_eq!(res.status(), 403, "獸醫不得代 PI 同意轉讓");
+
+    let res = app
+        .auth_post(&approve_url, &serde_json::json!({}), &scene.pi_token)
         .await;
     assert!(
         res.status().is_success(),
-        "純 VET（無 animal.record.create）應可核准轉讓，實得 {}",
+        "PI 應可同意轉讓，實得 {}",
         res.status()
     );
 
@@ -512,14 +517,14 @@ async fn vet_only_user_can_approve_transfer() {
 
 // ── 既有 SoD 行為不得因本次改動而鬆動 ─────────────────────────────────────────
 
-/// 發起人不得自核：讓同一人身兼 `IACUC_STAFF`（可發起）與 `VET`（可簽署），
+/// 發起人不得自核：讓同一人身兼 `IACUC_STAFF`（可發起）、`VET`（可評估）與兩造計畫 PI（可簽署），
 /// 通過簽署權責檢查後仍應被 service 層的自核擋板攔下。
 #[tokio::test]
 #[serial]
 async fn initiator_still_cannot_self_approve() {
     let app = TestApp::spawn().await;
-    let (pi_id, _) = seed_login_user(&app, "pi-self", &[ROLE_PI]).await;
-    let (_dual_id, dual_email) = seed_login_user(&app, "dual", &[ROLE_IACUC_STAFF, ROLE_VET]).await;
+    let (pi_id, dual_email) =
+        seed_login_user(&app, "dual", &[ROLE_IACUC_STAFF, ROLE_VET, ROLE_PI]).await;
     let from_iacuc = seed_protocol(&app, pi_id).await;
     let to_iacuc = seed_protocol(&app, pi_id).await;
     let pen_id = seed_pen(&app).await;
@@ -574,28 +579,33 @@ async fn initiator_still_cannot_self_approve() {
     );
 }
 
-// ── 簽章端點：同型缺陷的修復與其把關 ──────────────────────────────────────────
+// ── 簽章端點：權責與核准端點一致 ──────────────────────────────────────────────
 
-/// `POST /api/v1/signatures/transfer/{id}` 與 `approve_transfer` 是同一個形狀的缺陷：
-/// 權限碼閘排在 `check_transfer_signing_authority` 之前，而 VET 沒有那個碼。
-/// 改動前純 VET 必然 403，改動後應可簽署。
+/// `POST /api/v1/signatures/transfer/{id}`：獸醫被擋、PI 可簽。
 #[tokio::test]
 #[serial]
-async fn vet_only_user_can_sign_transfer_record() {
+async fn only_pi_can_sign_transfer_record() {
     let app = TestApp::spawn().await;
     let scene = setup_scene(&app).await;
     let transfer_id = advance_to_plan_assigned(&app, &scene).await;
+    let sign_url = format!("/api/v1/signatures/transfer/{transfer_id}");
+    let body = serde_json::json!({ "password": PASSWORD });
 
-    let res = app
-        .auth_post(
-            &format!("/api/v1/signatures/transfer/{transfer_id}"),
-            &serde_json::json!({ "password": PASSWORD }),
-            &scene.vet_token,
-        )
-        .await;
+    let res = app.auth_post(&sign_url, &body, &scene.vet_token).await;
+    assert_eq!(res.status(), 403, "獸醫不得代 PI 簽署轉讓");
+
+    let res = app.auth_post(&sign_url, &body, &scene.pi_token).await;
     assert!(
         res.status().is_success(),
-        "純 VET（無 animal.record.create）應可簽署轉讓記錄，實得 {}",
+        "PI 應可簽署轉讓記錄，實得 {}",
+        res.status()
+    );
+
+    // PI 沒有 `aup.protocol.view_all`，查簽章狀態會走到「動物所屬計畫」的關聯查詢。
+    let res = app.auth_get(&sign_url, &scene.pi_token).await;
+    assert!(
+        res.status().is_success(),
+        "PI 應可查詢轉讓簽章狀態，實得 {}",
         res.status()
     );
 
@@ -611,48 +621,45 @@ async fn vet_only_user_can_sign_transfer_record() {
     .expect("query electronic_signatures");
     assert_eq!(
         signer,
-        Some(scene.vet_id),
-        "簽章應落庫，且簽署者須是那位純 VET"
+        Some(scene.pi_id),
+        "簽章應落庫，且簽署者須是 PI 本人"
     );
 }
 
 /// 刪掉權限碼閘之後，簽章端點**不得**因此變寬：
-/// 既非獸醫、也非兩造計畫 PI 的人仍應被 `check_transfer_signing_authority` 擋下。
+/// 非兩造計畫 PI 的人仍應被 `check_transfer_signing_authority` 擋下。
 #[tokio::test]
 #[serial]
-async fn non_vet_non_party_pi_still_cannot_sign_transfer_record() {
+async fn non_party_pi_still_cannot_sign_transfer_record() {
     let app = TestApp::spawn().await;
     let scene = setup_scene(&app).await;
+    let worker_token = login_worker(&app).await;
     let transfer_id = advance_to_plan_assigned(&app, &scene).await;
 
     let res = app
         .auth_post(
             &format!("/api/v1/signatures/transfer/{transfer_id}"),
             &serde_json::json!({ "password": PASSWORD }),
-            &scene.worker_token,
+            &worker_token,
         )
         .await;
-    assert_eq!(
-        res.status(),
-        403,
-        "試驗工作人員既非獸醫也非兩造 PI，不得簽署轉讓記錄"
-    );
+    assert_eq!(res.status(), 403, "試驗工作人員非兩造 PI，不得簽署轉讓記錄");
     let text = res.text().await.unwrap_or_default();
     assert!(
-        text.contains("僅獸醫師或轉出 / 轉入計劃主持人可簽署此轉讓"),
+        text.contains("僅轉出 / 轉入計劃主持人可簽署此轉讓"),
         "403 應來自 check_transfer_signing_authority（證明刪掉權限碼閘沒有讓端點失守），實得 body：{text}"
     );
 }
 
-/// 簽署權責不因本次改動而放寬：既非獸醫、也非兩造計畫 PI 的執秘不得核准。
+/// 簽署權責不因本次改動而放寬：非兩造計畫 PI 的執秘不得核准。
 #[tokio::test]
 #[serial]
-async fn non_vet_non_party_pi_still_cannot_approve() {
+async fn non_party_pi_still_cannot_approve() {
     let app = TestApp::spawn().await;
     let scene = setup_scene(&app).await;
     let transfer_id = advance_to_plan_assigned(&app, &scene).await;
 
-    // 另一位執秘：持 animal.transfer.manage，但不是 VET、也不是兩造計畫的 PI。
+    // 另一位執秘：持 animal.transfer.manage，但不是兩造計畫的 PI。
     let (_other_id, other_email) = seed_login_user(&app, "staff2", &[ROLE_IACUC_STAFF]).await;
     let other_token = app
         .login(&other_email, PASSWORD)
@@ -673,7 +680,7 @@ async fn non_vet_non_party_pi_still_cannot_approve() {
     );
     let text = res.text().await.unwrap_or_default();
     assert!(
-        text.contains("僅獸醫師或轉出 / 轉入計劃主持人可簽署此轉讓"),
+        text.contains("僅轉出 / 轉入計劃主持人可簽署此轉讓"),
         "403 應來自 check_transfer_signing_authority，實得 body：{text}"
     );
 }

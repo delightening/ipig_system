@@ -151,8 +151,10 @@ pub use protocol::ProtocolService;
 //
 // 這個取捨值得：gate 是整個功能唯一擋得住繞過的東西，
 // 而「gate 有沒有寫對」只能靠刻意違反單一條件的測試來證明。
+pub use protocol::closure::closure_signatures as protocol_closure_signatures;
+pub use protocol::closure::ensure_closure_signable as protocol_closure_signable;
 pub use protocol::closure::sign_closure as protocol_closure_sign;
-pub use protocol::closure::{ClosureSigner, CLOSURE_ENTITY_TYPE};
+pub use protocol::closure::{ClosureSignature, ClosureSigner, CLOSURE_ENTITY_TYPE};
 pub use protocol_template_versions::ProtocolTemplateVersionService;
 pub use qa_plan::QaPlanService;
 pub use qau::{QauDashboard, QauService};

@@ -46,8 +46,6 @@
     "processed": "Processing...",
     "confirmTitle": "Confirm",
     "deleteTitle": "Confirm Delete",
-    "closeTitle": "Confirm Close",
-    "closeDescription": "Are you sure you want to close this project? This action cannot be undone.",
     "close": "Close",
     "closeDialog": "Close",
     "update": "Update",
@@ -628,7 +626,9 @@
           "remark": "Remarks (Optional)",
           "remarkPlaceholder": "Enter reason or description...",
           "confirm": "Confirm Change",
-          "signatureRequired": "An electronic signature (IACUC chair/secretary) is required before approval. Please sign the protocol first, then approve."
+          "signatureRequired": "An electronic signature (IACUC chair or secretary) is required before approval.",
+          "reasonRequired": "Reason (Required)",
+          "closeBypassWarning": "The PI and the Study Director have not both signed this closure. Closing directly is an administrator exception; the reason is kept in the audit log."
         },
         "comment": {
           "title": "Add Review Comment",
@@ -942,7 +942,16 @@
         "signatures": "10. Electronic Signatures"
       }
     },
-    "deleteTitle": "Delete Protocol"
+    "deleteTitle": "Delete Protocol",
+    "closure": {
+      "title": "Closure Signatures",
+      "description": "The protocol closes automatically once both the PI and the Study Director have signed. This cannot be undone.",
+      "pi": "Principal Investigator (PI)",
+      "sd": "Study Director",
+      "sign": "Sign Closure",
+      "signed": "Signed. The protocol closes once the other party signs.",
+      "closed": "Both parties have signed. The protocol is closed."
+    }
   },
   "language": {
     "zhTW": "繁體中文",
@@ -2159,7 +2168,9 @@
     "signRequired": "Signature required",
     "signSuccess": "Signature completed",
     "signFailed": "Signature failed",
-    "resignBtn": "Re-sign"
+    "resignBtn": "Re-sign",
+    "password": "Login Password",
+    "passwordPlaceholder": "Enter your login password to verify your identity"
   },
   "animalDetail": {
     "notFound": "Animal not found",
@@ -5781,7 +5792,8 @@
         "otherSamplingHint": "Describe other sampling site",
         "bloodSampled": "Blood Sampled (ml)",
         "bloodVolumeHint": "Enter blood sampling volume",
-        "photoPlaceholder": "Drag photos here, or click to select photos"
+        "photoPlaceholder": "Drag photos here, or click to select photos",
+        "saveBeforeSign": "Save the current changes first, then reopen this record to sign."
       },
       "tab": {
         "description": "Record sacrifice and sampling information after the study ends",
@@ -5906,8 +5918,8 @@
       "complete": {
         "completed": "Transfer completed; the animal has been assigned to the new protocol",
         "failed": "Completion failed",
-        "button": "Complete Transfer (Signature Required)",
-        "signatureConfirm": "{{signature}} — Confirm Transfer Completion"
+        "button": "Complete Transfer",
+        "confirmDescription": "Confirm that all steps are done and finish this transfer? This cannot be undone."
       },
       "initiate": {
         "submitted": "Transfer request initiated",

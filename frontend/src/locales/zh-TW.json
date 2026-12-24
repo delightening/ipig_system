@@ -46,8 +46,6 @@
     "processed": "處理中...",
     "confirmTitle": "確認",
     "deleteTitle": "確認刪除",
-    "closeTitle": "確認結案",
-    "closeDescription": "確定要結案此計畫嗎？此操作無法復原。",
     "close": "結案",
     "closeDialog": "關閉",
     "update": "更新",
@@ -628,7 +626,9 @@
           "remark": "備註說明（選填）",
           "remarkPlaceholder": "輸入狀態變更的原因或說明...",
           "confirm": "確認變更",
-          "signatureRequired": "核准前須先完成計畫電子簽章（IACUC 主席/秘書）。請先於「簽署」頁面完成簽章後再核准。"
+          "signatureRequired": "核准前須先完成計畫電子簽章（IACUC 主席或執行秘書）。",
+          "reasonRequired": "理由（必填）",
+          "closeBypassWarning": "此計畫尚未經計畫主持人與計劃負責人雙簽。直接結案屬管理員例外處理，理由會留存於稽核紀錄。"
         },
         "comment": {
           "title": "新增審查意見",
@@ -942,7 +942,16 @@
       "validUntil": "（有效至 {{date}}）",
       "noExpiry": "（未設期限）"
     },
-    "deleteTitle": "刪除計畫書"
+    "deleteTitle": "刪除計畫書",
+    "closure": {
+      "title": "結案簽署",
+      "description": "計畫主持人與計劃負責人都簽署後，計畫會自動結案。結案後無法復原。",
+      "pi": "計畫主持人（PI）",
+      "sd": "計劃負責人（Study Director）",
+      "sign": "簽署結案",
+      "signed": "已簽署，待另一方簽署後結案",
+      "closed": "雙方皆已簽署，計畫已結案"
+    }
   },
   "language": {
     "zhTW": "繁體中文",
@@ -2228,7 +2237,9 @@
     "signRequired": "需要簽名確認",
     "signSuccess": "簽章完成",
     "signFailed": "簽章失敗",
-    "resignBtn": "重新簽名"
+    "resignBtn": "重新簽名",
+    "password": "登入密碼",
+    "passwordPlaceholder": "請輸入您的登入密碼以確認身分"
   },
   "animalDetail": {
     "notFound": "找不到此動物",
@@ -5781,7 +5792,8 @@
         "otherSamplingHint": "請輸入其他採樣部位說明",
         "bloodSampled": "採樣血液 (ml)",
         "bloodVolumeHint": "請輸入血液採樣量",
-        "photoPlaceholder": "拖曳照片到此處，或點擊選擇照片"
+        "photoPlaceholder": "拖曳照片到此處，或點擊選擇照片",
+        "saveBeforeSign": "請先儲存目前的內容，再重新開啟此紀錄簽名。"
       },
       "tab": {
         "description": "記錄實驗結束後的犧牲與採樣資訊",
@@ -5906,8 +5918,8 @@
       "complete": {
         "completed": "轉讓已完成，動物已分配到新計劃",
         "failed": "完成失敗",
-        "button": "完成轉讓（需簽名）",
-        "signatureConfirm": "{{signature}} — 確認完成轉讓"
+        "button": "完成轉讓",
+        "confirmDescription": "確定所有步驟都已完成並結束這筆轉讓嗎？完成後無法復原。"
       },
       "initiate": {
         "submitted": "已發起轉讓申請",

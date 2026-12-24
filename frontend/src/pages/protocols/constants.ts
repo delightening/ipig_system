@@ -34,7 +34,7 @@ export const allowedTransitions: Record<ProtocolStatus, ProtocolStatus[]> = {
   APPROVED: ['SUSPENDED', 'CLOSED'],
   APPROVED_WITH_CONDITIONS: ['APPROVED', 'SUSPENDED', 'CLOSED'],
   DEFERRED: ['UNDER_REVIEW', 'CLOSED'],
-  REJECTED: ['CLOSED'],
+  REJECTED: [],
   SUSPENDED: ['APPROVED', 'APPROVED_WITH_CONDITIONS', 'CLOSED'],
   CLOSED: [],
   DELETED: [],

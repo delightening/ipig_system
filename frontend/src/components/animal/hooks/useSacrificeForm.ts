@@ -2,8 +2,7 @@ import { useState, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
-import api, { AnimalSacrifice, signatureApi } from '@/lib/api'
-import type { SignatureData } from '@/components/ui/handwritten-signature-pad'
+import api, { AnimalSacrifice, signatureApi, type SignRecordRequest } from '@/lib/api'
 import type { FileInfo } from '@/components/ui/file-upload'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
@@ -48,14 +47,14 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
     const queryClient = useQueryClient()
     const isEdit = !!sacrifice
     const [formData, setFormData] = useState<SacrificeFormData>(defaultFormData)
-    const [signatureData, setSignatureData] = useState<SignatureData | null>(null)
+    const [savedData, setSavedData] = useState<SacrificeFormData | null>(null)
 
     useEffect(() => {
         if (sacrifice) {
             const samplingArray = sacrifice.sampling
                 ? sacrifice.sampling.split(',').map((s) => s.trim()).filter(Boolean)
                 : []
-            setFormData({
+            const saved: SacrificeFormData = {
                 sacrifice_date: sacrifice.sacrifice_date ? sacrifice.sacrifice_date.split('T')[0] : new Date().toISOString().split('T')[0],
                 zoletil_dose: sacrifice.zoletil_dose || '',
                 method_electrocution: sacrifice.method_electrocution,
@@ -67,9 +66,12 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
                 blood_volume_ml: sacrifice.blood_volume_ml?.toString() || '',
                 confirmed_sacrifice: sacrifice.confirmed_sacrifice,
                 photos: [],
-            })
+            }
+            setFormData(saved)
+            setSavedData(saved)
         } else {
             setFormData(defaultFormData)
+            setSavedData(null)
         }
     }, [sacrifice, open])
 
@@ -127,12 +129,9 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
     })
 
     const signMutation = useMutation({
-        mutationFn: async (sigData: SignatureData) => {
+        mutationFn: async (payload: SignRecordRequest) => {
             if (!sacrifice?.id) return
-            return signatureApi.signSacrifice(sacrifice.id, {
-                handwriting_svg: sigData.svg,
-                stroke_data: sigData.strokeData,
-            })
+            return signatureApi.signSacrifice(sacrifice.id, payload)
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['sacrifice-signature', sacrifice?.id] })
@@ -156,6 +155,10 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
         retry: false,
     })
 
+    // 簽章綁定的是已儲存的內容，且簽完即鎖定；有未存的修改就簽，會把舊內容鎖住。
+    const canSign = !!savedData?.confirmed_sacrifice
+        && JSON.stringify(formData) === JSON.stringify(savedData)
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
         mutation.mutate(formData)
@@ -163,7 +166,7 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
 
     return {
         t, formData, setFormData, isEdit, mutation, signMutation,
-        signatureData, setSignatureData, signatureStatus,
+        signatureStatus, canSign,
         handleSamplingChange, handlePhotoUpload, handleSubmit,
         hasOtherSampling: formData.sampling.includes('其他'),
     }

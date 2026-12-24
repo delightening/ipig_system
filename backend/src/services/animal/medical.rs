@@ -352,7 +352,13 @@ impl AnimalMedicalService {
         // Gemini PR #183 HIGH：confirmed_sacrifice + 無法轉換時明確拒絕，避免
         // 產生「犧牲紀錄已確認但動物狀態未變更」的不一致（比照 sudden_death）。
         // can_transition_to 內部已處理 terminal 狀態，移除多餘 is_terminal 檢查。
-        if req.confirmed_sacrifice && !animal.status.can_transition_to(AnimalStatus::Euthanized) {
+        // 已是 euthanized 者放行：安樂死單執行時會先轉狀態、並留一筆未確認的空白犧牲紀錄
+        // 供執行者補填，若這裡拒絕，那筆紀錄永遠無法確認。
+        let already_euthanized = animal.status == AnimalStatus::Euthanized;
+        if req.confirmed_sacrifice
+            && !already_euthanized
+            && !animal.status.can_transition_to(AnimalStatus::Euthanized)
+        {
             return Err(AppError::BadRequest(format!(
                 "無法將「{}」狀態的動物標為安樂死",
                 animal.status.display_name()
@@ -413,7 +419,7 @@ impl AnimalMedicalService {
 
         // 犧牲確認時自動將動物狀態設為 euthanized；animal 已在 tx 內 FOR UPDATE 鎖住，
         // 此 UPDATE 安全。上方已驗過 can_transition_to，這裡無需重複檢查。
-        if req.confirmed_sacrifice {
+        if req.confirmed_sacrifice && !already_euthanized {
             sqlx::query(
                 "UPDATE animals SET status = 'euthanized', pen_location = NULL, updated_at = NOW() WHERE id = $1",
             )

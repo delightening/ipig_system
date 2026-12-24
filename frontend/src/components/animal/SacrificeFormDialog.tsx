@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { AnimalSacrifice } from '@/lib/api'
 import { uiLocale } from '@/lib/utils'
 import { sanitizeSvg } from '@/lib/sanitize'
-import { HandwrittenSignaturePad } from '@/components/ui/handwritten-signature-pad'
+import { PasswordSignatureForm } from '@/components/ui/password-signature-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -150,16 +150,14 @@ export function SacrificeFormDialog({ open, onOpenChange, animalId, earTag, sacr
               ) : (
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">{sf.t('signature.signRequired')}</p>
-                  <HandwrittenSignaturePad onSignatureChange={sf.setSignatureData} height={180}
-                    disabled={sf.signatureStatus?.is_locked} />
-                  {sf.isEdit && sacrifice?.id && sf.signatureData && (
-                    <Button type="button" size="sm" className="bg-primary hover:bg-primary/90"
-                      disabled={sf.signMutation.isPending}
-                      onClick={() => sf.signMutation.mutate(sf.signatureData!)}>
-                      {sf.signMutation.isPending && <Loader2 className="h-4 w-4 mr-1 animate-spin" />}
-                      <CheckCircle2 className="w-4 h-4 mr-1" />
-                      {sf.t('signature.confirmSign')}
-                    </Button>
+                  {sf.canSign ? (
+                    <PasswordSignatureForm
+                      onSign={(payload) => sf.signMutation.mutate(payload)}
+                      isPending={sf.signMutation.isPending} />
+                  ) : (
+                    <p className="text-sm text-status-warning-text">
+                      {t('animalActions.sacrifice.form.saveBeforeSign')}
+                    </p>
                   )}
                 </div>
               )}

@@ -391,7 +391,7 @@ impl AnimalTransferService {
             )));
         }
 
-        // #179 SoD：發起轉讓者不得自行核准（職權分離）。簽署權責（VET / 轉出入計劃 PI）
+        // #179 SoD：發起轉讓者不得自行核准（職權分離）。簽署權責（轉出入計劃 PI）
         // 由 handler 端 check_transfer_signing_authority 把關。
         if before.initiated_by == user.id {
             return Err(AppError::Forbidden(
