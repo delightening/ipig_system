@@ -122,12 +122,24 @@ async fn deferred_protocol_returns_to_review() {
     let staff = seed_user(&app, ROLE_IACUC_STAFF).await;
     let r1 = seed_user(&app, ROLE_REVIEWER).await;
     let r2 = seed_user(&app, ROLE_REVIEWER).await;
+    let r3 = seed_user(&app, ROLE_REVIEWER).await;
     let (id, _) = seed_protocol(&app, "DEFERRED", pi.id, sd.id).await;
+    let url = format!("/api/v1/protocols/{id}/status");
+
+    for (reviewers, why) in [
+        (vec![r1.id, r2.id], "兩位委員不得送審"),
+        (vec![r1.id, r2.id, r2.id], "同一位委員不得重複計算"),
+    ] {
+        let body = json!({"to_status": "UNDER_REVIEW", "reviewer_ids": reviewers});
+        let res = app.auth_post(&url, &body, &staff.token).await;
+        assert!(res.status().is_client_error(), "{why}");
+        assert_eq!(protocol_status(&app, id).await, "DEFERRED");
+    }
 
     let res = app
         .auth_post(
-            &format!("/api/v1/protocols/{id}/status"),
-            &json!({"to_status": "UNDER_REVIEW", "reviewer_ids": [r1.id, r2.id]}),
+            &url,
+            &json!({"to_status": "UNDER_REVIEW", "reviewer_ids": [r1.id, r2.id, r3.id]}),
             &staff.token,
         )
         .await;

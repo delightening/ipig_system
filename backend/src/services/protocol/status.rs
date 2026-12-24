@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use serde_json::Value;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
@@ -18,6 +20,9 @@ use crate::{
     AppError, Result,
 };
 use validator::Validate;
+
+/// 每份計畫送正式審查時須指派的審查委員人數。
+const REQUIRED_REVIEWERS: usize = 3;
 
 impl ProtocolService {
     /// Transaction 版本：在既有 transaction 內變更計畫狀態（R26-8 Phase 2 核心）
@@ -265,7 +270,7 @@ impl ProtocolService {
             ));
         }
 
-        // 驗證 UNDER_REVIEW 狀態必須提供 2-3 位審查委員
+        // 驗證 UNDER_REVIEW 狀態必須提供三位審查委員
         if req.to_status == ProtocolStatus::UnderReview {
             // 檢查上一個狀態（從預審、獸醫審查、提交/重送或延後審議進入）
             if protocol.status != ProtocolStatus::VetReview
@@ -284,8 +289,12 @@ impl ProtocolService {
                 .as_ref()
                 .ok_or_else(|| AppError::Validation("必須選擇審查委員".to_string()))?;
 
-            if reviewer_ids.len() < 2 || reviewer_ids.len() > 3 {
-                return Err(AppError::Validation("必須選擇 2-3 位審查委員".to_string()));
+            // 一律三位，與 SOP 一致（2026-12-24 使用者裁定）；同一人重複填寫不算數。
+            let distinct: HashSet<&Uuid> = reviewer_ids.iter().collect();
+            if reviewer_ids.len() != REQUIRED_REVIEWERS || distinct.len() != REQUIRED_REVIEWERS {
+                return Err(AppError::Validation(format!(
+                    "必須選擇 {REQUIRED_REVIEWERS} 位不同的審查委員"
+                )));
             }
         }
 

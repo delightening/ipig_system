@@ -44,3 +44,6 @@ export const allowedTransitions: Record<ProtocolStatus, ProtocolStatus[]> = {
 export const REVIEWABLE_STATUSES: ProtocolStatus[] = [
   'SUBMITTED', 'PRE_REVIEW', 'VET_REVIEW', 'UNDER_REVIEW', 'APPROVED', 'APPROVED_WITH_CONDITIONS',
 ]
+
+/** 每份計畫送正式審查時須指派的審查委員人數（SOP 規定三位，後端同步檢查） */
+export const REQUIRED_REVIEWERS = 3
