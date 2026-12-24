@@ -18,6 +18,16 @@ export type {
 } from './byproductSample'
 export { animalFieldCorrectionApi } from './animalFieldCorrection'
 export { signatureApi } from './signature'
+export { euthanasiaApi } from './euthanasia'
+export type {
+  ChairDecision,
+  EuthanasiaAppealSummary,
+  EuthanasiaOrder,
+  EuthanasiaOrderActions,
+  EuthanasiaOrderDetail,
+  EuthanasiaOrderStatus,
+  EuthanasiaSignature,
+} from './euthanasia'
 export type { SignRecordRequest, SignRecordResponse, SignatureInfo, SignatureStatusResponse } from './signature'
 export { treatmentDrugApi } from './treatmentDrug'
 export { facilityApi } from './facility'

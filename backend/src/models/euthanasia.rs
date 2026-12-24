@@ -130,6 +130,17 @@ pub struct CreateEuthanasiaAppealRequest {
     pub version: Option<i32>,
 }
 
+/// 開單獸醫撤回安樂死單請求
+///
+/// 理由必填：撤回會讓一張已通知 PI 的單據失效，稽核上必須說得出為什麼。
+#[derive(Debug, Deserialize, Validate)]
+pub struct WithdrawEuthanasiaOrderRequest {
+    #[validate(length(min = 1, max = 2_000, message = "Reason must be 1-2000 characters"))]
+    pub reason: String,
+    /// 樂觀鎖版本號
+    pub version: Option<i32>,
+}
+
 /// PI 同意執行安樂死請求（R30-A 新增 — 攜帶簽章與 version）
 ///
 /// 簽章為強制：PI 批准是 21 CFR §11 非否認性節點，必須密碼或手寫驗證身分。
@@ -261,6 +272,47 @@ pub struct EuthanasiaAppealResponse {
     pub pi_name: Option<String>,
     #[sqlx(default)]
     pub chair_name: Option<String>,
+}
+
+/// 「依動物查安樂死單」回應裡的暫緩申請摘要（每張單最新一筆）。
+#[derive(Debug, Clone, Serialize)]
+pub struct EuthanasiaAppealSummary {
+    pub id: Uuid,
+    pub reason: String,
+    /// `None` = 申請暫緩當下找不到主席、尚無指定裁決者（見 `pi_appeal`）。
+    pub chair_user_id: Option<Uuid>,
+    pub chair_name: Option<String>,
+    pub chair_decision: Option<String>,
+    pub chair_decided_at: Option<DateTime<Utc>>,
+    pub chair_deadline_at: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    /// 樂觀鎖版本號，裁決時原樣帶回
+    pub version: i32,
+}
+
+/// 目前使用者對一張安樂死單可做的動作。
+///
+/// 由後端算好再給前端：PI 代理人、仲裁權、執行權的判準都在後端，前端照抄一份
+/// 必然會漂移。旗標只決定按鈕顯不顯示，實際授權仍由各寫入端點自己把關。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct EuthanasiaOrderActions {
+    /// PI（或生效中的 PI 代理人）可同意執行／申請暫緩
+    pub can_respond: bool,
+    /// 可裁決暫緩申請
+    pub can_decide: bool,
+    /// 可執行安樂死
+    pub can_execute: bool,
+    /// 開單獸醫可撤回（PI 尚未回應前）
+    pub can_withdraw: bool,
+}
+
+/// 「依動物查安樂死單」的單筆回應：單據 + 最新一筆暫緩申請 + 可做的動作。
+#[derive(Debug, Serialize)]
+pub struct EuthanasiaOrderDetail {
+    #[serde(flatten)]
+    pub order: EuthanasiaOrderResponse,
+    pub appeal: Option<EuthanasiaAppealSummary>,
+    pub actions: EuthanasiaOrderActions,
 }
 
 /// 審查委員決議回應

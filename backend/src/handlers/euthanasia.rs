@@ -13,7 +13,7 @@ use crate::{
     middleware::{ActorContext, CurrentUser},
     models::{
         ChairDecisionRequest, CreateEuthanasiaAppealRequest, CreateEuthanasiaOrderRequest,
-        ExecuteEuthanasiaRequest, PiApproveEuthanasiaRequest,
+        ExecuteEuthanasiaRequest, PiApproveEuthanasiaRequest, WithdrawEuthanasiaOrderRequest,
     },
     services::EuthanasiaService,
     AppState,
@@ -112,6 +112,46 @@ pub async fn get_pending_orders(
     let orders = EuthanasiaService::get_pending_orders_for_pi(&state.db, auth.id).await?;
 
     Ok(Json(orders))
+}
+
+/// 取得某隻動物的安樂死單（含最新暫緩申請與目前使用者可做的動作）
+/// GET /api/v1/euthanasia/orders/by-animal/{animal_id}
+///
+/// 可見範圍與動作旗標由 service 依 viewer 判定，見
+/// `EuthanasiaService::list_orders_for_animal`。
+pub async fn list_orders_by_animal(
+    State(state): State<AppState>,
+    Path(animal_id): Path<Uuid>,
+    Extension(auth): Extension<CurrentUser>,
+) -> Result<impl IntoResponse, AppError> {
+    let orders = EuthanasiaService::list_orders_for_animal(&state.db, &auth, animal_id).await?;
+    Ok(Json(orders))
+}
+
+/// 取得輪到目前使用者處理的安樂死單（儀表板待辦）
+/// GET /api/v1/euthanasia/orders/todo
+pub async fn list_todo_orders(
+    State(state): State<AppState>,
+    Extension(auth): Extension<CurrentUser>,
+) -> Result<impl IntoResponse, AppError> {
+    let orders = EuthanasiaService::list_actionable_orders(&state.db, &auth).await?;
+    Ok(Json(orders))
+}
+
+/// 開單獸醫撤回安樂死單（PI 尚未回應前）
+/// POST /api/v1/euthanasia/orders/{id}/withdraw
+///
+/// 物件級授權在 service：只認開單獸醫本人或 admin（`EuthanasiaService::withdraw`）。
+pub async fn withdraw_order(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+    Extension(auth): Extension<CurrentUser>,
+    Json(req): Json<WithdrawEuthanasiaOrderRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    req.validate()?;
+    let actor = ActorContext::User(auth);
+    let order = EuthanasiaService::withdraw(&state.db, &actor, id, &req).await?;
+    Ok(Json(order))
 }
 
 /// PI 同意執行安樂死

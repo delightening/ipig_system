@@ -465,6 +465,14 @@ pub fn routes() -> Router<AppState> {
             get(handlers::euthanasia::get_pending_orders),
         )
         .route(
+            "/euthanasia/orders/todo",
+            get(handlers::euthanasia::list_todo_orders),
+        )
+        .route(
+            "/euthanasia/orders/by-animal/{animal_id}",
+            get(handlers::euthanasia::list_orders_by_animal),
+        )
+        .route(
             "/euthanasia/orders/{id}",
             get(handlers::euthanasia::get_order),
         )
@@ -479,6 +487,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/euthanasia/orders/{id}/execute",
             post(handlers::euthanasia::execute_order),
+        )
+        .route(
+            "/euthanasia/orders/{id}/withdraw",
+            post(handlers::euthanasia::withdraw_order),
         )
         .route(
             "/euthanasia/appeals/{id}/decide",
