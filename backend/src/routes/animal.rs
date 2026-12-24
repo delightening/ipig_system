@@ -71,6 +71,10 @@ pub fn routes() -> Router<AppState> {
             get(handlers::get_animal_client_info),
         )
         .route(
+            "/animals/{id}/quarantine-end",
+            put(handlers::set_animal_quarantine_end),
+        )
+        .route(
             "/animals/{id}/vet-read",
             post(handlers::mark_animal_vet_read),
         )

@@ -18,7 +18,8 @@ use crate::{
     require_permission,
     services::{
         access, animal_excel_export, AnimalService, BackfillIacucEventDateRequest,
-        BackfillIacucEventDateResponse, IacucEventBackfill,
+        BackfillIacucEventDateResponse, IacucEventBackfill, QuarantineEndResponse,
+        SetQuarantineEndRequest,
     },
     AppError, AppState, Result,
 };
@@ -438,6 +439,39 @@ pub async fn batch_assign_animals(
     let actor = ActorContext::User(current_user.clone());
     let animals = AnimalService::batch_assign(&state.db, &actor, &req).await?;
     Ok(Json(animals))
+}
+
+/// 獸醫師調整隔離結束日（提前或延後，需填原因）
+#[utoipa::path(
+    put,
+    path = "/api/v1/animals/{id}/quarantine-end",
+    request_body = SetQuarantineEndRequest,
+    responses(
+        (status = 200, description = "調整成功", body = QuarantineEndResponse),
+        (status = 400, description = "原因空白、日期超出範圍，或動物已離場"),
+        (status = 401, description = "未授權"),
+        (status = 403, description = "沒有獸醫師權限"),
+        (status = 404, description = "找不到動物")
+    ),
+    params(
+        ("id" = Uuid, Path, description = "動物 ID")
+    ),
+    tag = "動物管理",
+    security(("bearer" = []))
+)]
+pub async fn set_animal_quarantine_end(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<SetQuarantineEndRequest>,
+) -> Result<Json<QuarantineEndResponse>> {
+    require_permission!(current_user, "animal.vet.recommend");
+    let scope =
+        access::Scoped::<access::AnimalWrite>::authorize(&state.db, &current_user, id).await?;
+
+    let actor = ActorContext::User(current_user.clone());
+    let res = AnimalService::set_quarantine_end(&state.db, &actor, scope, &req).await?;
+    Ok(Json(res))
 }
 
 /// 標記動物為獸醫已讀

@@ -21,6 +21,7 @@ import { Can } from '@/components/auth'
 import { PERMISSIONS } from '@/lib/permissions.generated'
 
 import { getPenLocationDisplay } from '../constants'
+import { QuarantineField } from './QuarantineField'
 
 interface AnimalHeaderCardProps {
   animalId: string
@@ -246,6 +247,7 @@ function RightColumn({
         <span className="text-sm text-muted-foreground">{t('animals.gender')}</span>
         <p className="font-medium">{t(`animals.genderLabels.${animal.gender}`)}</p>
       </div>
+      <QuarantineField animal={animal} />
     </div>
   )
 }
