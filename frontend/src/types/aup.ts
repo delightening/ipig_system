@@ -181,6 +181,8 @@ export interface ProtocolVersion {
     content_snapshot: ProtocolWorkingContent
     submitted_at: string
     submitted_by: string
+    /** 由哪一筆變更申請套用而來；無 = 送審或補登產生的版本 */
+    amendment_id?: string | null
 }
 
 export interface ProtocolStatusHistory {

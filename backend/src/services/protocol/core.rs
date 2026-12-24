@@ -98,7 +98,9 @@ fn validate_import_milestone_order(
 ///
 /// 只認這兩個字串、不認 `"TRUE"` / `"1"` / `"yes"`：因為判準是**與 migration 對齊**，
 /// 不是「盡量寬容」。migration 的 `= 'true'` 也不認那些，多認就又製造新的分歧。
-fn glp_flag_in_content(content: Option<&serde_json::Value>) -> Option<bool> {
+pub(in crate::services) fn glp_flag_in_content(
+    content: Option<&serde_json::Value>,
+) -> Option<bool> {
     let value = content
         .and_then(|c| c.get("basic"))
         .and_then(|b| b.get("is_glp"))?;

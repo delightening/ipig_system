@@ -419,3 +419,91 @@ async fn unfit_evaluation_ends_transfer() {
     let res = app.auth_post(&initiate_url, &initiate, &staff).await;
     assert!(res.status().is_success(), "結束後應可重新發起轉讓");
 }
+
+/// A7：變更核准後須先由執行秘書套用到計畫書（存成新版本），才能標記為生效。
+#[tokio::test]
+#[serial]
+async fn approved_amendment_must_be_applied_before_effective() {
+    let app = TestApp::spawn().await;
+    let (pi, pi_email) = seed_user(&app, ROLE_PI).await;
+    let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
+    let staff = login(&app, &staff_email).await;
+    let pi_token = login(&app, &pi_email).await;
+    let (protocol_id, _) = seed_protocol(&app, "APPROVED", pi, None).await;
+    let id = seed_amendment(&app, protocol_id, pi).await;
+    let apply_url = format!("/api/v1/amendments/{id}/apply");
+    let effective_url = format!("/api/v1/amendments/{id}/effective");
+    let content = json!({"basic": {"is_glp": false}, "purpose": {"significance": "變更後"}});
+    let apply =
+        |content: &Value, version: i32| json!({"working_content": content, "version": version});
+
+    let res = app.auth_post(&apply_url, &apply(&content, 1), &staff).await;
+    assert!(res.status().is_client_error(), "審查中的變更不得套用");
+    sqlx::query("UPDATE amendments SET status = 'ADMIN_APPROVED' WHERE id = $1")
+        .bind(id)
+        .execute(&app.db_pool)
+        .await
+        .expect("approve amendment");
+    let version: i32 = sqlx::query_scalar("SELECT version FROM protocols WHERE id = $1")
+        .bind(protocol_id)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("protocol version");
+
+    let res = app
+        .auth_get("/api/v1/hr/staff?include_external=true", &staff)
+        .await;
+    assert_eq!(res.status(), 200, "執秘改計畫人員時須取得到同仁名單");
+    let res = app.auth_post(&effective_url, &json!({}), &staff).await;
+    assert!(res.status().is_client_error(), "未套用不得標記生效");
+    let res = app
+        .auth_post(&apply_url, &apply(&content, version), &pi_token)
+        .await;
+    assert_eq!(res.status(), 403, "PI 不得套用");
+    let res = app
+        .auth_post(&apply_url, &apply(&content, version + 1), &staff)
+        .await;
+    assert_eq!(res.status(), 409, "計畫書已被改過時不得覆蓋");
+    let glp = json!({"basic": {"is_glp": true}});
+    let res = app
+        .auth_post(&apply_url, &apply(&glp, version), &staff)
+        .await;
+    assert!(res.status().is_client_error(), "不得藉套用改變 GLP 屬性");
+
+    let res = app
+        .auth_post(&apply_url, &apply(&content, version), &staff)
+        .await;
+    assert!(res.status().is_success(), "套用失敗：{}", res.status());
+    let (stored, snapshot): (Value, Value) = sqlx::query_as(
+        "SELECT p.working_content, v.content_snapshot FROM protocols p \
+         JOIN protocol_versions v ON v.protocol_id = p.id WHERE v.amendment_id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("applied version");
+    assert_eq!((&stored, &snapshot), (&content, &content));
+
+    let mut same = apply(&content, version + 1);
+    let res = app.auth_post(&apply_url, &same, &staff).await;
+    assert!(res.status().is_client_error(), "內容沒變須說明原因");
+    same["remark"] = json!("不影響計畫書內容");
+    let res = app.auth_post(&apply_url, &same, &staff).await;
+    assert!(res.status().is_success(), "填寫說明後應可套用");
+
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_activity_logs WHERE entity_id = $1 AND event_type = 'AMENDMENT_APPLY'",
+    )
+    .bind(protocol_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("count audit");
+    assert_eq!(audits, 2);
+
+    let res = app.auth_post(&effective_url, &json!({}), &staff).await;
+    assert!(res.status().is_success(), "套用後應可標記生效");
+    let res = app
+        .auth_post(&apply_url, &apply(&json!({}), version + 2), &staff)
+        .await;
+    assert!(res.status().is_client_error(), "生效後不得再套用");
+}

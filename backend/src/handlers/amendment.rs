@@ -7,12 +7,14 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
+    constants::ROLE_IACUC_STAFF,
     middleware::{ActorContext, CurrentUser},
     models::{
         Amendment, AmendmentListItem, AmendmentQuery, AmendmentReviewAssignmentResponse,
-        AmendmentStatusHistory, AmendmentVersion, ChangeAmendmentStatusRequest,
-        ClassifyAmendmentRequest, CreateAmendmentRequest, CreateHistoricalAmendmentRequest,
-        FinalizeHistoricalAmendmentRequest, MarkAmendmentEffectiveRequest, PendingCountResponse,
+        AmendmentStatusHistory, AmendmentVersion, ApplyAmendmentRequest,
+        ChangeAmendmentStatusRequest, ClassifyAmendmentRequest, CreateAmendmentRequest,
+        CreateHistoricalAmendmentRequest, FinalizeHistoricalAmendmentRequest,
+        MarkAmendmentEffectiveRequest, PendingCountResponse, ProtocolVersion,
         RecordAmendmentDecisionRequest, RecordHistoricalReviewsRequest, UpdateAmendmentRequest,
     },
     require_permission,
@@ -399,6 +401,30 @@ pub async fn change_amendment_status(
     });
 
     Ok(Json(amendment))
+}
+
+/// 把已核准的變更套用到計畫書（存成新版本）
+/// POST /amendments/:id/apply
+pub async fn apply_amendment(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<ApplyAmendmentRequest>,
+) -> Result<Json<ProtocolVersion>> {
+    req.validate()?;
+
+    // 套用是執行秘書的職責（使用者 2026-12-24 裁定），不以 change_status 權限放行主席
+    if !current_user.is_admin() && !current_user.roles.iter().any(|r| r == ROLE_IACUC_STAFF) {
+        return Err(AppError::Forbidden(
+            "只有執行秘書可以把變更套用到計畫書".into(),
+        ));
+    }
+    let amendment = AmendmentService::get_by_id(&state.db, id).await?;
+    check_amendment_access(&state.db, id, amendment.protocol_id, &current_user).await?;
+
+    let actor = ActorContext::User(current_user);
+    let version = AmendmentService::apply_to_protocol(&state.db, &actor, id, &req).await?;
+    Ok(Json(version))
 }
 
 /// R30-25b：標記修正案為 EFFECTIVE（GLP §58 正式生效）

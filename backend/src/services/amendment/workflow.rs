@@ -1010,6 +1010,7 @@ impl AmendmentService {
     /// 守衛：
     /// - 來源狀態必須為 `Approved` 或 `AdminApproved`（其餘拒絕，避免跳過審查）
     /// - `effective_from` 須為 NULL（不可重複生效）
+    /// - 變更必須已套用到計畫書（見 [`Self::apply_to_protocol`]），否則計畫書仍是舊內容
     /// - tx + SELECT FOR UPDATE 防 race（與並行 change_status 守衛同一致策略）
     ///
     /// 副作用（同 tx 原子）：
@@ -1029,6 +1030,7 @@ impl AmendmentService {
         let before = select_amendment_for_update_tx(&mut tx, id).await?;
         ensure_live_amendment(&before)?;
         validate_mark_effective_preconditions(&before)?;
+        super::apply::ensure_applied_tx(&mut tx, id).await?;
 
         let new_effective: DateTime<Utc> = req.effective_from.unwrap_or_else(Utc::now);
         let after = update_amendment_to_effective_tx(&mut tx, id, new_effective).await?;
@@ -1058,7 +1060,7 @@ impl AmendmentService {
 
 /// 互斥守衛：補登歷史變更（is_historical）不可走 live 審查流程（submit / classify /
 /// start_review / change_status / mark_effective）。歷史變更走 import_backfill 專屬路徑。
-fn ensure_live_amendment(amendment: &Amendment) -> Result<()> {
+pub(super) fn ensure_live_amendment(amendment: &Amendment) -> Result<()> {
     if amendment.is_historical {
         return Err(AppError::Forbidden(
             "補登歷史變更不可走 live 審查流程".into(),
@@ -1117,7 +1119,7 @@ async fn ensure_reviewers_cannot_decide_tx(
 /// SELECT FOR UPDATE 鎖 row：避免並行 change_status / mark_effective 互踩。
 /// 用 runtime query_as（非 macro）：本 PR 新增的 query 尚未進 .sqlx 離線 cache，
 /// 且本機開發環境未直連 DB；待後續 PR + DB 連線時統一遷移為 macro。
-async fn select_amendment_for_update_tx(
+pub(super) async fn select_amendment_for_update_tx(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
 ) -> Result<Amendment> {

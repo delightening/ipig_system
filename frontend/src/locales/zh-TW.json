@@ -2097,6 +2097,19 @@
     }
   },
   "amendments": {
+    "apply": {
+      "action": "套用到計畫書",
+      "again": "再次修改",
+      "waiting": "等待執行秘書套用到計畫書",
+      "title": "套用變更 {{no}}",
+      "description": "請依下方核准的內容修改計畫書，再按「套用並存成新版本」。套用後才能把變更標記為生效。",
+      "remark": "套用說明",
+      "remarkHint": "若這筆變更不影響計畫書內容，請在這裡說明原因",
+      "save": "套用並存成新版本",
+      "success": "計畫書已更新並存成新版本，可以標記生效了",
+      "failed": "套用失敗",
+      "versionTag": "（套用變更申請）"
+    },
     "title": "我的變更申請",
     "description": "查看和管理您提交的計畫書變更申請",
     "listTitle": "變更申請列表",
@@ -9440,6 +9453,7 @@
         "amendmentClassifyMinor": "判定為次要修正",
         "amendmentClassifyMajor": "判定為重大修正",
         "amendmentRevisionRequired": "要求修正案補正",
+        "amendmentApply": "套用修正案到計畫書",
         "amendmentEffective": "修正案生效",
         "amendmentImportBackfilled": "補建匯入修正案",
         "amendmentImportFinalized": "完成匯入修正案",

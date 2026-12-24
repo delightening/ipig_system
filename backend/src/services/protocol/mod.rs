@@ -25,6 +25,8 @@ mod review;
 mod status;
 pub mod validation;
 
+pub(in crate::services) use core::glp_flag_in_content;
+
 use crate::models::{ProtocolQuery, ProtocolStatus};
 
 pub struct ProtocolService;

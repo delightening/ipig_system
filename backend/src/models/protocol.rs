@@ -200,6 +200,8 @@ pub struct ProtocolVersion {
     pub content_snapshot: serde_json::Value,
     pub submitted_at: DateTime<Utc>,
     pub submitted_by: Uuid,
+    /// 由哪一筆已核准的變更申請套用而來；`None` = 送審或補登產生的版本。
+    pub amendment_id: Option<Uuid>,
 }
 
 /// 計畫活動類型

@@ -102,6 +102,7 @@ const EVENT_TYPE_CONFIG: Record<string, { labelKey: string; color: string }> = {
   AMENDMENT_CLASSIFY_MINOR: { labelKey: 'adminUsers.audit.eventType.amendmentClassifyMinor', color: 'bg-status-info-text' },
   AMENDMENT_CLASSIFY_MAJOR: { labelKey: 'adminUsers.audit.eventType.amendmentClassifyMajor', color: 'bg-status-warning-text' },
   AMENDMENT_REVISION_REQUIRED: { labelKey: 'adminUsers.audit.eventType.amendmentRevisionRequired', color: 'bg-status-warning-text' },
+  AMENDMENT_APPLY: { labelKey: 'adminUsers.audit.eventType.amendmentApply', color: 'bg-audit-protocol' },
   AMENDMENT_EFFECTIVE: { labelKey: 'adminUsers.audit.eventType.amendmentEffective', color: 'bg-status-purple-text' },
   AMENDMENT_IMPORT_BACKFILLED: { labelKey: 'adminUsers.audit.eventType.amendmentImportBackfilled', color: 'bg-status-info-text' },
   AMENDMENT_IMPORT_FINALIZED: { labelKey: 'adminUsers.audit.eventType.amendmentImportFinalized', color: 'bg-status-info-text' },

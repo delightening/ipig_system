@@ -2028,6 +2028,19 @@
     }
   },
   "amendments": {
+    "apply": {
+      "action": "Apply to Protocol",
+      "again": "Edit Again",
+      "waiting": "Waiting for IACUC staff to apply this to the protocol",
+      "title": "Apply Amendment {{no}}",
+      "description": "Edit the protocol to match the approved changes below, then save it as a new version. The amendment can be marked effective only after this.",
+      "remark": "Note",
+      "remarkHint": "If this amendment does not affect the protocol content, explain why here",
+      "save": "Apply and Save New Version",
+      "success": "Protocol updated and saved as a new version. You can now mark the amendment effective.",
+      "failed": "Failed to apply the amendment",
+      "versionTag": "(amendment applied)"
+    },
     "title": "My Amendments",
     "description": "View and manage protocol amendment requests you've submitted",
     "listTitle": "Amendment Requests",
@@ -9440,6 +9453,7 @@
         "amendmentClassifyMinor": "Classified as Minor Amendment",
         "amendmentClassifyMajor": "Classified as Major Amendment",
         "amendmentRevisionRequired": "Amendment Revision Required",
+        "amendmentApply": "Amendment Applied to Protocol",
         "amendmentEffective": "Amendment Effective",
         "amendmentImportBackfilled": "Backfill Imported Amendment",
         "amendmentImportFinalized": "Finalize Imported Amendment",

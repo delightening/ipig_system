@@ -46,6 +46,8 @@ import { validateRequiredFields, findNextEmptyField } from './protocol-edit/vali
 import { mergeProtocolData } from './protocol-edit/mergeProtocolData'
 import { AddPersonnelDialog } from './protocol-edit/AddPersonnelDialog'
 import type { SdFieldMode } from './protocol-edit/SectionBasic'
+import { ApplyAmendmentPanel } from './components/ApplyAmendmentPanel'
+import { useApplyAmendment } from './hooks/useApplyAmendment'
 import { isStaff, userLabel, type UserOption } from './components/import-review/users'
 import { ValidationPanel } from '@/components/protocol/ValidationPanel'
 import { AIReviewButton } from '@/components/protocol/AIReviewButton'
@@ -96,7 +98,9 @@ export function ProtocolEditPage() {
   const sectionParam = searchParams.get('section')
   const activeSection = sectionParam && validKeys.includes(sectionParam) ? sectionParam : 'basic'
   const setActiveSection = (key: string) => {
-    setSearchParams({ section: key }, { replace: false })
+    const next = new URLSearchParams(searchParams)
+    next.set('section', key)
+    setSearchParams(next, { replace: false })
   }
   const [formData, setFormData] = useState<FormData>(defaultFormData)
   const [isAddPersonnelDialogOpen, setIsAddPersonnelDialogOpen] = useState(false)
@@ -107,6 +111,8 @@ export function ProtocolEditPage() {
   const [versionOverride, setVersionOverride] = useState<ProtocolFormVersion | null>(null)
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null)
   const [isValidating, setIsValidating] = useState(false)
+
+  const apply = useApplyAmendment(searchParams.get('applyAmendment'), id, () => setIsDirty(false))
 
   const { isBlocked, proceed, reset } = useUnsavedChangesGuard(isDirty)
   const { dialogState, confirm } = useConfirmDialog()
@@ -303,6 +309,21 @@ export function ProtocolEditPage() {
     }
   }
 
+  const handleApplyAmendment = () => {
+    if (protocol?.version == null) return
+    if (!formData.title.trim()) {
+      toast({ title: t('common.error'), description: t('aup.basic.validation.titleRequired'), variant: 'destructive' })
+      return
+    }
+    // 沒有改動時沿用原內容：表單載入會補上預設值，直接送出會被當成有變更
+    const { title, working_content, start_date, end_date } = buildSaveData()
+    apply.mutation.mutate(
+      isDirty
+        ? { title, working_content, start_date, end_date, version: protocol.version }
+        : { working_content: protocol.working_content, version: protocol.version },
+    )
+  }
+
   const handleSubmit = async () => {
     if (isGuestUser) {
       toast({ title: t('guest.demoMode'), description: t('guest.demoSubmitBlocked') })
@@ -406,7 +427,7 @@ export function ProtocolEditPage() {
     basic: (
       <SectionBasic
         {...sectionProps}
-        disabled={!!protocol?.imported_at && !protocol?.import_pending}
+        disabled={!!protocol?.imported_at && !protocol?.import_pending && !apply.isApplying}
         sdMode={sdMode}
         sdUserId={sdUserId}
         onSdChange={(v) => { setSdUserId(v); setIsDirty(true) }}
@@ -455,9 +476,20 @@ export function ProtocolEditPage() {
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <PageHeader
-          title={isNew ? t('aup.newProtocol') : t('aup.editProtocol')}
+          title={isNew ? t('aup.newProtocol') : apply.isApplying ? t('amendments.apply.action') : t('aup.editProtocol')}
           className="flex-1"
-          actions={
+          actions={apply.isApplying ? (
+            <Button
+              size="sm"
+              onClick={handleApplyAmendment}
+              disabled={!apply.amendment || apply.mutation.isPending || (!isDirty && !apply.remark.trim())}
+            >
+              {apply.mutation.isPending
+                ? <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                : <Save className="mr-2 h-4 w-4" />}
+              {t('amendments.apply.save')}
+            </Button>
+          ) : (
             <div className="flex gap-2">
               {/* R32: guest 看得到按鈕但點擊 no-op + toast（demo 體驗用，不能真寫 DB）*/}
               <Button
@@ -493,9 +525,17 @@ export function ProtocolEditPage() {
                 </Button>
               )}
             </div>
-          }
+          )}
         />
       </div>
+
+      {apply.amendment && (
+        <ApplyAmendmentPanel
+          amendment={apply.amendment}
+          remark={apply.remark}
+          onRemarkChange={apply.setRemark}
+        />
+      )}
 
       {/* R20-3: Validation Panel */}
       {validationResult && (
@@ -508,7 +548,7 @@ export function ProtocolEditPage() {
       )}
 
       {/* R20-6: AI Review Panel */}
-      {!isNew && id && (
+      {!isNew && id && !apply.isApplying && (
         <AIReviewPanel protocolId={id} />
       )}
 
