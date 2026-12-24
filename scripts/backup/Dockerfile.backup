@@ -13,6 +13,8 @@ RUN apk add --no-cache dcron rsync openssh-client gnupg rclone ca-certificates s
 # 複製備份腳本（sed 去除 Windows CRLF 換行符）
 COPY pg_backup.sh /usr/local/bin/pg_backup.sh
 RUN sed -i 's/\r$//' /usr/local/bin/pg_backup.sh && chmod +x /usr/local/bin/pg_backup.sh
+COPY pg_restore.sh /usr/local/bin/pg_restore.sh
+RUN sed -i 's/\r$//' /usr/local/bin/pg_restore.sh && chmod +x /usr/local/bin/pg_restore.sh
 
 # 複製 entrypoint 腳本
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh

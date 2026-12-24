@@ -98,7 +98,8 @@ scripts/
 | 腳本 | 說明 | 用法 |
 |------|------|------|
 | `backup/pg_backup.sh` | 備份（gzip + 驗證 + SHA256 + 保留天數） | 容器內 cron 或手動執行 |
-| `backup/pg_restore.sh` | 從 `.sql.gz` 還原 | `./scripts/backup/pg_restore.sh /path/to/ipig_YYYYMMDD_HHMMSS.sql.gz` |
+| `backup/pg_restore.sh` | 從 `.sql.gz` 或 `.sql.gz.gpg` 還原（失敗時全部回滾） | `./scripts/backup/pg_restore.sh /path/to/ipig_YYYYMMDD_HHMMSS.sql.gz` |
+| `backup/test_pg_restore.sh` | 還原腳本的測試（需 PostgreSQL 16 與 gpg） | `PGHOST=localhost PGUSER=postgres bash scripts/backup/test_pg_restore.sh` |
 
 ### 部署
 
