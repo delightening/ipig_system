@@ -13,7 +13,7 @@ use crate::{
     error::AppError,
     middleware::CurrentUser,
     require_permission,
-    services::{access, FileCategory, FileService, UploadResult},
+    services::{access, AttachmentService, FileCategory, FileService, UploadResult},
     AppState, Result,
 };
 
@@ -53,19 +53,7 @@ async fn cleanup_orphan_upload(file_path: &str, context: &str) {
     }
 }
 
-/// 附件資料結構
-#[derive(Debug, Serialize, sqlx::FromRow)]
-pub struct Attachment {
-    pub id: Uuid,
-    pub entity_type: String,
-    pub entity_id: String,
-    pub file_name: String,
-    pub file_path: String,
-    pub file_size: i64,
-    pub mime_type: String,
-    pub uploaded_by: Uuid,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-}
+pub use crate::services::attachment::Attachment;
 
 /// 上傳查詢參數
 #[derive(Debug, Deserialize)]
@@ -247,7 +235,7 @@ pub(crate) async fn handle_upload(
         // 已成功 commit 的前一筆檔案保持不動（per-file 原子性，非整批原子性 —
         // 整批跨 fs+DB 原子是不可能的）。返回 Err 時，呼叫端應理解「之前批次
         // 內的成功項已落地」，與 axum handler 的部分成功語意一致。
-        if let Err(e) = save_attachment(
+        if let Err(e) = AttachmentService::insert(
             db,
             category,
             entity_type,
@@ -424,17 +412,13 @@ pub async fn upload_sacrifice_photo(
     access::require_animal_access(&state.db, &current_user, animal_id).await?;
 
     // 檢查犧牲記錄是否存在（animal_sacrifices.id 為 UUID）
-    let sacrifice_id: Uuid =
-        sqlx::query_scalar("SELECT id FROM animal_sacrifices WHERE animal_id = $1")
-            .bind(animal_id)
-            .fetch_optional(&state.db)
-            .await?
-            .ok_or_else(|| {
-                AppError::Validation(
-                    "Sacrifice record not found. Please create the sacrifice record first."
-                        .to_string(),
-                )
-            })?;
+    let sacrifice_id: Uuid = AttachmentService::find_sacrifice_id(&state.db, animal_id)
+        .await?
+        .ok_or_else(|| {
+            AppError::Validation(
+                "Sacrifice record not found. Please create the sacrifice record first.".to_string(),
+            )
+        })?;
 
     let category = FileCategory::AnimalPhoto;
     let max_size = category.max_file_size();
@@ -490,7 +474,7 @@ pub async fn upload_sacrifice_photo(
         .await?;
 
         // H3 (GLP)：file 與 metadata 的 per-file atomicity，同 handle_upload。
-        if let Err(e) = save_animal_record_attachment(
+        if let Err(e) = AttachmentService::insert_animal_record_attachment(
             &state.db,
             "sacrifice",
             sacrifice_id,
@@ -532,20 +516,8 @@ pub async fn list_attachments(
     // IDOR 防護：全域權限 + 物件層級存取（依 entity_id 解析所屬動物 / 計畫）
     check_attachment_permission(&state.db, &current_user, &entity_type, &entity_id, None).await?;
 
-    // entity_id 在 DB 為 UUID，用 entity_id::text 回傳以符合 struct 的 String 型別
-    let attachments: Vec<Attachment> = sqlx::query_as(
-        r#"
-        SELECT id, entity_type, entity_id::text AS entity_id, file_name, file_path,
-               file_size::bigint AS file_size, mime_type, uploaded_by, created_at
-        FROM attachments
-        WHERE entity_type = $1 AND entity_id::text = $2
-        ORDER BY created_at DESC
-        "#,
-    )
-    .bind(&entity_type)
-    .bind(&entity_id)
-    .fetch_all(&state.db)
-    .await?;
+    let attachments =
+        AttachmentService::list_by_entity(&state.db, &entity_type, &entity_id).await?;
 
     Ok(Json(attachments))
 }
@@ -556,16 +528,10 @@ pub async fn download_attachment(
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
 ) -> Result<Response> {
-    // 從資料庫查詢附件資訊（entity_id::text 以符合 struct 的 String 型別）
-    let attachment: Attachment = sqlx::query_as(
-        r#"SELECT id, entity_type, entity_id::text AS entity_id, file_name, file_path,
-                  file_size::bigint AS file_size, mime_type, uploaded_by, created_at
-           FROM attachments WHERE id = $1"#,
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Attachment not found".to_string()))?;
+    // 從資料庫查詢附件資訊
+    let attachment = AttachmentService::find_by_id(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Attachment not found".to_string()))?;
 
     // IDOR 防護：全域權限 + 物件層級存取（依 entity_id 解析所屬動物 / 計畫）
     check_attachment_permission(
@@ -600,16 +566,10 @@ pub async fn delete_attachment(
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    // 查詢附件資訊（entity_id::text 以符合 struct 的 String 型別）
-    let attachment: Attachment = sqlx::query_as(
-        r#"SELECT id, entity_type, entity_id::text AS entity_id, file_name, file_path,
-                  file_size::bigint AS file_size, mime_type, uploaded_by, created_at
-           FROM attachments WHERE id = $1"#,
-    )
-    .bind(id)
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Attachment not found".to_string()))?;
+    // 查詢附件資訊
+    let attachment = AttachmentService::find_by_id(&state.db, id)
+        .await?
+        .ok_or_else(|| AppError::NotFound("Attachment not found".to_string()))?;
 
     // 檢查權限，只有上傳者或管理員可以刪除
     let is_admin = current_user.is_admin();
@@ -623,44 +583,9 @@ pub async fn delete_attachment(
     FileService::delete(&attachment.file_path).await?;
 
     // 從資料庫刪除記錄
-    sqlx::query(r#"DELETE FROM attachments WHERE id = $1"#)
-        .bind(id)
-        .execute(&state.db)
-        .await?;
+    AttachmentService::delete_record(&state.db, id).await?;
 
     Ok(StatusCode::NO_CONTENT)
-}
-
-// ─────────────────────────────────────────────────────────────────
-// DB 輔助函式
-// ─────────────────────────────────────────────────────────────────
-
-/// 儲存動物記錄附件到 animal_record_attachments 表（record_id 為 UUID）
-async fn save_animal_record_attachment(
-    db: &PgPool,
-    record_type: &str,
-    record_id: Uuid,
-    file_type: &str,
-    upload_result: &UploadResult,
-) -> Result<uuid::Uuid> {
-    let id: (uuid::Uuid,) = sqlx::query_as(
-        r#"
-        INSERT INTO animal_record_attachments (id, record_type, record_id, file_type, file_name, file_path, file_size, mime_type, created_at)
-        VALUES (gen_random_uuid(), $1::animal_record_type, $2, $3::animal_file_type, $4, $5, $6, $7, NOW())
-        RETURNING id
-        "#,
-    )
-    .bind(record_type)
-    .bind(record_id)
-    .bind(file_type)
-    .bind(&upload_result.file_name)
-    .bind(&upload_result.file_path)
-    .bind(upload_result.file_size)
-    .bind(&upload_result.mime_type)
-    .fetch_one(db)
-    .await?;
-
-    Ok(id.0)
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -683,11 +608,7 @@ pub async fn upload_sop_document(
     require_permission!(current_user, "qau.sop.manage");
 
     // 確認 SOP 記錄存在
-    let exists: bool =
-        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM qa_sop_documents WHERE id = $1)")
-            .bind(sop_id)
-            .fetch_one(&state.db)
-            .await?;
+    let exists = AttachmentService::sop_document_exists(&state.db, sop_id).await?;
 
     if !exists {
         return Err(AppError::NotFound("SOP document not found".to_string()));
@@ -748,15 +669,12 @@ pub async fn upload_sop_document(
     // 後被刪除）→ unlink 上傳檔避免孤兒。Gemini review #207：rows_affected=0
     // 是「Ok 但無更新」的隱性洞，必須與 Err 同等處理。
     let update_result =
-        sqlx::query("UPDATE qa_sop_documents SET file_path = $1, updated_at = NOW() WHERE id = $2")
-            .bind(&upload_result.file_path)
-            .bind(sop_id)
-            .execute(&state.db)
+        AttachmentService::set_sop_document_file_path(&state.db, sop_id, &upload_result.file_path)
             .await;
 
     let (rollback_reason, return_err) = match update_result {
         Err(e) => ("update_error", AppError::Database(e)),
-        Ok(res) if res.rows_affected() == 0 => (
+        Ok(0) => (
             "sop_not_found",
             AppError::NotFound("SOP document not found".to_string()),
         ),
@@ -779,11 +697,7 @@ pub async fn download_sop_document(
 ) -> Result<Response> {
     require_permission!(current_user, "qau.sop.view");
 
-    let row: Option<(Option<String>, String)> =
-        sqlx::query_as("SELECT file_path, title FROM qa_sop_documents WHERE id = $1")
-            .bind(sop_id)
-            .fetch_optional(&state.db)
-            .await?;
+    let row = AttachmentService::find_sop_document_file(&state.db, sop_id).await?;
 
     let (file_path, title) =
         row.ok_or_else(|| AppError::NotFound("SOP document not found".to_string()))?;
@@ -811,34 +725,4 @@ pub async fn download_sop_document(
         .map_err(|e| AppError::Internal(format!("Failed to build response: {e}")))?;
 
     Ok(response)
-}
-
-/// 儲存附件記錄到資料庫
-async fn save_attachment(
-    db: &PgPool,
-    category: FileCategory,
-    entity_type: &str,
-    entity_id: &str,
-    upload_result: &UploadResult,
-    uploaded_by: Uuid,
-) -> Result<Uuid> {
-    let id: (Uuid,) = sqlx::query_as(
-        r#"
-        INSERT INTO attachments (id, category, entity_type, entity_id, file_name, file_path, file_size, mime_type, uploaded_by)
-        VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)
-        RETURNING id
-        "#,
-    )
-    .bind(category.as_str())
-    .bind(entity_type)
-    .bind(entity_id)
-    .bind(&upload_result.file_name)
-    .bind(&upload_result.file_path)
-    .bind(upload_result.file_size)
-    .bind(&upload_result.mime_type)
-    .bind(uploaded_by)
-    .fetch_one(db)
-    .await?;
-
-    Ok(id.0)
 }
