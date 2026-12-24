@@ -52,9 +52,10 @@ impl AnimalStatus {
             | (Self::InExperiment, Self::Euthanized)
             | (Self::InExperiment, Self::SuddenDeath)
             // 存活完成 → 已轉讓離場（僅 external 轉讓完成，透過 transfer API）
-            //          / 安樂死（犧牲紀錄）
+            //          / 安樂死（犧牲紀錄）/ 猝死（動物仍在場內）
             | (Self::Completed, Self::Transferred)
             | (Self::Completed, Self::Euthanized)
+            | (Self::Completed, Self::SuddenDeath)
         )
     }
 
@@ -261,7 +262,6 @@ mod tests {
     fn test_completed_invalid_transitions() {
         let s = AnimalStatus::Completed;
         assert!(!s.can_transition_to(AnimalStatus::InExperiment));
-        assert!(!s.can_transition_to(AnimalStatus::SuddenDeath));
     }
 
     // issue #180：Transferred 改為終態，不再有任何轉出路徑。
@@ -288,6 +288,12 @@ mod tests {
     #[test]
     fn test_completed_cannot_reenter_experiment_generically() {
         assert!(!AnimalStatus::Completed.can_transition_to(AnimalStatus::InExperiment));
+    }
+
+    /// 存活完成的動物仍在場內，也可能猝死。
+    #[test]
+    fn test_completed_can_die_suddenly() {
+        assert!(AnimalStatus::Completed.can_transition_to(AnimalStatus::SuddenDeath));
     }
 
     #[test]

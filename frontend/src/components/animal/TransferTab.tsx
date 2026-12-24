@@ -65,19 +65,18 @@ export function TransferTab({ animalId, animalStatus, earTag }: Props) {
 
     // 協調段（發起 / 指定新計畫 / 完成 / 拒絕）＝後端的 `animal.transfer.manage`。
     const canManageTransfer = hasPermission(PERMISSIONS.ANIMAL_TRANSFER_MANAGE)
-    // 簽署權責（核准）在後端是 `check_transfer_signing_authority`：VET 角色**或**
-    // 轉出 / 轉入計畫的 `pi_user_id`，不是權限碼，所以這裡只能用角色近似。
+    // 「PI 同意」在後端是 `check_transfer_signing_authority`：限轉出 / 轉入計畫的
+    // `pi_user_id`（獸醫不得代為同意），不是權限碼，所以這裡只能用角色近似。
     // 前端拿不到「是不是這兩張計畫的 PI」，故 PI 角色一律顯示、由後端做最終判定；
-    // admin 若非 VET 也非兩造 PI 同樣會被後端擋，因此**刻意不放行 admin**，
+    // admin 若非兩造 PI 同樣會被後端擋，因此**刻意不放行 admin**，
     // 免得出現「按鈕看得到、按下去 403」。
-    const isVet = user?.roles?.includes('VET') ?? false
     const isPI = user?.roles?.includes('PI') ?? false
 
     // 發起原本完全沒有權限判斷（只看動物狀態），任何人都看得到按鈕、按下去吃 403。
     const canInitiate = canManageTransfer && (animalStatus === 'completed') && !activeTransfer
     const canVetEvaluate = hasPermission(PERMISSIONS.ANIMAL_VET_RECOMMEND) && activeTransfer?.status === 'pending'
     const canAssignPlan = canManageTransfer && activeTransfer?.status === 'vet_evaluated'
-    const canApprove = (isVet || isPI) && activeTransfer?.status === 'plan_assigned'
+    const canApprove = isPI && activeTransfer?.status === 'plan_assigned'
     const canComplete = canManageTransfer && activeTransfer?.status === 'pi_approved'
     const canReject = canManageTransfer && !!activeTransfer && !['completed', 'rejected'].includes(activeTransfer.status)
 

@@ -1,4 +1,5 @@
 import api from './client'
+import type { Protocol } from '@/types/aup'
 
 export interface SignRecordRequest {
   password?: string
@@ -28,6 +29,21 @@ export interface SignatureStatusResponse {
   signatures: SignatureInfo[]
 }
 
+/** 結案雙簽的哪一欄；對應後端兩支分開的端點 */
+export type ClosureSide = 'pi' | 'sd'
+
+export interface ClosureSignature {
+  signer_name: string | null
+  signed_at: string
+}
+
+export interface ProtocolClosureStatus {
+  pi: ClosureSignature | null
+  sd: ClosureSignature | null
+  can_sign_pi: boolean
+  can_sign_sd: boolean
+}
+
 export const signatureApi = {
   signSacrifice: (sacrificeId: string, data: SignRecordRequest) =>
     api.post<SignRecordResponse>(`/signatures/sacrifice/${sacrificeId}`, data),
@@ -51,6 +67,12 @@ export const signatureApi = {
     api.post<SignRecordResponse>(`/signatures/protocol/${protocolId}`, data),
   getProtocolStatus: (protocolId: string) =>
     api.get<SignatureStatusResponse>(`/signatures/protocol/${protocolId}`),
+
+  getProtocolClosureStatus: (protocolId: string) =>
+    api.get<ProtocolClosureStatus>(`/signatures/protocol-closure/${protocolId}`),
+  /** 第二簽落地時後端會同時結案，故回傳更新後的計畫 */
+  signProtocolClosure: (protocolId: string, side: ClosureSide, data: SignRecordRequest) =>
+    api.post<Protocol>(`/signatures/protocol-closure/${protocolId}/${side}`, data),
 
   signDisposalApplicant: (disposalId: string, data: SignRecordRequest) =>
     api.post<SignRecordResponse>(`/signatures/disposal/${disposalId}/applicant`, data),

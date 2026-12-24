@@ -196,6 +196,8 @@ pub struct StaffForProxyQuery {
 ///
 /// 回傳內容依權限分級（least-privilege）：
 /// - HR 權限（hr.leave.create / hr.attendance.view_all）或 admin → 完整 `StaffInfo`
+/// - admin.user.view（執行秘書編計畫書人員）→ 完整 `StaffInfo`；同樣欄位本來就能由
+///   使用者清單取得
 /// - 僅 animal.vet.recommend（獸醫選巡場報告陪同人員）→ 最小欄位 `StaffSelectorInfo`，
 ///   避免將 staff PII 擴大暴露給 VET 角色
 ///
@@ -209,6 +211,7 @@ pub async fn list_staff_for_proxy(
 ) -> Result<Response> {
     let has_hr_view = current_user.has_permission("hr.leave.create")
         || current_user.has_permission("hr.attendance.view_all")
+        || current_user.has_permission("admin.user.view")
         || current_user.is_admin();
     if !has_hr_view && !current_user.has_permission("animal.vet.recommend") {
         return Err(crate::error::AppError::Forbidden(

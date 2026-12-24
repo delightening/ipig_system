@@ -253,6 +253,11 @@ pub fn routes() -> Router<AppState> {
             "/amendments/{id}/status",
             post(handlers::amendment::change_amendment_status),
         )
+        // 把已核准的變更套用到計畫書（存成新版本），之後才能標記生效
+        .route(
+            "/amendments/{id}/apply",
+            post(handlers::amendment::apply_amendment),
+        )
         // R30-25b：標記 amendment 為 EFFECTIVE（GLP §58 正式生效）
         .route(
             "/amendments/{id}/effective",

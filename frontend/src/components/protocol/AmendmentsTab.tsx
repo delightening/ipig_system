@@ -33,7 +33,9 @@ import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
-import { Loader2, Plus, FileEdit, Send, Eye, CheckCircle2, History } from 'lucide-react'
+import { Loader2, Plus, FileEdit, Send, Eye, History } from 'lucide-react'
+import { AmendmentApprovedActions } from '@/components/amendment/AmendmentApprovedActions'
+import { useProtocolVersions } from '@/hooks/useProtocolVersions'
 import { HistoricalAmendmentDialog } from './HistoricalAmendmentDialog'
 import { StructuredChangeEditor, type ChangeDetailRow } from './StructuredChangeEditor'
 import { formatDateTime } from '@/lib/utils'
@@ -46,6 +48,7 @@ import { TableEmptyRow } from '@/components/ui/empty-state'
 import { Link } from 'react-router-dom'
 import { useAuthStore } from '@/stores/auth'
 import { useTranslation } from 'react-i18next'
+import { hasAdminRole } from '@/lib/authRoles'
 
 interface AmendmentsTabProps {
     protocolId: string
@@ -66,9 +69,13 @@ interface AmendmentsTabProps {
 export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyDirector, canWriteAmendment, isPiDelegate }: AmendmentsTabProps) {
     const { t } = useTranslation()
     const queryClient = useQueryClient()
-    const { hasPermission } = useAuthStore()
+    const { hasPermission, user } = useAuthStore()
     // R30-25c：標記為 EFFECTIVE 的權限與 change_status 同層（IACUC_STAFF/CHAIR/admin）
     const canMarkEffective = hasPermission('aup.protocol.change_status')
+    // 套用到計畫書是執行秘書的職責（後端同一規則）
+    const canApply = hasAdminRole(user?.roles) || (user?.roles?.includes('IACUC_STAFF') ?? false)
+    const { data: versions } = useProtocolVersions(protocolId)
+    const appliedAmendmentIds = new Set(versions?.map((v) => v.amendment_id).filter(Boolean))
 
     // R30-25c follow-up：用專案統一 useConfirmDialog 取代 window.confirm
     const { dialogState: confirmState, confirm } = useConfirmDialog()
@@ -333,24 +340,14 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
                                                             )}
                                                         </Button>
                                                     )}
-                                                    {(amendment.status === 'APPROVED' || amendment.status === 'ADMIN_APPROVED') &&
-                                                        canMarkEffective && (
-                                                            <Button
-                                                                variant="outline"
-                                                                size="sm"
-                                                                onClick={() => handleMarkEffective(amendment.id, amendment.amendment_no)}
-                                                                disabled={markEffectiveMutation.isPending}
-                                                            >
-                                                                {markEffectiveMutation.isPending ? (
-                                                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                                                ) : (
-                                                                    <>
-                                                                        <CheckCircle2 className="mr-1 h-4 w-4" />
-                                                                        {t('protocols.amendments.markEffective')}
-                                                                    </>
-                                                                )}
-                                                            </Button>
-                                                        )}
+                                                    <AmendmentApprovedActions
+                                                        amendment={amendment}
+                                                        isApplied={appliedAmendmentIds.has(amendment.id)}
+                                                        canApply={canApply}
+                                                        canMarkEffective={canMarkEffective}
+                                                        isMarking={markEffectiveMutation.isPending}
+                                                        onMarkEffective={() => handleMarkEffective(amendment.id, amendment.amendment_no)}
+                                                    />
                                                     <Button variant="ghost" size="sm" asChild>
                                                         <Link to={`/protocols/amendments/${amendment.id}`}>
                                                             <Eye className="mr-1 h-4 w-4" />
@@ -416,24 +413,14 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
                                                     )}
                                                 </Button>
                                             )}
-                                            {(amendment.status === 'APPROVED' || amendment.status === 'ADMIN_APPROVED') &&
-                                                canMarkEffective && (
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        onClick={() => handleMarkEffective(amendment.id, amendment.amendment_no)}
-                                                        disabled={markEffectiveMutation.isPending}
-                                                    >
-                                                        {markEffectiveMutation.isPending ? (
-                                                            <Loader2 className="h-4 w-4 animate-spin" />
-                                                        ) : (
-                                                            <>
-                                                                <CheckCircle2 className="mr-1 h-4 w-4" />
-                                                                {t('protocols.amendments.markEffective')}
-                                                            </>
-                                                        )}
-                                                    </Button>
-                                                )}
+                                            <AmendmentApprovedActions
+                                                        amendment={amendment}
+                                                        isApplied={appliedAmendmentIds.has(amendment.id)}
+                                                        canApply={canApply}
+                                                        canMarkEffective={canMarkEffective}
+                                                        isMarking={markEffectiveMutation.isPending}
+                                                        onMarkEffective={() => handleMarkEffective(amendment.id, amendment.amendment_no)}
+                                                    />
                                             <Button variant="ghost" size="sm" asChild>
                                                 <Link to={`/protocols/amendments/${amendment.id}`}>
                                                     <Eye className="mr-1 h-4 w-4" />

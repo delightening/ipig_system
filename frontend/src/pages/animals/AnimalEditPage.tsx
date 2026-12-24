@@ -18,6 +18,9 @@ import { SearchableSelect } from '@/components/ui/searchable-select'
 import { AnimalEditReadOnlyFields } from './components/AnimalEditReadOnlyFields'
 import { useAnimalEdit } from './hooks/useAnimalEdit'
 
+/** 死亡與離場必須走安樂死單／犧牲紀錄／猝死登記／轉讓流程，不可在此直接改；後端亦拒絕。 */
+const RECORD_ONLY_STATUSES: AnimalStatus[] = ['euthanized', 'sudden_death', 'transferred']
+
 export function AnimalEditPage() {
   const { t } = useTranslation()
   const { id } = useParams<{ id: string }>()
@@ -113,7 +116,7 @@ export function AnimalEditPage() {
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {Object.entries(animalStatusNames)
-                      .filter(([value]) => value !== 'transferred' && value !== 'sudden_death')
+                      .filter(([value]) => value === animal.status || !RECORD_ONLY_STATUSES.includes(value as AnimalStatus))
                       .map(([value]) => <SelectItem key={value} value={value}>{t(`animals.statusLabels.${value}`)}</SelectItem>)}
                   </SelectContent>
                 </Select>

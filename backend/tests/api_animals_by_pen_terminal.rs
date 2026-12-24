@@ -93,17 +93,16 @@ async fn stats_pen_count_excludes_terminal_animals() {
     );
 }
 
-/// 回歸（#999 follow-up High）：透過**通用更新**把動物轉入終態（如編輯頁把狀態改成
-/// 安樂死）時，pen_location 必須被清空。舊 SQL `CASE WHEN status = 'euthanized'`
-/// 讀到的是更新前的舊值，轉入終態那一次反而保留舊欄位 → 殘留資料持續生成
-/// （migration 135 只清過一次歷史）。
+/// 回歸（#999 follow-up High）：終態動物經**通用更新**時，殘留的 pen_location 必須被清空。
+/// 狀態本身不能再由通用更新改成死亡（見 `api_workflow_stage_rules`），故從已終態的
+/// 殘留資料出發，只改備註。
 #[tokio::test]
 #[serial]
-async fn generic_update_to_terminal_status_clears_pen_location() {
+async fn generic_update_of_terminal_animal_clears_pen_location() {
     let app = TestApp::spawn().await;
 
     let pen = format!("XX{}", Uuid::new_v4().to_string()[..4].to_uppercase());
-    let animal_id = seed_penned_animal(&app, AnimalStatus::Unassigned, &pen).await;
+    let animal_id = seed_penned_animal(&app, AnimalStatus::Euthanized, &pen).await;
 
     let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users ORDER BY created_at LIMIT 1")
         .fetch_one(&app.db_pool)
@@ -119,25 +118,24 @@ async fn generic_update_to_terminal_status_clears_pen_location() {
         impersonated_by: None,
     });
 
-    // 只改狀態、不帶 pen_location（模擬編輯頁把狀態切到安樂死、欄位留原值不動）。
     let req = UpdateAnimalRequest {
-        status: Some(AnimalStatus::Euthanized),
+        status: None,
         pen_location: None,
         pen_id: None,
         species_id: None,
         iacuc_no: None,
         experiment_date: None,
-        remark: None,
+        remark: Some("補備註".into()),
         version: None,
     };
     let (updated, _) = AnimalService::update(&app.db_pool, &actor, animal_id, &req)
         .await
-        .expect("通用更新轉安樂死應成功");
+        .expect("終態動物改備註應成功");
 
     assert_eq!(updated.status, AnimalStatus::Euthanized);
     assert_eq!(
         updated.pen_location, None,
-        "轉入終態時 pen_location 必須被清空（不得殘留 {pen}）"
+        "終態動物的 pen_location 必須被清空（不得殘留 {pen}）"
     );
 
     // DB 落地值再驗一次（防 RETURNING 與實際寫入不一致）。
@@ -150,14 +148,14 @@ async fn generic_update_to_terminal_status_clears_pen_location() {
     assert_eq!(db_loc, None, "DB 中 pen_location 應為 NULL");
 }
 
-/// 反向保護：轉入終態的同一請求若還想指定欄位 → 明確拒絕（不是靜默忽略）。
+/// 反向保護：終態動物的更新若想指定欄位 → 明確拒絕（不是靜默忽略）。
 #[tokio::test]
 #[serial]
-async fn generic_update_to_terminal_status_rejects_pen_assignment() {
+async fn generic_update_of_terminal_animal_rejects_pen_assignment() {
     let app = TestApp::spawn().await;
 
     let pen = format!("WW{}", Uuid::new_v4().to_string()[..4].to_uppercase());
-    let animal_id = seed_penned_animal(&app, AnimalStatus::Unassigned, &pen).await;
+    let animal_id = seed_penned_animal(&app, AnimalStatus::Euthanized, &pen).await;
 
     let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users ORDER BY created_at LIMIT 1")
         .fetch_one(&app.db_pool)
@@ -174,7 +172,7 @@ async fn generic_update_to_terminal_status_rejects_pen_assignment() {
     });
 
     let req = UpdateAnimalRequest {
-        status: Some(AnimalStatus::Euthanized),
+        status: None,
         pen_location: Some("A-99".into()),
         pen_id: None,
         species_id: None,
@@ -184,7 +182,7 @@ async fn generic_update_to_terminal_status_rejects_pen_assignment() {
         version: None,
     };
     let err = match AnimalService::update(&app.db_pool, &actor, animal_id, &req).await {
-        Ok(_) => panic!("轉入終態同時指定欄位應被拒絕"),
+        Ok(_) => panic!("終態動物指定欄位應被拒絕"),
         Err(e) => e,
     };
     assert!(
@@ -232,16 +230,16 @@ async fn seed_pen(app: &TestApp) -> Uuid {
     pid
 }
 
-/// 回歸（CodeRabbit #1006 Major）：轉入終態的同一請求不得指派 pen_id——SQL 走
+/// 回歸（CodeRabbit #1006 Major）：終態動物的更新不得指派 pen_id——SQL 走
 /// COALESCE($10, pen_id)，放行會讓離場動物被指到新欄位。既有 pen_id 保留不清
 /// （與 medical/euthanasia 專用流程一致，欄位計數以 status 過濾自癒）。
 #[tokio::test]
 #[serial]
-async fn generic_update_to_terminal_status_rejects_pen_id_assignment() {
+async fn generic_update_of_terminal_animal_rejects_pen_id_assignment() {
     let app = TestApp::spawn().await;
 
     let pen = format!("VV{}", Uuid::new_v4().to_string()[..4].to_uppercase());
-    let animal_id = seed_penned_animal(&app, AnimalStatus::Unassigned, &pen).await;
+    let animal_id = seed_penned_animal(&app, AnimalStatus::Euthanized, &pen).await;
     let pen_id = seed_pen(&app).await;
 
     let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users ORDER BY created_at LIMIT 1")
@@ -258,9 +256,9 @@ async fn generic_update_to_terminal_status_rejects_pen_id_assignment() {
         impersonated_by: None,
     });
 
-    // 有效 pen（通過 validate_pen_for_assignment）+ 轉安樂死 → 應被終態守衛擋下。
+    // 有效 pen（通過 validate_pen_for_assignment）→ 應被終態守衛擋下。
     let req = UpdateAnimalRequest {
-        status: Some(AnimalStatus::Euthanized),
+        status: None,
         pen_location: None,
         pen_id: Some(pen_id),
         species_id: None,
@@ -270,7 +268,7 @@ async fn generic_update_to_terminal_status_rejects_pen_id_assignment() {
         version: None,
     };
     let err = match AnimalService::update(&app.db_pool, &actor, animal_id, &req).await {
-        Ok(_) => panic!("轉入終態同時指派 pen_id 應被拒絕"),
+        Ok(_) => panic!("終態動物指派 pen_id 應被拒絕"),
         Err(e) => e,
     };
     assert!(
@@ -278,13 +276,13 @@ async fn generic_update_to_terminal_status_rejects_pen_id_assignment() {
         "錯誤訊息應說明終態不可指派欄位，實際：{err}"
     );
 
-    // 動物未被改動：狀態仍 unassigned、pen_id 未被寫入。
+    // 動物未被改動：狀態不變、pen_id 未被寫入。
     let (status, db_pen_id): (String, Option<Uuid>) =
         sqlx::query_as("SELECT status::text, pen_id FROM animals WHERE id = $1")
             .bind(animal_id)
             .fetch_one(&app.db_pool)
             .await
             .expect("query animal");
-    assert_eq!(status, "unassigned", "拒絕後狀態不得改變");
+    assert_eq!(status, "euthanized", "拒絕後狀態不得改變");
     assert_eq!(db_pen_id, None, "拒絕後 pen_id 不得被寫入");
 }

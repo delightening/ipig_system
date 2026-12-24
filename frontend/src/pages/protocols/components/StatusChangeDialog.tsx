@@ -20,8 +20,9 @@ import {
 import { Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AlertTriangle, Loader2 } from 'lucide-react'
-import type { ProtocolStatus } from '@/lib/api'
-import { statusColors } from '../constants'
+import { PasswordSignatureForm } from '@/components/ui/password-signature-form'
+import type { ProtocolStatus, SignRecordRequest } from '@/lib/api'
+import { REQUIRED_REVIEWERS, statusColors } from '../constants'
 
 interface ReviewerOption {
   id: string
@@ -41,6 +42,10 @@ interface StatusChangeDialogProps {
   availableReviewers?: ReviewerOption[]
   // 三態：true=已簽、false=確認未簽、undefined=狀態未知（載入中／查詢失敗）
   hasProtocolSignature: boolean | undefined
+  /** 是否為有權簽核准簽章的審查方（IACUC 主席／執行秘書／admin） */
+  canSignApproval: boolean
+  onSignApproval: (payload: SignRecordRequest) => void
+  isSigningApproval: boolean
   selectedReviewerIds: string[]
   onReviewerToggle: (reviewerId: string, checked: boolean) => void
   onConfirm: () => void
@@ -58,6 +63,9 @@ export function StatusChangeDialog({
   availableTransitions,
   availableReviewers,
   hasProtocolSignature,
+  canSignApproval,
+  onSignApproval,
+  isSigningApproval,
   selectedReviewerIds,
   onReviewerToggle,
   onConfirm,
@@ -72,10 +80,14 @@ export function StatusChangeDialog({
     (newStatus === 'APPROVED' || newStatus === 'APPROVED_WITH_CONDITIONS')
     && hasProtocolSignature === false
 
+  // 後端規定這兩種變更必填理由：否決，以及不經雙簽的結案
+  const requiresReason = newStatus === 'REJECTED' || newStatus === 'CLOSED'
+  const bypassesDualSignature = newStatus === 'CLOSED' && currentStatus !== 'DEFERRED'
+
   const isDisabled = !newStatus
     || isChanging
-    || (newStatus === 'UNDER_REVIEW' && (selectedReviewerIds.length < 2 || selectedReviewerIds.length > 3))
-    || (newStatus === 'REJECTED' && !statusRemark.trim())
+    || (newStatus === 'UNDER_REVIEW' && selectedReviewerIds.length !== REQUIRED_REVIEWERS)
+    || (requiresReason && !statusRemark.trim())
     || needsSignature
 
   return (
@@ -115,6 +127,17 @@ export function StatusChangeDialog({
               </p>
             </div>
           )}
+          {needsSignature && canSignApproval && (
+            <PasswordSignatureForm onSign={onSignApproval} isPending={isSigningApproval} />
+          )}
+          {bypassesDualSignature && (
+            <div className="flex items-start gap-2 rounded-md border border-status-warning-border bg-status-warning-bg px-3 py-2">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-status-warning-text" />
+              <p className="text-sm text-status-warning-text">
+                {t('protocols.detail.dialogs.status.closeBypassWarning')}
+              </p>
+            </div>
+          )}
           {newStatus === 'UNDER_REVIEW' && (
             <ReviewerSelection
               availableReviewers={availableReviewers}
@@ -123,7 +146,11 @@ export function StatusChangeDialog({
             />
           )}
           <div className="space-y-2">
-            <Label>{t('protocols.detail.dialogs.status.remark')}</Label>
+            <Label>
+              {requiresReason
+                ? t('protocols.detail.dialogs.status.reasonRequired')
+                : t('protocols.detail.dialogs.status.remark')}
+            </Label>
             <Textarea
               value={statusRemark}
               onChange={(e) => onStatusRemarkChange(e.target.value)}

@@ -90,8 +90,8 @@
 
 ## 已知安全設定 (Security Configuration Notes)
 
-- **JWT blacklist**：登出後 token 立即失效（Redis-backed blacklist）
-- **TOTP 2FA**：電子簽章操作強制 2FA 重新驗證
+- **JWT blacklist**：登出後 token 立即失效（記憶體 + PostgreSQL 黑名單）
+- **TOTP 2FA**：登入時的兩步驟驗證，由使用者自行啟用；電子簽章以重新輸入密碼驗證，不另外要求 2FA
 - **GeoIP + Honeypot**：異常地區存取與探測行為記錄至 audit trail
 - **CSP**：strict `script-src 'self'`（禁止 `unsafe-eval`），詳見 PROGRESS.md R58
 

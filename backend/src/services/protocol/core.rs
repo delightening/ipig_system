@@ -98,7 +98,9 @@ fn validate_import_milestone_order(
 ///
 /// 只認這兩個字串、不認 `"TRUE"` / `"1"` / `"yes"`：因為判準是**與 migration 對齊**，
 /// 不是「盡量寬容」。migration 的 `= 'true'` 也不認那些，多認就又製造新的分歧。
-fn glp_flag_in_content(content: Option<&serde_json::Value>) -> Option<bool> {
+pub(in crate::services) fn glp_flag_in_content(
+    content: Option<&serde_json::Value>,
+) -> Option<bool> {
     let value = content
         .and_then(|c| c.get("basic"))
         .and_then(|b| b.get("is_glp"))?;
@@ -1259,6 +1261,12 @@ impl ProtocolService {
         .fetch_optional(pool)
         .await?;
 
+        let resubmitted_return_stage = if protocol.status == ProtocolStatus::Resubmitted {
+            Self::resubmitted_return_stage(pool, id).await?
+        } else {
+            None
+        };
+
         Ok(ProtocolResponse {
             status_display: protocol.status.display_name().to_string(),
             protocol,
@@ -1268,6 +1276,7 @@ impl ProtocolService {
             sd_name,
             created_by_name,
             vet_review,
+            resubmitted_return_stage,
             // 由 get_protocol handler 依 current_user 覆寫；其餘呼叫端預設 false / None。
             can_edit: false,
             can_write_amendment: false,
@@ -1303,11 +1312,18 @@ impl ProtocolService {
         // 不走 amendment；按「完成補登」後 import_pending 清除即恢復鎖定。
         let is_import_pending_edit =
             before.status == ProtocolStatus::Approved && before.import_pending;
+        // 首次指派 SD 不屬內容編輯：進入審查與結案都需要 SD，漏指派的計畫若等到可編輯狀態
+        // 才能補，送審後就沒有出路。只限「原本沒有 SD、且請求不含任何內容欄位」。
+        let is_first_sd_assignment = !before.status.is_terminal()
+            && before.study_director_user_id.is_none()
+            && req.study_director_user_id.is_some()
+            && !req.touches_content();
         if before.status != ProtocolStatus::Draft
             && before.status != ProtocolStatus::RevisionRequired
             && before.status != ProtocolStatus::PreReviewRevisionRequired
             && before.status != ProtocolStatus::VetRevisionRequired
             && !is_import_pending_edit
+            && !is_first_sd_assignment
         {
             return Err(AppError::BusinessRule(
                 "Only draft or revision-required protocols can be edited".to_string(),

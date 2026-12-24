@@ -439,6 +439,10 @@ pub fn routes() -> Router<AppState> {
         // 的把關，一個是申請方對「試驗做完了」的具結。共用前綴會讓人以為是
         // 同一種簽章的變體，進而寫出「查這份計畫的簽章」卻只查一種的程式碼。
         .route(
+            "/signatures/protocol-closure/{id}",
+            get(handlers::get_protocol_closure_status),
+        )
+        .route(
             "/signatures/protocol-closure/{id}/pi",
             post(handlers::sign_protocol_closure_pi),
         )

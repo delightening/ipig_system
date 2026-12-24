@@ -21,13 +21,13 @@ import { Stethoscope, FileCheck, Loader2, AlertTriangle } from 'lucide-react'
 export function VetEvaluateForm({ transferId, invalidate }: { transferId: string; invalidate: () => void }) {
     const { t } = useTranslation()
     const [healthStatus, setHealthStatus] = useState('')
-    const [fit, setFit] = useState(true)
+    const [fit, setFit] = useState<boolean | null>(null)
     const [conditions, setConditions] = useState('')
 
     const mutation = useMutation({
-        mutationFn: () => transferApi.vetEvaluate(transferId, {
+        mutationFn: (isFit: boolean) => transferApi.vetEvaluate(transferId, {
             health_status: healthStatus,
-            is_fit_for_transfer: fit,
+            is_fit_for_transfer: isFit,
             conditions: conditions || undefined,
         }),
         onSuccess: () => {
@@ -59,9 +59,9 @@ export function VetEvaluateForm({ transferId, invalidate }: { transferId: string
                 </div>
                 <div className="flex items-center gap-3">
                     <Label>{t('animalActions.transfer.vetEvaluate.fitLabel')}</Label>
-                    <Select value={fit ? 'yes' : 'no'} onValueChange={v => setFit(v === 'yes')}>
-                        <SelectTrigger className="w-[140px]">
-                            <SelectValue />
+                    <Select value={fit === null ? '' : fit ? 'yes' : 'no'} onValueChange={v => setFit(v === 'yes')}>
+                        <SelectTrigger className="w-[140px]" aria-label={t('animalActions.transfer.vetEvaluate.fitLabel')}>
+                            <SelectValue placeholder={t('animalActions.transfer.vetEvaluate.fitHint')} />
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="yes">{t('animalActions.transfer.vetEvaluate.fit')}</SelectItem>
@@ -77,9 +77,12 @@ export function VetEvaluateForm({ transferId, invalidate }: { transferId: string
                         placeholder={t('animalActions.transfer.vetEvaluate.conditionsHint')}
                     />
                 </div>
+                {fit === false && (
+                    <p className="text-sm text-status-error-text">{t('animalActions.transfer.vetEvaluate.notFitNotice')}</p>
+                )}
                 <Button
-                    onClick={() => mutation.mutate()}
-                    disabled={!healthStatus.trim() || mutation.isPending}
+                    onClick={() => { if (fit !== null) mutation.mutate(fit) }}
+                    disabled={!healthStatus.trim() || fit === null || mutation.isPending}
                     className="bg-emerald-600 hover:bg-emerald-700"
                 >
                     {mutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}

@@ -22,7 +22,7 @@
 
 ## 60-Second Abstract
 
-**繁體中文：** ipig_system 是一套為**實驗動物 CRO（Contract Research Organisation，受託研究機構）**量身打造的動物管理平台。CRO 是**為客戶（sponsor）執行非臨床動物研究**的服務型機構，使用者是**研究獸醫**，工作對象是**一隻一隻**被精心照顧的研究豬（非畜產業群體管理）。系統整合 IACUC 計畫立案、動物全生命週期紀錄、實驗執行（觀察 / 手術 / 血檢 / 體重 / 用藥 / 安樂死）、人事與庫存。核心特色是**深度對齊 GLP（OECD §1–10）與 21 CFR Part 11**：每一筆 mutation 同 transaction 寫入 HMAC-chained audit trail，電子簽章使用後紀錄即鎖定，DB-level triggers 強制 append-only — 客戶稽核或將資料送 FDA / PMDA / EMA 時，每一筆紀錄都能完整還原。
+**繁體中文：** ipig_system 是一套為**實驗動物 CRO（Contract Research Organisation，受託研究機構）**量身打造的動物管理平台。CRO 是**為客戶（sponsor）執行非臨床動物研究**的服務型機構，使用者是**研究獸醫**，工作對象是**一隻一隻**被精心照顧的研究豬（非畜產業群體管理）。系統整合 IACUC 計畫立案、動物全生命週期紀錄、實驗執行（觀察 / 手術 / 血檢 / 體重 / 用藥 / 安樂死）、人事與庫存。核心特色是**深度對齊 GLP（OECD §1–10）與 21 CFR Part 11**：每一筆 mutation 同 transaction 寫入 HMAC-chained audit trail，觀察與犧牲紀錄在電子簽章後即鎖定，DB-level triggers 強制 append-only — 客戶稽核或將資料送 FDA / PMDA / EMA 時，每一筆紀錄都能完整還原。
 
 **English:** `ipig_system` is an **animal management platform for laboratory-animal CROs (Contract Research Organisations)** — service organisations that **run non-clinical animal studies on behalf of sponsor clients**. Users are **research veterinarians** caring for individual research pigs (not herd-scale farming). The system covers IACUC protocol review, full animal lifecycle records, experimental procedures, HR, and inventory. Its distinguishing feature is **deep alignment with GLP (OECD §1–10) and 21 CFR Part 11 electronic records / electronic signatures**: every mutation writes an HMAC-chained audit trail in the same transaction, signed records are immutable via DB-level triggers, and signing meaning / record locks / append-only enforcement are first-class — so when a sponsor audits, or submits the data to FDA / PMDA / EMA, every record is fully reconstructable.
 
@@ -51,7 +51,7 @@
 | IACUC 委員 / 主席 | 計畫審查、核准、否決 | 審查工作流、電子簽章 |
 | QAU | 紀錄完整性稽核、SOP 對照、客戶稽核應對 | Traceability matrix、audit chain 驗證、記錄鎖定查證 |
 | Sponsor Liaison / 業務 | 客戶溝通與進度回報 | 計畫狀態、結果摘要產出 |
-| 系統管理員 | 帳號 / 權限 / 設施 / 維運 | 全模組 admin、強制 TOTP 2FA |
+| 系統管理員 | 帳號 / 權限 / 設施 / 維運 | 全模組 admin、可啟用 TOTP 2FA |
 | 委託人 / Sponsor (CLIENT) | 委託研究進度追蹤、稽核 | 唯讀其委託 study 之計畫與動物紀錄 |
 
 ### Why（CRO 為什麼不能用 Excel / 通用 LIMS？）
@@ -116,7 +116,7 @@ graph TB
 研究機構**對動物做任何研究前，必須有審核通過的 protocol**。系統實作完整生命週期：草稿 → 提交 → 委員審查 → 主席核准 → 變更申請（Amendment）→ 結案。每個狀態轉移寫 audit + 必要時觸發電子簽章。
 
 ### Animal Lifecycle
-每隻動物有唯一 ID + IACUC 編號綁定。生命週期：`入欄 → 試驗執行（觀察 / 手術 / 血檢 / 體重 / 疫苗 / 用藥 / 疼痛評估 / 獸醫建議）→ 結束（犧牲 / 安樂死 / 轉讓 / 猝死）`。安樂死走 IACUC 審批 + 主席簽字 + record lock。
+每隻動物有唯一 ID + IACUC 編號綁定。生命週期：`入欄 → 試驗執行（觀察 / 手術 / 血檢 / 體重 / 疫苗 / 用藥 / 疼痛評估 / 獸醫建議）→ 結束（犧牲 / 安樂死 / 轉讓 / 猝死）`。安樂死由獸醫開單、計畫主持人（PI）簽章同意；PI 申請暫緩時由 IACUC 主席裁決，逾時（24 小時）未回應則自動核准。
 
 ### Service-driven Audit Pattern (R26)
 **所有 mutation 必須在 service 層、與業務 SQL 同 transaction 內**呼叫 `AuditService::log_activity_tx`，寫入 `user_activity_logs`：
@@ -126,7 +126,7 @@ graph TB
 - 排程 job 每日驗證 chain 連續性，斷鏈時依內部 on-call 程序處理
 
 ### Electronic Signature
-- 簽章前需密碼 + （admin）TOTP 雙因素驗證（21 CFR §11.200）
+- 簽章前需重新輸入密碼（21 CFR §11.200）；TOTP 兩步驟驗證用於登入，由使用者自行啟用，簽章時不另外要求
 - 簽章寫入 `electronic_signatures` 表，欄位含 `meaning`（authorship / review / approval / responsibility）對齊 §11.50
 - 簽章後紀錄走 **record lock**：`SignatureService::lock_record` 把該筆紀錄的 `is_locked`／`locked_at`／`locked_by` 設起來。5 張表（`animal_observations`、`animal_surgeries`、`animal_blood_tests`、`care_medication_records`、`animal_sacrifices`）的 `check_*_locked_immutable_trigger`（`012_locked_record_write_guards.sql`）在 DB 層拒絕鎖定後的 UPDATE / DELETE，只放行獸醫已讀這類旁側欄位
 
@@ -146,7 +146,7 @@ graph TB
 | PostgreSQL | 16 | 主資料庫，29 migrations（squash 後自 001 重新編號） |
 | Argon2 | — | 密碼雜湊 |
 | jsonwebtoken | — | JWT (HttpOnly Cookie) + refresh + access |
-| totp-rs | — | TOTP 2FA（admin 強制） |
+| totp-rs | — | 登入 TOTP 2FA（使用者自行啟用） |
 | tokio-cron-scheduler | — | 排程（audit chain 驗證、retention、安全告警） |
 | utoipa | — | OpenAPI 自動產生 |
 
@@ -193,7 +193,7 @@ graph TB
 | §11.50 Manifestation of meaning | `electronic_signatures.meaning` enum (R30-10) | ✅ |
 | §11.70 Signature linking | record lock 覆蓋 5 表 + content hash | ✅ |
 | §11.100 Unique signing | Argon2 + 簽章二次密碼 | ✅ |
-| §11.200(a)(1)(i) Two distinct components | admin 強制 TOTP；簽章流程支援密碼 + 手寫 | ✅ |
+| §11.200(a)(1)(i) Two distinct components | 帳號 + 密碼；簽章流程支援密碼 + 手寫 | ✅ |
 | §11.200(a)(2) Genuine claim | HMAC chain + immutability triggers | ✅ |
 | §11.300(a–d) Password policy | 10 字元 + 黑名單 + Argon2 + lockout | ✅ |
 | §11.10(a) Validated systems (IQ/OQ/PQ docs) | 文件補強中 | 🟡 |

@@ -573,3 +573,18 @@ where
         .expect("enable trg_user_activity_logs_immutable");
     tx.commit().await.expect("commit trigger-toggle tx");
 }
+
+/// 確保有一份指定編號、已核准的計畫（動物只能分配到已核准的計畫）。重複呼叫無副作用。
+#[allow(dead_code)]
+pub async fn ensure_approved_protocol(app: &TestApp, iacuc_no: &str) {
+    sqlx::query(
+        r#"INSERT INTO protocols (id, protocol_no, iacuc_no, title, status, pi_user_id, created_by)
+           SELECT gen_random_uuid(), 'T-' || $1, $1, '測試計畫', 'APPROVED', u.id, u.id
+           FROM (SELECT id FROM users ORDER BY created_at LIMIT 1) u
+           WHERE NOT EXISTS (SELECT 1 FROM protocols WHERE iacuc_no = $1)"#,
+    )
+    .bind(iacuc_no)
+    .execute(&app.db_pool)
+    .await
+    .expect("seed approved protocol");
+}

@@ -8,7 +8,7 @@ use crate::{
     middleware::ActorContext,
     models::{
         audit_diff::DataDiff, Animal, AnimalBreed, AnimalStatus, BatchAssignRequest,
-        CreateAnimalRequest, CreateWeightRequest,
+        CreateAnimalRequest, CreateWeightRequest, ProtocolStatus,
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
@@ -343,6 +343,27 @@ impl AnimalService {
         }
     }
 
+    /// 動物只能掛到「可指派」的計畫（已核准／附條件核准），與畫面下拉選單同一條件。
+    /// `FOR SHARE` 擋住「檢查通過後、寫入前計畫被結案」的競態。
+    pub(in crate::services::animal) async fn ensure_protocol_assignable(
+        conn: &mut sqlx::PgConnection,
+        iacuc_no: &str,
+    ) -> Result<()> {
+        let status: Option<ProtocolStatus> =
+            sqlx::query_scalar("SELECT status FROM protocols WHERE iacuc_no = $1 FOR SHARE")
+                .bind(iacuc_no)
+                .fetch_optional(conn)
+                .await?;
+        match status {
+            Some(ProtocolStatus::Approved | ProtocolStatus::ApprovedWithConditions) => Ok(()),
+            Some(status) => Err(AppError::BadRequest(format!(
+                "計畫 {iacuc_no} 目前為「{}」，只能將動物分配至已核准的計畫",
+                status.display_name()
+            ))),
+            None => Err(AppError::BadRequest(format!("計畫 {iacuc_no} 不存在"))),
+        }
+    }
+
     /// 批次分配動物至計劃 — Service-driven audit (N+1：per-row + summary, D-12)
     ///
     /// 分配後直接進入實驗中狀態（跳過已分配狀態）。同 tx：
@@ -357,6 +378,7 @@ impl AnimalService {
         let assigned_by = user.id;
 
         let mut tx = pool.begin().await?;
+        Self::ensure_protocol_assignable(&mut tx, &req.iacuc_no).await?;
         let mut updated_animals: Vec<Animal> = Vec::new();
 
         for animal_id in &req.animal_ids {
@@ -378,7 +400,7 @@ impl AnimalService {
                 UPDATE animals SET
                     iacuc_no = $2,
                     status = $3,
-                    experiment_date = CURRENT_DATE,
+                    experiment_date = $6,
                     experiment_assigned_by = $5,
                     -- 正式分配進實驗時清空預約（動物預約規劃 Phase 2）
                     reserved_protocol_id = NULL,
@@ -393,6 +415,7 @@ impl AnimalService {
             .bind(AnimalStatus::InExperiment)
             .bind(AnimalStatus::Unassigned)
             .bind(assigned_by)
+            .bind(crate::time::today_taiwan_naive())
             .fetch_optional(&mut *tx)
             .await?;
 

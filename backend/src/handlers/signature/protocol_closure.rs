@@ -43,12 +43,15 @@ use axum::{
     extract::{Path, State},
     Extension, Json,
 };
+use serde::Serialize;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
     middleware::{ActorContext, CurrentUser},
     models::Protocol,
-    services::{access, ClosureSigner},
+    require_permission,
+    services::{access, ClosureSignature, ClosureSigner, ProtocolService},
     AppError, AppState, Result,
 };
 
@@ -108,6 +111,86 @@ async fn authorize_closure_signer(
                 .into(),
         )),
     }
+}
+
+/// 結案雙簽的目前進度，供計畫頁顯示與決定要不要出現簽署按鈕。
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ProtocolClosureStatusResponse {
+    /// PI 那一欄的有效簽章；未簽或已作廢為 `None`。
+    pub pi: Option<ClosureSignature>,
+    /// SD 那一欄的有效簽章；未簽或已作廢為 `None`。
+    pub sd: Option<ClosureSignature>,
+    /// 目前使用者現在能不能簽 PI 欄（含 SD 核准的代理人）。
+    pub can_sign_pi: bool,
+    /// 目前使用者現在能不能簽 SD 欄。
+    pub can_sign_sd: bool,
+}
+
+/// `authorize_closure_signer` 的布林版：「身分不符」與「尚未指派 SD」回 `false`，
+/// 其餘錯誤（例如資料庫失敗）照樣往上拋，不可默默當成沒有權限。
+async fn is_closure_signer(
+    state: &AppState,
+    protocol_id: Uuid,
+    user: &CurrentUser,
+    signer: ClosureSigner,
+) -> Result<bool> {
+    match authorize_closure_signer(state, protocol_id, user, signer).await {
+        // SD 不可簽 PI 欄（見 `closure::sign_closure`），這裡同步，避免出現必定失敗的按鈕。
+        Ok((p, _)) => Ok(signer != ClosureSigner::Pi || p.study_director_user_id != Some(user.id)),
+        Err(AppError::Forbidden(_) | AppError::BusinessRule(_)) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+/// 查詢結案雙簽進度
+#[utoipa::path(
+    get,
+    path = "/api/v1/signatures/protocol-closure/{id}",
+    responses(
+        (status = 200, description = "結案雙簽進度", body = ProtocolClosureStatusResponse),
+        (status = 403, description = "無權檢視此計畫"),
+        (status = 404, description = "找不到計劃書")
+    ),
+    params(("id" = Uuid, Path, description = "計劃書 ID")),
+    tag = "電子簽章",
+    security(("bearer" = []))
+)]
+pub async fn get_protocol_closure_status(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(protocol_id): Path<Uuid>,
+) -> Result<Json<ProtocolClosureStatusResponse>> {
+    require_permission!(current_user, "aup.protocol.view_own");
+    let scope =
+        access::Scoped::<access::ProtocolView>::authorize(&state.db, &current_user, protocol_id)
+            .await?;
+    let protocol = ProtocolService::get_for_view(&state.db, scope)
+        .await?
+        .protocol;
+
+    let (pi, sd) = crate::services::protocol_closure_signatures(&state.db, &protocol).await?;
+    let signable =
+        crate::services::protocol_closure_signable(protocol.status, protocol.import_pending)
+            .is_ok();
+    let can_sign_pi = signable
+        && pi.is_none()
+        && is_closure_signer(&state, protocol_id, &current_user, ClosureSigner::Pi).await?;
+    let can_sign_sd = signable
+        && sd.is_none()
+        && is_closure_signer(
+            &state,
+            protocol_id,
+            &current_user,
+            ClosureSigner::StudyDirector,
+        )
+        .await?;
+
+    Ok(Json(ProtocolClosureStatusResponse {
+        pi,
+        sd,
+        can_sign_pi,
+        can_sign_sd,
+    }))
 }
 
 /// PI 簽結案

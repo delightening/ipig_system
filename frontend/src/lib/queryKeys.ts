@@ -135,6 +135,7 @@ export const queryKeys = {
   signatures: {
     sacrifice: (id?: string) => ['sacrifice-signature', id] as const,
     protocol: (id?: string) => ['protocol-signature', id] as const,
+    protocolClosure: (id?: string) => ['protocol-closure-signature', id] as const,
   },
   euthanasia: {
     /** 前綴：invalidate 它會連同下面兩個一起失效 */

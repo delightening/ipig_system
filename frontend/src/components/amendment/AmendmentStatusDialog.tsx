@@ -34,13 +34,14 @@ import type {
 
 /**
  * 合法狀態轉移表，鏡射後端 models/amendment.rs::can_transition_to。
- * 排除 EFFECTIVE 目標（後端 change_status 拒絕；生效走 AmendmentsTab 的標記生效按鈕）。
+ * 排除 EFFECTIVE（生效走 AmendmentsTab 的標記生效按鈕）與 ADMIN_APPROVED（走分類為次要變更），
+ * 後端 change_status 皆拒絕。核准／否決只在已無委員可決定時放行，由後端把關。
  */
 const TRANSITIONS: Partial<Record<AmendmentStatus, AmendmentStatus[]>> = {
   DRAFT: ['SUBMITTED'],
   SUBMITTED: ['CLASSIFIED', 'REJECTED'],
   CLASSIFIED: ['UNDER_REVIEW', 'REJECTED'],
-  UNDER_REVIEW: ['REVISION_REQUIRED', 'APPROVED', 'ADMIN_APPROVED', 'REJECTED'],
+  UNDER_REVIEW: ['REVISION_REQUIRED', 'APPROVED', 'REJECTED'],
   REVISION_REQUIRED: ['RESUBMITTED', 'REJECTED'],
   RESUBMITTED: ['UNDER_REVIEW', 'REJECTED'],
 }
@@ -91,8 +92,8 @@ export function AmendmentStatusDialog({
     },
   })
 
-  // REJECTED 需附理由（對齊計畫狀態變更慣例）
-  const requiresRemark = target === 'REJECTED'
+  // 直接下結論需附理由（後端亦守衛）
+  const requiresRemark = target === 'REJECTED' || target === 'APPROVED'
   const disabled = !target || mutation.isPending || (requiresRemark && !remark.trim())
 
   const handleConfirm = () => {
@@ -134,6 +135,11 @@ export function AmendmentStatusDialog({
               </p>
             )}
           </div>
+          {requiresRemark && currentStatus === 'UNDER_REVIEW' && (
+            <p className="text-sm text-status-warning-text">
+              {t('amendments.decision.statusDialog.committeeFirst')}
+            </p>
+          )}
           <div className="space-y-2">
             <Label htmlFor="amendment-status-remark">{t('amendments.decision.statusDialog.remarkLabel')}</Label>
             <Textarea

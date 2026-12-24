@@ -223,3 +223,15 @@ export interface HistoricalAmendmentReviewer {
 export interface RecordHistoricalReviewsRequest {
     reviewers: HistoricalAmendmentReviewer[]
 }
+
+/** 把已核准的變更套用到計畫書（POST /amendments/:id/apply） */
+export interface ApplyAmendmentRequest {
+    title?: string
+    working_content: unknown
+    start_date?: string
+    end_date?: string
+    /** 編輯時讀到的計畫版次，後端據此防止覆蓋 */
+    version: number
+    /** 計畫書內容沒有變動時必填 */
+    remark?: string
+}

@@ -79,6 +79,16 @@ impl ProtocolStatus {
         )
     }
 
+    /// 補件狀態重送後應回到的審查關卡；非補件狀態為 `None`。
+    pub fn resubmission_stage(&self) -> Option<ProtocolStatus> {
+        match self {
+            ProtocolStatus::PreReviewRevisionRequired => Some(ProtocolStatus::PreReview),
+            ProtocolStatus::VetRevisionRequired => Some(ProtocolStatus::VetReview),
+            ProtocolStatus::RevisionRequired => Some(ProtocolStatus::UnderReview),
+            _ => None,
+        }
+    }
+
     /// 泛型 `change_status` 端點允許的狀態轉移（CSO-r2 #2）。
     ///
     /// 原本對 Rejected / Suspended / Closed / Deferred / RevisionRequired / Draft /
@@ -100,6 +110,8 @@ impl ProtocolStatus {
             Approved => matches!(to, Closed | Suspended),
             ApprovedWithConditions => matches!(to, Approved | Closed | Suspended),
             Suspended => matches!(to, Approved | ApprovedWithConditions | Closed),
+            // 延後審議：恢復審查，或不再進行而結案（2026-12-24 使用者裁定）。
+            Deferred => matches!(to, UnderReview | Closed),
             // 其餘審查工作流：維持既有 entry-guard 行為，但禁止直接跳至暫停 / 結案。
             _ => !matches!(to, Suspended | Closed),
         }
@@ -188,6 +200,8 @@ pub struct ProtocolVersion {
     pub content_snapshot: serde_json::Value,
     pub submitted_at: DateTime<Utc>,
     pub submitted_by: Uuid,
+    /// 由哪一筆已核准的變更申請套用而來；`None` = 送審或補登產生的版本。
+    pub amendment_id: Option<Uuid>,
 }
 
 /// 計畫活動類型
@@ -377,7 +391,7 @@ pub struct ReviewAssignment {
     pub assigned_by: Uuid,
     pub assigned_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
-    /// 是否為正式審查委員（可撰寫意見，限 2-3 位）
+    /// 是否為正式審查委員（可撰寫意見，每份計畫三位）
     #[sqlx(default)]
     pub is_primary_reviewer: bool,
     /// 審查階段
@@ -648,11 +662,34 @@ pub struct UpdateProtocolRequest {
     pub source_form_version: Option<String>,
 }
 
+impl UpdateProtocolRequest {
+    /// 是否變更計畫內容（標題／表單／日期／表單版本）；單純指派 SD 不算。
+    ///
+    /// 窮舉解構：未來新增欄位時，編譯器強制在此分類為內容相關 / 非內容相關，
+    /// 避免漏分類造成授權旁路。
+    pub fn touches_content(&self) -> bool {
+        let Self {
+            title,
+            working_content,
+            start_date,
+            end_date,
+            study_director_user_id: _,
+            version: _,
+            source_form_version,
+        } = self;
+        title.is_some()
+            || working_content.is_some()
+            || start_date.is_some()
+            || end_date.is_some()
+            || source_form_version.is_some()
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ChangeStatusRequest {
     pub to_status: ProtocolStatus,
     pub remark: Option<String>,
-    /// 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填 2-3 位）
+    /// 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填三位）
     pub reviewer_ids: Option<Vec<Uuid>>,
     /// 獸醫師 ID（當目標狀態為 VET_REVIEW 時可選，未設定則使用預設獸醫）
     pub vet_id: Option<Uuid>,
@@ -741,6 +778,9 @@ pub struct ProtocolResponse {
     pub created_by_name: Option<String>,
     pub status_display: String,
     pub vet_review: Option<VetReviewAssignment>,
+    /// 狀態為「已重送」時，應回到哪一關複審；其他狀態或查不到來源時為 `None`。
+    #[serde(default)]
+    pub resubmitted_return_stage: Option<ProtocolStatus>,
     /// 當前 viewer 是否可編輯此計畫（admin / PI / SD / 補登管理者）。
     /// 由 `get_protocol` handler 以 `access::can_edit_protocol` 計算後覆寫，供前端按鈕 gating
     /// 對齊後端授權契約；service 預設 false。
@@ -1049,7 +1089,6 @@ mod tests {
             UnderReview,
             RevisionRequired,
             Resubmitted,
-            Deferred,
         ] {
             assert!(
                 !from.can_change_status_to(Suspended),
@@ -1058,6 +1097,20 @@ mod tests {
             assert!(
                 !from.can_change_status_to(Closed),
                 "{from:?} 不應可直接變更為 CLOSED"
+            );
+        }
+    }
+
+    /// 延後審議只有兩條出路：恢復審查、或結案（2026-12-24 使用者裁定）。
+    #[test]
+    fn test_can_change_status_to_deferred_exits() {
+        use ProtocolStatus::*;
+        assert!(Deferred.can_change_status_to(UnderReview));
+        assert!(Deferred.can_change_status_to(Closed));
+        for bad in [Suspended, Approved, ApprovedWithConditions, Rejected, Draft] {
+            assert!(
+                !Deferred.can_change_status_to(bad),
+                "DEFERRED 不應可直接變更為 {bad:?}"
             );
         }
     }

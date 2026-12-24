@@ -85,3 +85,4 @@ export {
   transferStatusNames,
   transferTypeNames,
 } from '@/types/animal'
+export type { ClosureSide, ClosureSignature, ProtocolClosureStatus } from './signature'

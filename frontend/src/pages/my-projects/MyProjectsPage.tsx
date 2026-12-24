@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api, { ProtocolListItem, ProtocolStatus } from '@/lib/api'
 import { useAuthHasPermission } from '@/stores/auth'
@@ -19,16 +18,8 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { useToast } from '@/components/ui/use-toast'
-import { Eye, Loader2, FileText, Calendar, X } from 'lucide-react'
+import { Eye, FileCheck, FileText, Calendar, X } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TableEmptyRow } from '@/components/ui/empty-state'
 import { formatDate } from '@/lib/utils'
@@ -63,48 +54,17 @@ export function MyProjectsPage() {
   const queryClient = useQueryClient()
   const { toast } = useToast()
   const { dialogState, confirm } = useConfirmDialog()
-  const [closeDialogOpen, setCloseDialogOpen] = useState(false)
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null)
   const hasPermission = useAuthHasPermission()
-  // R89-8：完整 change_status（IACUC_CHAIR/IACUC_STAFF/admin）不限本人；
-  // close_own（PI/SD）僅限計畫擁有人，用後端同一份定義的 can_edit 判斷是不是本人
-  // （見 my_protocols.rs::my_protocols_sql，pi_user_id / study_director_user_id /
-  // user_protocols PI 委派三者之一）。
+  // 結案需 PI 與計劃負責人雙簽，在計畫頁的結案卡片進行；這裡只負責帶本人過去
+  // （can_edit 與後端 my_protocols.rs 同一份擁有人定義），實際能不能簽由後端判定。
   const canCloseProject = (project: ProtocolListItem) =>
-    hasPermission(PERMISSIONS.AUP_PROTOCOL_CHANGE_STATUS) ||
-    (hasPermission(PERMISSIONS.AUP_PROTOCOL_CLOSE_OWN) && !!project.can_edit)
+    hasPermission(PERMISSIONS.AUP_PROTOCOL_CLOSE_OWN) && !!project.can_edit
 
   const { data: projects, isLoading } = useQuery({
     queryKey: ['my-projects'],
     queryFn: async () => {
       const response = await api.get<ProtocolListItem[]>('/my-projects')
       return response.data
-    },
-  })
-
-  // 結案 mutation
-  const closeProtocolMutation = useMutation({
-    mutationFn: async (projectId: string) => {
-      return api.post(`/protocols/${projectId}/status`, {
-        to_status: 'CLOSED',
-        remark: '計畫結案',
-      })
-    },
-    onSuccess: () => {
-      toast({
-        title: t('common.success'),
-        description: t('common.saved'),
-      })
-      queryClient.invalidateQueries({ queryKey: ['my-projects'] })
-      setCloseDialogOpen(false)
-      setSelectedProjectId(null)
-    },
-    onError: (error: unknown) => {
-      toast({
-        title: t('common.error'),
-        description: getApiErrorMessage(error, t('common.error')),
-        variant: 'destructive',
-      })
     },
   })
 
@@ -122,7 +82,6 @@ export function MyProjectsPage() {
         description: t('common.deleted'),
       })
       queryClient.invalidateQueries({ queryKey: ['my-projects'] })
-      setSelectedProjectId(null)
     },
     onError: (error: unknown) => {
       toast({
@@ -133,21 +92,10 @@ export function MyProjectsPage() {
     },
   })
 
-  const handleCloseClick = (projectId: string) => {
-    setSelectedProjectId(projectId)
-    setCloseDialogOpen(true)
-  }
-
   const handleDeleteClick = async (projectId: string) => {
     const project = projects?.find(p => p.id === projectId)
     const ok = await confirm({ title: t('protocols.deleteTitle'), description: t('protocols.deleteConfirm', { title: project?.title || '' }), variant: 'destructive', confirmLabel: t('common.delete') })
     if (ok) deleteProtocolMutation.mutate(projectId)
-  }
-
-  const handleConfirmClose = () => {
-    if (selectedProjectId) {
-      closeProtocolMutation.mutate(selectedProjectId)
-    }
   }
 
   const getStatusBadge = (project: ProtocolListItem) => {
@@ -275,14 +223,11 @@ export function MyProjectsPage() {
                     </Button>
                   )}
                   {(project.status === 'APPROVED' || project.status === 'APPROVED_WITH_CONDITIONS') && canCloseProject(project) && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleCloseClick(project.id)}
-                      disabled={closeProtocolMutation.isPending}
-                    >
-                      <X className="mr-2 h-4 w-4" />
-                      {t('common.close')}
+                    <Button variant="outline" size="sm" asChild>
+                      <Link to={`/protocols/${project.id}`}>
+                        <FileCheck className="mr-2 h-4 w-4" />
+                        {t('protocols.closure.sign')}
+                      </Link>
                     </Button>
                   )}
                 </GuestHide>
@@ -440,40 +385,6 @@ export function MyProjectsPage() {
         </CardContent>
       </Card>
 
-      {/* 結案確認對話框 */}
-      <Dialog open={closeDialogOpen} onOpenChange={setCloseDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t('common.closeTitle')}</DialogTitle>
-            <DialogDescription>
-              {t('common.closeDescription')}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setCloseDialogOpen(false)}
-              disabled={closeProtocolMutation.isPending}
-            >
-              {t('common.cancel')}
-            </Button>
-            <Button
-              variant="default"
-              onClick={handleConfirmClose}
-              disabled={closeProtocolMutation.isPending}
-            >
-              {closeProtocolMutation.isPending ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  {t('common.processed')}
-                </>
-              ) : (
-                t('common.confirm')
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
       <ConfirmDialog state={dialogState} />
     </div>
   )

@@ -14,7 +14,7 @@ import { toast } from '@/components/ui/use-toast'
 import { useAuthUser, useAuthHasPermission, useAuthIsAdmin } from '@/stores/auth'
 import { useSidebarStore } from '@/stores/sidebar'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
-import { allowedTransitions, REVIEWABLE_STATUSES } from '../constants'
+import { allowedTransitions, REQUIRED_REVIEWERS, REVIEWABLE_STATUSES } from '../constants'
 import type { ProtocolVersion } from '@/types/aup'
 import { useProtocolMutations } from './useProtocolMutations'
 
@@ -53,7 +53,7 @@ export function useProtocolDetail() {
 
   const {
     protocol, pi_name, pi_email, pi_organization, sd_name, created_by_name, vet_review,
-    is_pi_delegate,
+    is_pi_delegate, resubmitted_return_stage,
   } = protocolResponse || {}
 
   const { data: allUsers } = useQuery({
@@ -72,8 +72,8 @@ export function useProtocolDetail() {
     queryFn: () => signatureApi.getProtocolStatus(id!),
     enabled: !!id && showStatusDialog,
     select: (res) => res.data,
-    // 簽章於獨立「簽署」頁完成（不會 invalidate 此 key），故每次開啟對話框即時重取，
-    // 避免使用者剛簽完、30 秒內重開仍誤顯示「未簽章」而擋下合法核准。
+    // 簽章可能由另一位有權者在別台裝置完成，故每次開啟對話框即時重取，
+    // 避免仍誤顯示「未簽章」而擋下合法核准。
     retry: false,
   })
   // 三態：true=已簽、false=確認未簽、undefined=載入中／查詢失敗（狀態未知）。
@@ -99,7 +99,15 @@ export function useProtocolDetail() {
 
   const availableTransitions = useMemo(() => {
     if (!protocol) return []
-    const base = allowedTransitions[protocol.status] || []
+    // 補件重送後只能回到要求補件的那一關
+    if (protocol.status === 'RESUBMITTED' && resubmitted_return_stage) {
+      return [resubmitted_return_stage]
+    }
+    // 已核准／暫停的計畫靠雙簽結案（見 ProtocolClosureCard）；從這裡直接結案是管理員
+    // 專用的例外路徑。延後審議從未核准，不需雙簽，有狀態變更權限者皆可結案。
+    const base = (allowedTransitions[protocol.status] || []).filter(
+      status => status !== 'CLOSED' || isAdmin || protocol.status === 'DEFERRED',
+    )
     // Admin 預審駁回通道：SUBMITTED / PRE_REVIEW 階段可駁回（後端亦守衛 admin + 理由必填）
     if (
       isAdmin
@@ -109,7 +117,7 @@ export function useProtocolDetail() {
       return [...base, 'REJECTED'] as typeof base
     }
     return base
-  }, [protocol, isAdmin])
+  }, [protocol, isAdmin, resubmitted_return_stage])
 
   // 軟刪除按鈕：限系統管理員、且計畫為「已否決」終態
   const canSoftDelete = isAdmin && protocol?.status === 'REJECTED'
@@ -186,6 +194,7 @@ export function useProtocolDetail() {
   const {
     submitMutation,
     changeStatusMutation,
+    signApprovalMutation,
     softDeleteMutation,
     addCommentMutation,
   } = useProtocolMutations({
@@ -226,7 +235,7 @@ export function useProtocolDetail() {
     if (!newStatus) return
 
     if (newStatus === 'UNDER_REVIEW') {
-      if (selectedReviewerIds.length < 2 || selectedReviewerIds.length > 3) {
+      if (selectedReviewerIds.length !== REQUIRED_REVIEWERS) {
         toast({
           title: t('common.error'),
           description: t('protocols.detail.dialogs.status.selected', { count: selectedReviewerIds.length }),
@@ -346,6 +355,7 @@ export function useProtocolDetail() {
     sectionOptions,
     submitMutation,
     changeStatusMutation,
+    signApprovalMutation,
     softDeleteMutation,
     addCommentMutation,
     canSoftDelete,

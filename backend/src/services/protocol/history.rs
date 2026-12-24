@@ -74,7 +74,7 @@ pub(super) fn activity_type_for_status(to_status: ProtocolStatus) -> ProtocolAct
 
 impl ProtocolService {
     /// Transaction 版本：取得下一個版本號。舊 pool 版本已於 PR #3 刪除（被此替代）。
-    pub(super) async fn get_next_version_no_tx(
+    pub(in crate::services) async fn get_next_version_no_tx(
         tx: &mut Transaction<'_, Postgres>,
         protocol_id: Uuid,
     ) -> Result<i32> {
@@ -95,7 +95,7 @@ impl ProtocolService {
     /// 對於沒有實質 diff 的 timeline 事件（例如指派 reviewer / vet），
     /// 呼叫端應傳 `data_diff: None`。
     #[allow(clippy::too_many_arguments)]
-    pub(super) async fn record_activity_tx(
+    pub(in crate::services) async fn record_activity_tx(
         tx: &mut Transaction<'_, Postgres>,
         actor: &ActorContext,
         protocol_id: Uuid,
