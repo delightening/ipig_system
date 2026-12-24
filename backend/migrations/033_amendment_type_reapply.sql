@@ -10,7 +10,7 @@
 --   MINOR   = 次要變更（§6.2.2.2，執行秘書核可）
 --
 -- 影響表：無資料變更，只擴充列舉型別。新值不在本檔使用（同一交易內不可使用新增的列舉值）。
--- PostgreSQL 不能移除列舉值；還原程式時留著不影響舊版。
+-- PostgreSQL 不能移除列舉值；尚無 REAPPLY 資料時，還原程式留著不影響舊版（見 down/033）。
 ALTER TYPE public.amendment_type ADD VALUE IF NOT EXISTS 'REAPPLY';
 
 COMMENT ON COLUMN public.amendments.revision_number IS
