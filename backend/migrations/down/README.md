@@ -28,4 +28,4 @@
 ## 自動檢查
 
 - `scripts/ci/check-migration-down.sh`：030 以後的更新缺少退回檔，或退回檔缺少必要步驟，就擋下。
-- `scripts/ci/test-migration-down.sh`：在空白資料庫逐號退回，比對結構，再重新更新到最新。沒有資料，所以驗證不到資料的損失。
+- `scripts/ci/test-migration-down.sh`：在空白資料庫逐號退回並比對結構，再從最新連續退到 029、重新更新到最新。沒有資料，所以驗證不到資料的損失。
