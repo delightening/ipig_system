@@ -45,6 +45,11 @@ export function ProtocolInfoCards({
           <p className="text-xl font-bold text-status-warning-text">
             {protocol.iacuc_no || t('protocols.detail.info.notIssued')}
           </p>
+          {protocol.application_no && protocol.application_no !== protocol.iacuc_no && (
+            <p className="text-sm text-muted-foreground">
+              {t('protocols.detail.info.applicationNo', { no: protocol.application_no })}
+            </p>
+          )}
         </CardContent>
       </Card>
       <Card>

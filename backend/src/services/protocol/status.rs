@@ -3,6 +3,7 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use super::history::{activity_type_for_status, event_type_for};
+use super::numbering::application_no_to_keep;
 use super::ProtocolService;
 use crate::{
     middleware::ActorContext,
@@ -446,12 +447,18 @@ impl ProtocolService {
             protocol.iacuc_no.clone()
         };
 
+        // 核准換發 PIG 編號時，把原本的 APIG 編號留在 application_no
+        //（2026-12-24 使用者裁定：保留申請編號、核准號另編）。
+        let kept_application_no =
+            application_no_to_keep(protocol.iacuc_no.as_deref(), new_iacuc_no.as_deref());
+
         // 更新計畫狀態
         let updated = sqlx::query_as::<_, Protocol>(
             r#"
             UPDATE protocols SET
                 status = $2,
                 iacuc_no = $3,
+                application_no = COALESCE(application_no, $4),
                 updated_at = NOW()
             WHERE id = $1
             RETURNING *
@@ -460,6 +467,7 @@ impl ProtocolService {
         .bind(id)
         .bind(req.to_status)
         .bind(&new_iacuc_no)
+        .bind(kept_application_no)
         .fetch_one(&mut **tx)
         .await?;
 

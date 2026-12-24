@@ -84,7 +84,7 @@ async fn protocol_status(app: &TestApp, id: Uuid) -> String {
 #[serial]
 async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
     let app = TestApp::spawn().await;
-    // 進入獸醫審查會自動指派獸醫，須有一位在職獸醫，不能依賴其他測試留下的資料
+    // 進入獸醫審查會自動指派獸醫，全新資料庫沒有獸醫帳號
     seed_user(&app, ROLE_VET).await;
     let (pi, pi_email) = seed_user(&app, ROLE_PI).await;
     let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
@@ -193,6 +193,8 @@ async fn submission_and_review_stages_cannot_be_skipped() {
 #[serial]
 async fn review_requires_study_director_and_staff_can_assign_one_after_submission() {
     let app = TestApp::spawn().await;
+    // 進入獸醫審查會自動指派獸醫，全新資料庫沒有獸醫帳號
+    seed_user(&app, ROLE_VET).await;
     let (pi, pi_email) = seed_user(&app, ROLE_PI).await;
     let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
     let (sd2, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
@@ -567,4 +569,115 @@ async fn approved_amendment_must_be_applied_before_effective() {
         .auth_post(&apply_url, &apply(&json!({}), version + 2), &staff)
         .await;
     assert!(res.status().is_client_error(), "生效後不得再套用");
+}
+
+/// 核准換發 PIG 編號後，原本的申請編號仍查得到，且不會再發給下一份申請。
+#[tokio::test]
+#[serial]
+async fn approval_keeps_application_number_and_never_reissues_it() {
+    let app = TestApp::spawn().await;
+    let (pi, _) = seed_user(&app, ROLE_PI).await;
+    let (staff_id, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
+    let staff = login(&app, &staff_email).await;
+
+    // 由系統發號：直接送審中的計畫在讀取時會補發 APIG 編號
+    let (id, _) = seed_protocol(&app, "SUBMITTED", pi, Some(staff_id)).await;
+    let read = |id: Uuid| format!("/api/v1/protocols/{id}");
+    let body: Value = app
+        .auth_get(&read(id), &staff)
+        .await
+        .json()
+        .await
+        .expect("protocol json");
+    let apig = body["protocol"]["iacuc_no"]
+        .as_str()
+        .expect("APIG no")
+        .to_string();
+    assert!(apig.starts_with("APIG-"), "送審應有申請編號：{apig}");
+
+    sqlx::query("UPDATE protocols SET status = 'UNDER_REVIEW' WHERE id = $1")
+        .bind(id)
+        .execute(&app.db_pool)
+        .await
+        .expect("move to review");
+    sqlx::query(
+        "INSERT INTO review_assignments (id, protocol_id, reviewer_id, assigned_by, is_primary_reviewer) \
+         VALUES (gen_random_uuid(), $1, $2, $2, true)",
+    )
+    .bind(id)
+    .bind(staff_id)
+    .execute(&app.db_pool)
+    .await
+    .expect("assign reviewer");
+    sqlx::query(
+        "INSERT INTO review_comments (id, protocol_id, reviewer_id, content) \
+         VALUES (gen_random_uuid(), $1, $2, '同意')",
+    )
+    .bind(id)
+    .bind(staff_id)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert comment");
+    sqlx::query(
+        "INSERT INTO electronic_signatures \
+           (entity_type, entity_id, signer_id, signature_type, content_hash, signature_data, meaning) \
+         VALUES ('protocol', $1, $2, 'APPROVE', 'h', 's', 'APPROVE')",
+    )
+    .bind(id.to_string())
+    .bind(staff_id)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert signature");
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/protocols/{id}/status"),
+            &json!({"to_status": "APPROVED"}),
+            &staff,
+        )
+        .await;
+    let status = res.status();
+    assert!(
+        status.is_success(),
+        "核准失敗：{status} {:?}",
+        res.text().await
+    );
+    let (iacuc_no, application_no): (String, Option<String>) =
+        sqlx::query_as("SELECT iacuc_no, application_no FROM protocols WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("approved numbers");
+    assert!(iacuc_no.starts_with("PIG-"), "核准應換發核准號：{iacuc_no}");
+    assert_eq!(application_no.as_deref(), Some(apig.as_str()));
+
+    let (next, _) = seed_protocol(&app, "SUBMITTED", pi, Some(staff_id)).await;
+    let body: Value = app
+        .auth_get(&read(next), &staff)
+        .await
+        .json()
+        .await
+        .expect("protocol json");
+    let next_no = body["protocol"]["iacuc_no"].as_str().expect("APIG no");
+    assert!(next_no > apig.as_str(), "申請編號不得重複使用：{next_no}");
+
+    // migration 031：舊資料依稽核紀錄補回被蓋掉的申請編號
+    sqlx::query("UPDATE protocols SET application_no = NULL WHERE id = $1")
+        .bind(id)
+        .execute(&app.db_pool)
+        .await
+        .expect("simulate old data");
+    sqlx::raw_sql(include_str!(
+        "../migrations/031_backfill_application_no.sql"
+    ))
+    .execute(&app.db_pool)
+    .await
+    .expect("run backfill");
+    let restored: Option<String> =
+        sqlx::query_scalar("SELECT application_no FROM protocols WHERE id = $1")
+            .bind(id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("restored number");
+    assert_eq!(restored.as_deref(), Some(apig.as_str()));
 }
