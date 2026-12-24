@@ -537,7 +537,7 @@ impl EquipmentService {
             MaintenanceStatus::Pending
         };
 
-        // 驗收通過 → 設備自動恢復啟用（tx 內執行 + 寫 EQUIPMENT_AUTO_RESTORE audit；
+        // 驗收通過 → 維修中的設備自動恢復啟用，其他狀態不變（tx 內執行 + 寫 EQUIPMENT_AUTO_RESTORE audit；
         // Gemini #166 HIGH 修正 tx 原子性 + Gemini #167 MEDIUM 補 audit）
         if payload.approved {
             auto_restore_equipment(&mut tx, actor, existing.equipment_id, current_user.id).await?;
@@ -754,7 +754,11 @@ async fn auto_restore_equipment(
         .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| AppError::NotFound("設備不存在".into()))?;
-    validate_status_transition(&before.status, &EquipmentStatus::Active)?;
+    // 只有「維修中」的設備才因驗收通過而恢復啟用。報廢、閒置與啟用中的設備維持原狀：
+    // 那些狀態各有自己的核准流程（報廢恢復、閒置恢復），不可被一張舊維修單的驗收繞過。
+    if before.status != EquipmentStatus::UnderRepair {
+        return Ok(());
+    }
 
     sqlx::query(
         "INSERT INTO equipment_status_logs (equipment_id, old_status, new_status, changed_by, reason) VALUES ($1, $2, 'active', $3, '維修驗收通過，自動恢復狀態')",

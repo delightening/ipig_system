@@ -8,8 +8,9 @@ use crate::{
     error::AppError,
     middleware::ActorContext,
     models::{
-        audit_diff::DataDiff, AdjustBalanceRequest, AnnualLeaveBalanceView, AnnualLeaveEntitlement,
-        BalanceSummary, CompTimeBalanceView, CreateAnnualLeaveRequest, ExpiredLeaveReport,
+        audit_diff::DataDiff, AdjustBalanceRequest, AnnualLeaveBalanceView, AnnualLeaveBatchResult,
+        AnnualLeaveEntitlement, BalanceSummary, CompTimeBalanceView, CreateAnnualLeaveRequest,
+        ExpiredLeaveReport,
     },
     repositories,
     services::{
@@ -414,7 +415,8 @@ impl HrService {
             entitlement_year,
             entitled_days: days,
             hire_date: Some(hire_date),
-            calculation_basis: Some(format!("auto_calc_art38:seniority_{}m={}d", months, days)),
+            // 欄位只允許 chk_calculation_basis 列出的代碼；年資與天數寫在 notes。
+            calculation_basis: Some("seniority".into()),
             notes: Some(format!(
                 "勞基法§38自動計算：年資{}個月→特休{}天",
                 months, days
@@ -426,13 +428,14 @@ impl HrService {
     }
 
     /// 批次為所有在職員工自動計算指定年度的特休假。
-    /// 回傳成功建立的筆數。每個使用者的建立會各自產生 ANNUAL_LEAVE_CREATE
+    /// 回傳成功建立與失敗的筆數；單一員工失敗不影響其他人，但會記錄並回報，不可靜默略過。
+    /// 每個使用者的建立會各自產生 ANNUAL_LEAVE_CREATE
     /// 稽核紀錄；額外再寫 1 筆 batch summary 稽核以方便查「誰在何時跑了批次」。
     pub async fn batch_auto_calculate_annual_leave(
         pool: &PgPool,
         actor: &ActorContext,
         entitlement_year: i32,
-    ) -> Result<i32> {
+    ) -> Result<AnnualLeaveBatchResult> {
         let _user = actor.require_user()?;
 
         let active_users: Vec<(Uuid,)> = sqlx::query_as(
@@ -441,12 +444,15 @@ impl HrService {
         .fetch_all(pool)
         .await?;
 
-        let mut count = 0;
+        let mut result = AnnualLeaveBatchResult::default();
         for (uid,) in active_users {
-            if let Ok(Some(_)) =
-                Self::auto_calculate_annual_leave(pool, actor, uid, entitlement_year).await
-            {
-                count += 1;
+            match Self::auto_calculate_annual_leave(pool, actor, uid, entitlement_year).await {
+                Ok(Some(_)) => result.created_count += 1,
+                Ok(None) => {} // 已有額度或年資不足
+                Err(e) => {
+                    tracing::error!(user_id = %uid, entitlement_year, "特休批次計算失敗: {e}");
+                    result.failed_user_ids.push(uid);
+                }
             }
         }
 
@@ -454,8 +460,10 @@ impl HrService {
         // 查，這裡只記「誰在何時跑了批次、處理 N 人、建立 K 筆」）
         let summary_id = Uuid::new_v4();
         let display = format!(
-            "batch_auto_calc_annual_leave year={} created={}",
-            entitlement_year, count
+            "batch_auto_calc_annual_leave year={} created={} failed={}",
+            entitlement_year,
+            result.created_count,
+            result.failed_user_ids.len()
         );
         let mut tx = pool.begin().await?;
         AuditService::log_activity_tx(
@@ -476,7 +484,7 @@ impl HrService {
         .await?;
         tx.commit().await?;
 
-        Ok(count)
+        Ok(result)
     }
 
     /// 回填：依 `users.entry_date`（到職日）以「週年前一天」規則重算所有特休額度的到期日。

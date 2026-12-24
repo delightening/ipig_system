@@ -699,7 +699,7 @@ pub async fn update_schedule_item(
             updated_at            = NOW()
         WHERE id = $1
         RETURNING *,
-                  (SELECT name FROM users WHERE id = responsible_person_id) AS responsible_name
+                  (SELECT display_name FROM users WHERE id = responsible_person_id) AS responsible_name
         "#,
     )
     .bind(id)

@@ -30,6 +30,9 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
+import { toast } from '@/components/ui/use-toast'
+import { getApiErrorMessage } from '@/lib/apiError'
+import { uiLocale } from '@/lib/utils'
 import { useAuthHasPermission } from '@/stores/auth'
 import {
   listNonConformances, getNonConformance, createNonConformance,
@@ -77,6 +80,10 @@ interface NcForm {
   source: NcSource
   assignee_id: string
   due_date: string
+  // 以下三項僅編輯時可填
+  status: NcStatus
+  root_cause: string
+  closure_notes: string
 }
 
 interface CapaForm {
@@ -84,6 +91,17 @@ interface CapaForm {
   description: string
   assignee_id: string
   due_date: string
+  // 僅編輯時可填
+  status: CapaStatus
+}
+
+const EMPTY_NC_FORM: NcForm = {
+  title: '', description: '', severity: 'minor', source: 'observation', assignee_id: '', due_date: '',
+  status: 'open', root_cause: '', closure_notes: '',
+}
+
+const EMPTY_CAPA_FORM: CapaForm = {
+  action_type: 'corrective', description: '', assignee_id: '', due_date: '', status: 'open',
 }
 
 export function QANonConformancePage() {
@@ -99,12 +117,8 @@ export function QANonConformancePage() {
   const [capaDialogOpen, setCapaDialogOpen] = useState(false)
   const [editNcId, setEditNcId] = useState<string | null>(null)
   const [editCapaId, setEditCapaId] = useState<string | null>(null)
-  const [ncForm, setNcForm] = useState<NcForm>({
-    title: '', description: '', severity: 'minor', source: 'observation', assignee_id: '', due_date: '',
-  })
-  const [capaForm, setCapaForm] = useState<CapaForm>({
-    action_type: 'corrective', description: '', assignee_id: '', due_date: '',
-  })
+  const [ncForm, setNcForm] = useState<NcForm>(EMPTY_NC_FORM)
+  const [capaForm, setCapaForm] = useState<CapaForm>(EMPTY_CAPA_FORM)
 
   const { data: users = [] } = useQuery({
     queryKey: ['internal-users'],
@@ -129,36 +143,54 @@ export function QANonConformancePage() {
   })
 
   const saveMutation = useMutation({
-    mutationFn: () => editNcId
-      ? updateNonConformance(editNcId, ncForm)
-      : createNonConformance(ncForm),
+    mutationFn: () => {
+      // 空字串不是合法的 UUID 或日期，後端會整筆拒收，未填的欄位一律不送。
+      const common = {
+        title: ncForm.title,
+        description: ncForm.description,
+        assignee_id: ncForm.assignee_id || undefined,
+        due_date: ncForm.due_date || undefined,
+      }
+      return editNcId
+        ? updateNonConformance(editNcId, {
+          ...common,
+          status: ncForm.status,
+          root_cause: ncForm.root_cause,
+          closure_notes: ncForm.closure_notes,
+        })
+        : createNonConformance({ ...common, severity: ncForm.severity, source: ncForm.source })
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['qa-nc'] })
+      queryClient.invalidateQueries({ queryKey: ['qa-nc-detail'] })
       setNcDialogOpen(false)
+      toast({ title: t('adminGlp.shared.saved') })
     },
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.saveFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
   const saveCapaMutation = useMutation({
     mutationFn: () => {
       const payload = {
-        action_type: capaForm.action_type,
         description: capaForm.description,
         assignee_id: capaForm.assignee_id || undefined,
         due_date: capaForm.due_date || undefined,
       }
       return editCapaId
-        ? updateCapa(expandedId!, editCapaId, payload)
-        : createCapa(expandedId!, payload)
+        ? updateCapa(expandedId!, editCapaId, { ...payload, status: capaForm.status })
+        : createCapa(expandedId!, { ...payload, action_type: capaForm.action_type })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['qa-nc-detail', expandedId] })
       setCapaDialogOpen(false)
+      toast({ title: t('adminGlp.shared.saved') })
     },
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.saveFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
   const openCreateNc = () => {
     setEditNcId(null)
-    setNcForm({ title: '', description: '', severity: 'minor', source: 'observation', assignee_id: '', due_date: '' })
+    setNcForm(EMPTY_NC_FORM)
     setNcDialogOpen(true)
   }
 
@@ -171,13 +203,16 @@ export function QANonConformancePage() {
       source: row.source,
       assignee_id: row.assignee_id ?? '',
       due_date: row.due_date ?? '',
+      status: row.status,
+      root_cause: row.root_cause ?? '',
+      closure_notes: row.closure_notes ?? '',
     })
     setNcDialogOpen(true)
   }
 
   const openAddCapa = () => {
     setEditCapaId(null)
-    setCapaForm({ action_type: 'corrective', description: '', assignee_id: '', due_date: '' })
+    setCapaForm(EMPTY_CAPA_FORM)
     setCapaDialogOpen(true)
   }
 
@@ -188,6 +223,7 @@ export function QANonConformancePage() {
       description: capa.description,
       assignee_id: capa.assignee_id ?? '',
       due_date: capa.due_date ?? '',
+      status: capa.status,
     })
     setCapaDialogOpen(true)
   }
@@ -302,6 +338,22 @@ export function QANonConformancePage() {
                       <TableRow key={`${row.id}-detail`}>
                         <TableCell colSpan={canManage ? 9 : 8} className="bg-muted/30 p-4">
                           <div className="space-y-3">
+                            {(row.root_cause || row.closure_notes || row.closed_at) && (
+                              <dl className="grid gap-2 text-sm sm:grid-cols-3">
+                                <div>
+                                  <dt className="text-muted-foreground">{t('adminGlp.qaNonConformance.rootCause')}</dt>
+                                  <dd className="whitespace-pre-wrap">{row.root_cause || '—'}</dd>
+                                </div>
+                                <div>
+                                  <dt className="text-muted-foreground">{t('adminGlp.qaNonConformance.closureNotes')}</dt>
+                                  <dd className="whitespace-pre-wrap">{row.closure_notes || '—'}</dd>
+                                </div>
+                                <div>
+                                  <dt className="text-muted-foreground">{t('adminGlp.qaNonConformance.closedAt')}</dt>
+                                  <dd>{row.closed_at ? new Date(row.closed_at).toLocaleString(uiLocale()) : '—'}</dd>
+                                </div>
+                              </dl>
+                            )}
                             <div className="flex items-center justify-between">
                               <span className="font-medium text-sm">{t('adminGlp.qaNonConformance.capa.title')}</span>
                               {canManage && (
@@ -381,7 +433,7 @@ export function QANonConformancePage() {
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label>{t('adminGlp.shared.severity')}</Label>
-                <Select value={ncForm.severity} onValueChange={v => setNcForm(f => ({ ...f, severity: v as NcSeverity }))}>
+                <Select value={ncForm.severity} disabled={!!editNcId} onValueChange={v => setNcForm(f => ({ ...f, severity: v as NcSeverity }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="critical">{t(SEVERITY_LABEL_KEYS.critical)}</SelectItem>
@@ -392,7 +444,7 @@ export function QANonConformancePage() {
               </div>
               <div className="space-y-1">
                 <Label>{t('adminGlp.qaNonConformance.col.source')}</Label>
-                <Select value={ncForm.source} onValueChange={v => setNcForm(f => ({ ...f, source: v as NcSource }))}>
+                <Select value={ncForm.source} disabled={!!editNcId} onValueChange={v => setNcForm(f => ({ ...f, source: v as NcSource }))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="inspection">{t(SOURCE_LABEL_KEYS.inspection)}</SelectItem>
@@ -424,6 +476,29 @@ export function QANonConformancePage() {
                 <Input type="date" value={ncForm.due_date} onChange={e => setNcForm(f => ({ ...f, due_date: e.target.value }))} />
               </div>
             </div>
+            {editNcId && (
+              <>
+                <div className="space-y-1">
+                  <Label htmlFor="nc-status">{t('adminGlp.shared.status')}</Label>
+                  <Select value={ncForm.status} onValueChange={v => setNcForm(f => ({ ...f, status: v as NcStatus }))}>
+                    <SelectTrigger id="nc-status"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {Object.entries(NC_STATUS_LABEL_KEYS).map(([v, labelKey]) => (
+                        <SelectItem key={v} value={v}>{t(labelKey)}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="nc-root-cause">{t('adminGlp.qaNonConformance.rootCause')}</Label>
+                  <Textarea id="nc-root-cause" rows={2} value={ncForm.root_cause} onChange={e => setNcForm(f => ({ ...f, root_cause: e.target.value }))} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="nc-closure-notes">{t('adminGlp.qaNonConformance.closureNotes')}</Label>
+                  <Textarea id="nc-closure-notes" rows={2} value={ncForm.closure_notes} onChange={e => setNcForm(f => ({ ...f, closure_notes: e.target.value }))} />
+                </div>
+              </>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setNcDialogOpen(false)}>{t('common.cancel')}</Button>
@@ -443,7 +518,7 @@ export function QANonConformancePage() {
           <div className="space-y-3">
             <div className="space-y-1">
               <Label>{t('adminGlp.qaNonConformance.capa.actionType')}</Label>
-              <Select value={capaForm.action_type} onValueChange={v => setCapaForm(f => ({ ...f, action_type: v as CapaActionType }))}>
+              <Select value={capaForm.action_type} disabled={!!editCapaId} onValueChange={v => setCapaForm(f => ({ ...f, action_type: v as CapaActionType }))}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="corrective">{t('adminGlp.qaNonConformance.capa.correctiveAction')}</SelectItem>
@@ -476,6 +551,19 @@ export function QANonConformancePage() {
                 <Input type="date" value={capaForm.due_date} onChange={e => setCapaForm(f => ({ ...f, due_date: e.target.value }))} />
               </div>
             </div>
+            {editCapaId && (
+              <div className="space-y-1">
+                <Label htmlFor="capa-status">{t('adminGlp.shared.status')}</Label>
+                <Select value={capaForm.status} onValueChange={v => setCapaForm(f => ({ ...f, status: v as CapaStatus }))}>
+                  <SelectTrigger id="capa-status"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(CAPA_STATUS_LABEL_KEYS).map(([v, labelKey]) => (
+                      <SelectItem key={v} value={v}>{t(labelKey)}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCapaDialogOpen(false)}>{t('common.cancel')}</Button>
