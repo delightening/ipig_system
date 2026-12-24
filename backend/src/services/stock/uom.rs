@@ -97,7 +97,7 @@ impl StockService {
     ///
     /// `stock_ledger.qty_base` 與 `inventory_snapshots.on_hand_qty_base` 的單位**永遠是
     /// `products.base_uom`**；`unit_cost` 則是「每一個 base_uom 的成本」——
-    /// `update_inventory_snapshot` 直接 `AVG(unit_cost)` 當平均成本。因此 qty 乘上 factor 的
+    /// 平均成本以 `qty_base` 加權 `unit_cost` 算出。因此 qty 乘上 factor 的
     /// 同時，`unit_price` 必須除以同一個 factor，否則以盒（factor 50）入庫會把 avg_cost
     /// 放大 50 倍。
     ///
