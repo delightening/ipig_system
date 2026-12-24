@@ -188,8 +188,12 @@ export interface Product {
     alt_uoms?: string[]
     track_batch: boolean
     track_expiry: boolean
+    /** 數量以 safety_stock_uom 表示；未設單位時為 base_uom */
     safety_stock?: string
+    safety_stock_uom?: string | null
+    /** 數量以 reorder_point_uom 表示；未設單位時為 base_uom */
     reorder_point?: string
+    reorder_point_uom?: string | null
     is_active: boolean
     created_at: string
     updated_at: string
@@ -441,7 +445,8 @@ export interface LowStockWarehouseQty {
 
 /**
  * 低庫存彙總（全公司總量 vs 公司預設安全庫存；一品項一筆）
- * - total_on_hand：跨所有倉庫加總，用以判斷是否低於安全庫存（避免逐倉重複虛報）
+ * - total_on_hand：跨倉庫加總（不含關閉低庫存警報的倉庫）
+ * - safety_stock / reorder_point：已換算成 base_uom
  * - warehouse_breakdown：各倉分布，供展開查看
  */
 export interface LowStockTotal {
@@ -452,7 +457,7 @@ export interface LowStockTotal {
     total_on_hand: string
     safety_stock?: string | null
     reorder_point?: string | null
-    stock_status: string
+    stock_status: 'out_of_stock' | 'below_safety' | 'below_reorder'
     warehouse_breakdown: LowStockWarehouseQty[]
 }
 

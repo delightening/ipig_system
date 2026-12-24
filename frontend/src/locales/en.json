@@ -373,7 +373,7 @@
         "my_projects": "Display your protocols and animal statistics",
         "animals_on_medication": "Display list of animals on medication",
         "vet_comments": "Display veterinarian comments and suggestions",
-        "low_stock_alert": "Display items below safety stock level",
+        "low_stock_alert": "Display items whose company-wide stock is below safety stock or reorder point",
         "expiry_alert": "Display batches expiring within 7 days or already expired",
         "pending_documents": "Display pending documents count",
         "today_inbound": "Display today's completed inbound documents",
@@ -7297,6 +7297,7 @@
       "inventoryDescription": "Safety stock and reorder point",
       "safetyStockUnit": "Safety Stock Unit",
       "reorderPointUnit": "Reorder Point Unit",
+      "thresholdUnitUndefined": "\"{{unit}}\" has no conversion rate, so the number is compared as base units. Choose another unit or set the pack quantity.",
       "trackingDescription": "Batch and expiry tracking",
       "defaultExpiryDays": "Default Shelf Life (Days)",
       "expiryDaysPlaceholder": "e.g. 365",
@@ -8125,6 +8126,7 @@
     },
     "inventory": {
       "safetyStock": "Safety Stock",
+      "reorderPoint": "Reorder Point",
       "loadingData": "Loading inventory data...",
       "viewLotHistory": "View full history of this batch",
       "direction": {
@@ -8139,7 +8141,7 @@
         "description": "View real-time inventory across warehouses and shelves",
         "clearAllFilters": "Clear All Filters",
         "expiryBanner": "Expiry warning filter active — showing items expiring within 60 days",
-        "lowStockBanner": "Low stock filter active — showing items whose company-wide total is below safety stock (including out of stock); click an item to expand the per-warehouse breakdown",
+        "lowStockBanner": "Low stock filter active — showing items whose company-wide total is below safety stock or reorder point (including out of stock; warehouses with alerts off are not counted); click an item to expand the per-warehouse breakdown",
         "searchPlaceholder": "Search item name or SKU...",
         "batchSearchPlaceholder": "Search batch no...",
         "onHand": "On Hand",
@@ -8158,15 +8160,17 @@
         "noBatchDetail": "No batch detail data",
         "unassignedStock": "Unassigned stock (not yet shelved)",
         "assignToLocation": "Assign to Location",
-        "viewLedger": "View receipt/movement records"
+        "viewLedger": "View receipt/movement records",
+        "companyLowStock": "Company-wide total is below safety stock or reorder point"
       },
       "lowStock": {
         "outOfStock": "Out of Stock",
         "belowSafety": "Below Safety Stock",
+        "belowReorder": "Below Reorder Point",
         "noStockInWarehouses": "No stock of this item in any warehouse",
         "companyOnHand": "Company-wide On Hand",
         "emptyTitle": "No Low-Stock Items",
-        "emptyDesc": "All items with a safety stock level set are currently above it in company-wide total."
+        "emptyDesc": "Every item is currently above its safety stock and reorder point in company-wide total."
       },
       "assign": {
         "errQtyPositive": "Assign quantity must be greater than 0",

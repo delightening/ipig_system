@@ -1318,24 +1318,24 @@ impl SchedulerService {
             r#"<table class="alert-table">
             <thead>
                 <tr>
-                    <th>SKU</th><th>品名</th><th>倉庫</th><th>現有量</th><th>安全庫存</th>
+                    <th>SKU</th><th>品名</th><th>全公司現有量</th><th>安全庫存</th><th>補貨點</th>
                 </tr>
             </thead>
             <tbody>"#,
         );
 
         for alert in alerts.iter().take(20) {
+            let qty_text = |qty: Option<rust_decimal::Decimal>| {
+                qty.map(|q| format!("{} {}", q.normalize(), alert.base_uom))
+                    .unwrap_or_else(|| "-".to_string())
+            };
             html.push_str(&format!(
-                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{} {}</td><td>{}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
                 alert.product_sku,
                 alert.product_name,
-                alert.warehouse_name,
-                alert.qty_on_hand,
-                alert.base_uom,
-                alert
-                    .safety_stock
-                    .map(|s| s.to_string())
-                    .unwrap_or("-".to_string()),
+                qty_text(Some(alert.qty_on_hand)),
+                qty_text(alert.safety_stock),
+                qty_text(alert.reorder_point),
             ));
         }
 
