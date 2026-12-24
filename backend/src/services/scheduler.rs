@@ -12,8 +12,8 @@ use crate::{
     services::notification::{DispatchOutcome, StaffEmail},
     services::{
         BalanceExpirationJob, CalendarService, EmailService, EuthanasiaService, InvitationService,
-        NotificationService, PartitionMaintenanceJob, RetentionEnforcer, SecurityNotification,
-        SecurityNotifier, SessionManager,
+        NotificationService, PartitionMaintenanceJob, QaPlanService, RetentionEnforcer,
+        SecurityNotification, SecurityNotifier, SessionManager,
     },
 };
 
@@ -140,6 +140,7 @@ impl SchedulerService {
         Self::register_po_pending_receipt_job(&sched, &db, t, &mut job_count).await?;
         Self::register_surgery_sales_audit_job(&sched, &db, t, &mut job_count).await?;
         Self::register_equipment_overdue_job(&sched, &db, t, &mut job_count).await?;
+        Self::register_due_reminder_job(&sched, &db, t, &mut job_count).await?;
         Self::register_monthly_report_job(&sched, &db, t, &mut job_count).await?;
         Self::register_invitation_expiry_job(&sched, &db, t, &mut job_count).await?;
         Self::register_db_analyze_job(&sched, &db, t, &mut job_count).await?;
@@ -489,6 +490,46 @@ impl SchedulerService {
         })?;
         sched.add(job).await?;
         info!("[Scheduler] ✓ Job 'equipment_overdue_check' registered");
+        *count += 1;
+        Ok(())
+    }
+
+    /// 稽查逾期標記與提醒、訓練到期提醒：每日 00:30 UTC（＝台灣 08:30）。
+    async fn register_due_reminder_job(
+        sched: &JobScheduler,
+        db: &PgPool,
+        token: &CancellationToken,
+        count: &mut u32,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let db_clone = db.clone();
+        let token_outer = token.clone();
+        let job = Job::new_async("0 30 0 * * *", move |_uuid, _l| {
+            let db = db_clone.clone();
+            let token = token_outer.clone();
+            Box::pin(async move {
+                if token.is_cancelled() {
+                    info!("[Scheduler] due_reminder_check skipped during shutdown");
+                    return;
+                }
+                // 兩項各自獨立：一項失敗不影響另一項。
+                match QaPlanService::run_overdue_check(&db).await {
+                    Ok((marked, notified)) => info!(
+                        "QA schedule overdue check: {} items marked, {} notifications",
+                        marked, notified
+                    ),
+                    Err(e) => error!("QA schedule overdue check failed: {}", e),
+                }
+                match NotificationService::new(db)
+                    .send_training_expiry_reminders()
+                    .await
+                {
+                    Ok(notified) => info!("Training expiry check: {} notifications", notified),
+                    Err(e) => error!("Training expiry check failed: {}", e),
+                }
+            })
+        })?;
+        sched.add(job).await?;
+        info!("[Scheduler] ✓ Job 'due_reminder_check' registered");
         *count += 1;
         Ok(())
     }

@@ -64,6 +64,10 @@ export function notificationTargetPath(notification: {
             return '/equipment?tab=disposals'
         case 'equipment_idle_request':
             return '/equipment?tab=idle'
+        case 'qa_schedule_overdue':
+            return '/admin/qau/schedules'
+        case 'training_expiry':
+            return '/hr/training-records'
         case 'vet_patrol_reports':
             return '/vet-patrol-reports'
         case 'report':
