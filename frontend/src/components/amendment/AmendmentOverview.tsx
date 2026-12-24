@@ -46,6 +46,17 @@ export function AmendmentOverview({ amendment }: AmendmentOverviewProps) {
             )}
           </div>
 
+          {amendment.amendment_type === 'REAPPLY' && (
+            <div className="rounded-md border border-status-warning-border bg-status-warning-bg px-3 py-2 text-sm text-status-warning-text">
+              <p>{t('amendments.decision.reapplyNotice')}</p>
+              {amendment.classification_remark && (
+                <p className="mt-1 whitespace-pre-wrap break-words">
+                  {t('amendments.decision.reapplyReason', { reason: amendment.classification_remark })}
+                </p>
+              )}
+            </div>
+          )}
+
           {amendment.description ? (
             <p className="text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap break-words">
               {amendment.description}

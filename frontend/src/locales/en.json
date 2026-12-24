@@ -2073,7 +2073,8 @@
     "types": {
       "MAJOR": "Major",
       "MINOR": "Minor",
-      "PENDING": "Pending"
+      "PENDING": "Pending",
+      "REAPPLY": "New application required"
     },
     "changeItemLabels": {
       "ANIMAL_COUNT": "Animal Numbers",
@@ -2146,16 +2147,20 @@
       "history": {
         "empty": "No status history yet"
       },
+      "reapplyNotice": "This change cannot be handled as an amendment. Please submit a new protocol.",
+      "reapplyReason": "Reason: {{reason}}",
       "startReview": "Start review",
       "startReviewSuccess": "Moved to under review",
       "startReviewFailed": "Failed to start review",
       "classify": {
         "action": "Classify",
         "title": "Classify amendment",
-        "desc": "Determine whether this is a Major or Minor change.",
+        "desc": "Classify this change under AD-04-01 §6.2: new application required, major or minor.",
         "typeLabel": "Change type",
-        "minorHint": "Minor: instantly admin-approved (terminal, one admin signature); no reviewer vote required.",
-        "majorHint": "Major: reviewers are assigned and a full vote is required before settlement.",
+        "minorHint": "Minor: approved by the Executive Secretary on classification. No reviewer vote and no R number.",
+        "majorHint": "Major: reviewers are assigned and all must vote. Once approved it is numbered R1, R2 or R3, up to three per protocol.",
+        "reapplyHint": "New application required: this cannot be handled as an amendment. Classifying ends this request, and the applicant must submit a new protocol.",
+        "reasonLabel": "Reason a new application is needed (required)",
         "remarkLabel": "Classification remark",
         "remarkPlaceholder": "Enter the classification rationale (optional)",
         "confirm": "Confirm classification",
@@ -9496,6 +9501,7 @@
         "piInviteSend": "Send PI Invitation",
         "amendmentClassifyMinor": "Classified as Minor Amendment",
         "amendmentClassifyMajor": "Classified as Major Amendment",
+        "amendmentClassifyReapply": "Classified as Requiring a New Application",
         "amendmentRevisionRequired": "Amendment Revision Required",
         "amendmentApply": "Amendment Applied to Protocol",
         "amendmentEffective": "Amendment Effective",

@@ -101,6 +101,7 @@ const EVENT_TYPE_CONFIG: Record<string, { labelKey: string; color: string }> = {
   // 計畫修正案
   AMENDMENT_CLASSIFY_MINOR: { labelKey: 'adminUsers.audit.eventType.amendmentClassifyMinor', color: 'bg-status-info-text' },
   AMENDMENT_CLASSIFY_MAJOR: { labelKey: 'adminUsers.audit.eventType.amendmentClassifyMajor', color: 'bg-status-warning-text' },
+  AMENDMENT_CLASSIFY_REAPPLY: { labelKey: 'adminUsers.audit.eventType.amendmentClassifyReapply', color: 'bg-status-warning-text' },
   AMENDMENT_REVISION_REQUIRED: { labelKey: 'adminUsers.audit.eventType.amendmentRevisionRequired', color: 'bg-status-warning-text' },
   AMENDMENT_APPLY: { labelKey: 'adminUsers.audit.eventType.amendmentApply', color: 'bg-audit-protocol' },
   AMENDMENT_EFFECTIVE: { labelKey: 'adminUsers.audit.eventType.amendmentEffective', color: 'bg-status-purple-text' },

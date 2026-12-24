@@ -57,7 +57,8 @@
               "Enum": [
                 "MAJOR",
                 "MINOR",
-                "PENDING"
+                "PENDING",
+                "REAPPLY"
               ]
             }
           }

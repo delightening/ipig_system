@@ -155,7 +155,7 @@ describe('types 對照表（沿用既有語言包鍵）', () => {
         EFFECTIVE: '已生效',
       },
     ],
-    ['amendmentTypeNames', amendmentTypeNames, { MAJOR: '重大變更', MINOR: '小變更', PENDING: '待分類' }],
+    ['amendmentTypeNames', amendmentTypeNames, { MAJOR: '主要變更', MINOR: '次要變更', PENDING: '待分類', REAPPLY: '重大變更' }],
     [
       'LEAVE_TYPE_NAMES',
       LEAVE_TYPE_NAMES,

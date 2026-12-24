@@ -188,11 +188,11 @@ async fn historical_create_sets_draft_and_fields() {
         "amendment_type 應為 MINOR"
     );
     assert!(
-        a.amendment_no.ends_with("-R01"),
-        "首筆編號應 R01，實得：{}",
+        a.amendment_no.ends_with("-C01"),
+        "次要變更不佔 R 編號，應為 C01，實得：{}",
         a.amendment_no
     );
-    assert_eq!(a.revision_number, 1);
+    assert_eq!(a.revision_number, 0);
     assert!(
         a.approved_signature_id.is_none(),
         "歷史變更不應有 live 核准簽章"
@@ -325,7 +325,7 @@ async fn historical_finalize_sets_effective() {
     );
 }
 
-// ── 編號接續：歷史 R01/R02 → 後續 live 變更自動 R03 ──
+// ── 編號：次要變更不佔 R 編號、主要變更取 R01；live 變更核准前只有申請流水號 ──
 #[tokio::test]
 #[serial]
 async fn historical_numbering_continues_to_live() {
@@ -338,18 +338,19 @@ async fn historical_numbering_continues_to_live() {
         &create_req(protocol_id, AmendmentType::Minor),
     )
     .await
-    .expect("create R01");
+    .expect("create minor");
     let a2 = AmendmentService::create_historical(
         &app.db_pool,
         &SYSTEM_TEST,
         &create_req(protocol_id, AmendmentType::Major),
     )
     .await
-    .expect("create R02");
-    assert_eq!(a1.revision_number, 1);
-    assert_eq!(a2.revision_number, 2);
+    .expect("create major");
+    assert_eq!(a1.revision_number, 0);
+    assert_eq!(a2.revision_number, 1);
+    assert!(a2.amendment_no.ends_with("-R01"), "{}", a2.amendment_no);
 
-    // 後續 live 變更（service 層）應接 R03。PI 寫入授權由 Scoped<AmendmentWrite> 證明。
+    // 後續 live 變更（service 層）先拿申請流水號。PI 寫入授權由 Scoped<AmendmentWrite> 證明。
     let scope = amendment_scope(&app, protocol_id).await;
     let live = AmendmentService::create(
         &app.db_pool,
@@ -366,7 +367,8 @@ async fn historical_numbering_continues_to_live() {
     )
     .await
     .expect("create live amendment");
-    assert_eq!(live.revision_number, 3, "live 變更應自動接 R03");
+    assert_eq!(live.revision_number, 0, "核准前不給 R 編號");
+    assert!(live.amendment_no.ends_with("-C03"), "{}", live.amendment_no);
     assert!(!live.is_historical, "live 變更非 historical");
 }
 

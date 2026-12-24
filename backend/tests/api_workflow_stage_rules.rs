@@ -622,3 +622,95 @@ async fn approval_keeps_application_number_and_never_reissues_it() {
             .expect("restored number");
     assert_eq!(restored.as_deref(), Some(apig.as_str()));
 }
+
+async fn amendment_row(app: &TestApp, id: Uuid) -> (String, String, String, i32) {
+    sqlx::query_as(
+        "SELECT status::text, amendment_type::text, amendment_no, revision_number FROM amendments WHERE id = $1",
+    )
+    .bind(id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("query amendment")
+}
+
+/// AD-04-01 §6.2：次要變更不佔 R 編號、主要變更核准後編 R1 到 R3、重大變更須重新申請。
+#[tokio::test]
+#[serial]
+async fn amendment_classes_and_numbers_follow_the_sop() {
+    let app = TestApp::spawn().await;
+    let (pi, _) = seed_user(&app, ROLE_PI).await;
+    let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
+    let staff = login(&app, &staff_email).await;
+    let (protocol_id, iacuc_no) = seed_protocol(&app, "APPROVED", pi, None).await;
+
+    let mut ids = Vec::new();
+    for n in 1..=6 {
+        let id = seed_amendment(&app, protocol_id, pi).await;
+        sqlx::query(
+            "UPDATE amendments SET status = 'SUBMITTED', revision_number = 0, amendment_no = $2 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(format!("{iacuc_no}-C{n:02}"))
+        .execute(&app.db_pool)
+        .await
+        .expect("prepare amendment");
+        ids.push(id);
+    }
+    let classify = |id: Uuid, body: Value| {
+        let (app, staff) = (&app, &staff);
+        async move {
+            let url = format!("/api/v1/amendments/{id}/classify");
+            app.auth_post(&url, &body, staff).await.status()
+        }
+    };
+    let change = |id: Uuid, to: &'static str| {
+        let (app, staff) = (&app, &staff);
+        async move {
+            let url = format!("/api/v1/amendments/{id}/status");
+            let body = json!({"to_status": to, "remark": "沒有委員可決定"});
+            app.auth_post(&url, &body, staff).await.status()
+        }
+    };
+
+    assert!(
+        change(ids[0], "CLASSIFIED").await.is_client_error(),
+        "不得略過分類"
+    );
+    assert!(classify(ids[0], json!({"amendment_type": "MINOR"}))
+        .await
+        .is_success());
+    let (status, _, no, revision) = amendment_row(&app, ids[0]).await;
+    assert_eq!((status.as_str(), revision), ("ADMIN_APPROVED", 0));
+    assert_eq!(no, format!("{iacuc_no}-C01"), "次要變更不佔 R 編號");
+
+    // 第一筆主要變更被否決，不佔號也不計次；接著三筆依序為 R01 到 R03
+    for (index, to, expected) in [
+        (1, "REJECTED", "C02"),
+        (2, "APPROVED", "R01"),
+        (3, "APPROVED", "R02"),
+        (4, "APPROVED", "R03"),
+    ] {
+        let id = ids[index];
+        let status = classify(id, json!({"amendment_type": "MAJOR"})).await;
+        assert!(status.is_success(), "分類為主要變更失敗：{status}");
+        assert!(change(id, "UNDER_REVIEW").await.is_success());
+        assert!(change(id, to).await.is_success());
+        assert_eq!(
+            amendment_row(&app, id).await.2,
+            format!("{iacuc_no}-{expected}")
+        );
+    }
+
+    let last = ids[5];
+    let status = classify(last, json!({"amendment_type": "MAJOR"})).await;
+    assert!(status.is_client_error(), "第四次主要變更須提新申請案");
+    let status = classify(last, json!({"amendment_type": "REAPPLY"})).await;
+    assert!(status.is_client_error(), "重大變更須填原因");
+    assert_eq!(amendment_row(&app, last).await.0, "SUBMITTED");
+
+    let body = json!({"amendment_type": "REAPPLY", "remark": "研究目的變更"});
+    assert!(classify(last, body).await.is_success());
+    let (status, kind, no, revision) = amendment_row(&app, last).await;
+    assert_eq!((status.as_str(), kind.as_str()), ("REJECTED", "REAPPLY"));
+    assert_eq!((no, revision), (format!("{iacuc_no}-C06"), 0));
+}
