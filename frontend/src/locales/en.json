@@ -6325,7 +6325,8 @@
         "guestDemoTitle": "Not available in demo mode",
         "overtimeHours": "Overtime Hours",
         "regularHours": "Work Hours",
-        "statusDescription": "Today's attendance status"
+        "statusDescription": "Today's attendance status",
+        "openShiftNotice": "You clocked in on {{date}} at {{time}} and have not clocked out. Clocking out now is recorded on that day. If you forgot to clock out, clock in for today first, then ask the admin staff to correct it."
       }
     },
     "calendar": {
@@ -6482,7 +6483,12 @@
         "reason": "Reason for Leave",
         "reasonPlaceholder": "Please explain the reason for leave...",
         "reasonPlaceholderOptional": "Optional; you may leave this blank...",
-        "title": "New Leave Request"
+        "title": "New Leave Request",
+        "workingDaysHint": "{{days}} working day(s); {{excluded}} weekend or public holiday day(s) excluded.",
+        "noWorkingDays": "The selected dates are all weekends or public holidays, so no leave is needed.",
+        "maternityCalendarDays": "Maternity leave counts consecutive calendar days, including weekends and public holidays.",
+        "holidaysMissing": "Public holiday data is incomplete, so only weekends were excluded. Please check the hours.",
+        "longSickHint": "For sick leave longer than 30 consecutive days, holidays count after day 30. Please adjust the hours."
       },
       "mine": {
         "empty": "No leave records"
@@ -6539,7 +6545,6 @@
         "dateRequired": "Please select the overtime date",
         "description": "Record the actual start and end times afterwards; the director confirms the record",
         "endTime": "End Time",
-        "endTimeAfterStart": "End time must be later than start time (overnight shifts are not supported)",
         "endTimeRequired": "Please select an end time",
         "estimatedCompHours": "Estimated Comp Leave Hours",
         "estimatedHours": "Overtime hours",
@@ -6551,7 +6556,9 @@
         "startTimeRequired": "Please select a start time",
         "title": "Log Overtime / Duty",
         "dutyHours": "Duty hours",
-        "compOncePerDay": "Duty and overtime on the same day earn one compensatory day in total."
+        "compOncePerDay": "Duty and overtime on the same day earn one compensatory day in total.",
+        "endTimeSameAsStart": "Start and end time cannot be the same",
+        "overnightHint": "The end time is before the start time, so this will end at {{time}} the next day."
       },
       "hoursColumn": "Overtime Hours",
       "mine": {
@@ -6695,7 +6702,8 @@
         "B": "Weekend Duty",
         "C": "National Holiday Duty",
         "D": "Disaster Duty"
-      }
+      },
+      "nextDayTime": "{{time}} next day"
     }
   },
   "reportsPages": {

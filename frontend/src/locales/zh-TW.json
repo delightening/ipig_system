@@ -6325,7 +6325,8 @@
         "guestDemoTitle": "Demo 模式無法操作",
         "overtimeHours": "加班時數",
         "regularHours": "工作時數",
-        "statusDescription": "今日出勤狀態"
+        "statusDescription": "今日出勤狀態",
+        "openShiftNotice": "{{date}} {{time}} 上班後還沒有打下班卡。按「打卡下班」會記在那一天；如果是忘記打卡，請先打今天的上班卡，再請行政補卡。"
       }
     },
     "calendar": {
@@ -6482,7 +6483,12 @@
         "reason": "請假事由",
         "reasonPlaceholder": "請說明請假原因...",
         "reasonPlaceholderOptional": "選填，可不填寫...",
-        "title": "新增請假申請"
+        "title": "新增請假申請",
+        "workingDaysHint": "共 {{days}} 個上班日，已扣除 {{excluded}} 天週末或國定假日。",
+        "noWorkingDays": "所選期間都是週末或國定假日，不需要請假。",
+        "maternityCalendarDays": "產假依曆日連續計算，包含週末與國定假日。",
+        "holidaysMissing": "目前查不到完整的國定假日資料，只扣除了週末，請自行確認時數。",
+        "longSickHint": "病假連續超過 30 天時，超過的部分包含假日，請自行調整時數。"
       },
       "mine": {
         "empty": "沒有請假記錄"
@@ -6539,7 +6545,6 @@
         "dateRequired": "請選擇加班日期",
         "description": "事後登錄實際起訖時間，送出後由負責人確認",
         "endTime": "結束時間",
-        "endTimeAfterStart": "結束時間必須晚於開始時間（不支援跨午夜）",
         "endTimeRequired": "請選擇結束時間",
         "estimatedCompHours": "預估補休時數",
         "estimatedHours": "加班時數",
@@ -6551,7 +6556,9 @@
         "startTimeRequired": "請選擇開始時間",
         "title": "登錄加班／值班",
         "dutyHours": "值班時數",
-        "compOncePerDay": "同一天的值班與加班合計補休一天，不重複給。"
+        "compOncePerDay": "同一天的值班與加班合計補休一天，不重複給。",
+        "endTimeSameAsStart": "開始時間和結束時間不能相同",
+        "overnightHint": "結束時間早於開始時間，會記為隔天 {{time}} 結束。"
       },
       "hoursColumn": "加班時數",
       "mine": {
@@ -6695,7 +6702,8 @@
         "B": "週末值班",
         "C": "國定假日值班",
         "D": "天災值班"
-      }
+      },
+      "nextDayTime": "隔天 {{time}}"
     }
   },
   "reportsPages": {

@@ -56,3 +56,8 @@ ALTER TABLE qa_non_conformances
 
 COMMENT ON COLUMN qa_non_conformances.related_calibration_id IS
     '由校正不合格自動開立時的來源校正紀錄；被引用的校正紀錄不可刪除';
+
+COMMENT ON COLUMN overtime_records.start_time IS
+    '開始時間：台灣當地時刻直接標成 UTC（使用者 2026-12-24 決定不換算既有資料），顯示時取字面時分；與 attendance_records 的真實 UTC 差 8 小時';
+COMMENT ON COLUMN overtime_records.end_time IS
+    '結束時間：存法同 start_time；跨夜時日期為 overtime_date 的隔天';

@@ -49,7 +49,7 @@ export function PendingApprovalsTabContent({
         {
             key: 'time',
             header: t('hrPages.shared.col.time'),
-            cell: (ot) => <span className="whitespace-nowrap">{formatOvertimeRange(ot)}</span>,
+            cell: (ot) => <span className="whitespace-nowrap">{formatOvertimeRange(t, ot)}</span>,
         },
         {
             key: 'type',

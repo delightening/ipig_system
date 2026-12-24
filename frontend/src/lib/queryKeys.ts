@@ -93,6 +93,7 @@ export const queryKeys = {
     pendingOvertime: ['hr-pending-overtime'] as const,
     allOvertime: (filters: Record<string, unknown>) => ['hr-all-overtime', filters] as const,
     myLeaves: ['hr-my-leaves'] as const,
+    nonWorkingDays: (startDate: string) => ['hr-non-working-days', startDate] as const,
     pendingLeaves: ['hr-pending-leaves'] as const,
     internalUsers: ['hr-internal-users'] as const,
     balanceSummaryExpiring: ['hr-balance-summary-expiring'] as const,

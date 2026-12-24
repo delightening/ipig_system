@@ -28,6 +28,7 @@ import {
     overtimeTypeLabel,
     calculateOvertimeHours,
     calculateCompTime,
+    isOvernight,
 } from '../constants'
 import type { CreateOvertimeData } from '../constants'
 
@@ -128,10 +129,15 @@ export function CreateOvertimeDialog({
                                 <Input type="time" {...register('endTime', {
                                     required: t('hrPages.overtime.create.endTimeRequired'),
                                     pattern: { value: TIME_PATTERN, message: t('hrPages.overtime.create.endTimeRequired') },
-                                    validate: (value, formValues) => value > formValues.startTime || t('hrPages.overtime.create.endTimeAfterStart'),
+                                    validate: (value, formValues) => value !== formValues.startTime || t('hrPages.overtime.create.endTimeSameAsStart'),
                                 })} aria-label={t('hrPages.overtime.create.endTime')} />
                             </FormField>
                         </div>
+                        {startTime && endTime && isOvernight(startTime, endTime) && (
+                            <p className="text-sm text-status-warning-text" role="status">
+                                {t('hrPages.overtime.create.overnightHint', { time: endTime })}
+                            </p>
+                        )}
                         <FormField label={t('hrPages.overtime.type')}>
                             <Select value={category} onValueChange={(v) => setValue('category', v)}>
                                 <SelectTrigger aria-label={t('hrPages.overtime.type')}>

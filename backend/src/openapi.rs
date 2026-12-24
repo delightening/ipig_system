@@ -227,6 +227,7 @@ use utoipa::OpenApi;
         crate::handlers::list_leaves,
         crate::handlers::create_leave,
         crate::handlers::get_leave_calendar,
+        crate::handlers::get_non_working_days,
         crate::handlers::list_overtime,
         crate::handlers::create_overtime,
         crate::handlers::list_notifications,

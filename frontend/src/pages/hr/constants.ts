@@ -124,12 +124,15 @@ export const calculateCompTime = (overtimeType: string): number => {
     return 0
 }
 
-/** 從開始/結束時間計算實際時數，不捨入（後端同一規則） */
+/** 結束早於開始表示隔天結束（後端同一規則） */
+export const isOvernight = (start: string, end: string): boolean => end < start
+
+/** 從開始/結束時間計算實際時數，不捨入，可跨夜（後端同一規則） */
 export const calculateOvertimeHours = (start: string, end: string): number => {
     const [sh, sm] = start.split(':').map(Number)
     const [eh, em] = end.split(':').map(Number)
     const minutes = (eh * 60 + em) - (sh * 60 + sm)
-    return Math.max(0, minutes) / 60
+    return (isOvernight(start, end) ? minutes + 24 * 60 : minutes) / 60
 }
 
 /** 時數顯示到分鐘，例：2.25 → 「2 小時 15 分」 */
@@ -146,9 +149,14 @@ export const formatDuration = (t: TFunction, hours: number): string => {
  * 加班單的起訖時間。後端把登錄的當地時刻直接標成 UTC 存放，
  * 所以取字面上的時分，不能再換算時區（換算會差 8 小時）。
  */
-export const formatOvertimeRange = (ot: { start_time: string; end_time: string }): string => {
+export const formatOvertimeRange = (
+    t: TFunction,
+    ot: { start_time: string; end_time: string },
+): string => {
     const clock = (value: string) => (value.includes('T') ? value.slice(11, 16) : value.slice(0, 5))
-    return `${clock(ot.start_time)} ~ ${clock(ot.end_time)}`
+    const start = clock(ot.start_time)
+    const end = clock(ot.end_time)
+    return `${start} ~ ${isOvernight(start, end) ? t('hrPages.shared.nextDayTime', { time: end }) : end}`
 }
 
 // ============================================

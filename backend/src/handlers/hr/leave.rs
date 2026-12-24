@@ -14,11 +14,11 @@ use crate::{
         LeaveQuery, LeaveRequest, LeaveRequestWithUser, PaginatedResponse, ProxyRejectRequest,
         RejectLeaveRequest, UpdateLeaveRequest,
     },
-    services::{HrService, NotificationService},
+    services::{HrService, NonWorkingDaysResponse, NotificationService},
     AppState, Result,
 };
 
-/// 請假行事曆的查詢區間（FullCalendar 換月時帶入）
+/// 請假行事曆與假日查詢的日期區間
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
 pub struct LeaveCalendarQuery {
     pub start_date: chrono::NaiveDate,
@@ -58,6 +58,21 @@ pub async fn get_leave_calendar(
         HrService::get_leave_calendar(&state.db, &current_user, params.start_date, params.end_date)
             .await?;
     Ok(Json(data))
+}
+
+/// 區間內的週末與國定假日，供請假表單換算時數（不含個人資料，登入者皆可查）
+#[utoipa::path(
+    get,
+    path = "/api/v1/hr/leaves/non-working-days",
+    params(LeaveCalendarQuery),
+    responses((status = 200, description = "週末與國定假日", body = NonWorkingDaysResponse)),
+    tag = "HR 請假",
+    security(("bearer" = []))
+)]
+pub async fn get_non_working_days(
+    Query(params): Query<LeaveCalendarQuery>,
+) -> Result<Json<NonWorkingDaysResponse>> {
+    HrService::non_working_days(params.start_date, params.end_date).map(Json)
 }
 
 /// 列出請假記錄

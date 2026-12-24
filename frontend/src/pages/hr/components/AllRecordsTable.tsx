@@ -105,7 +105,7 @@ function DesktopRow({ ot }: { ot: OvertimeWithUser }) {
                 <div className="text-sm text-muted-foreground">{ot.user_email}</div>
             </TableCell>
             <TableCell className="whitespace-nowrap">{formatDate(ot.overtime_date)}</TableCell>
-            <TableCell className="hidden @[850px]:table-cell whitespace-nowrap">{formatOvertimeRange(ot)}</TableCell>
+            <TableCell className="hidden @[850px]:table-cell whitespace-nowrap">{formatOvertimeRange(t, ot)}</TableCell>
             <TableCell className="hidden @[750px]:table-cell">{typeName(t, ot)}</TableCell>
             <TableCell>{hoursText(t, ot)}</TableCell>
             <TableCell className="hidden @[900px]:table-cell">{compHoursText(ot)}</TableCell>
@@ -166,7 +166,7 @@ function MobileCard({ ot }: { ot: OvertimeWithUser }) {
             />
             <div className="text-xs text-muted-foreground flex flex-wrap gap-x-3">
                 <span>{formatDate(ot.overtime_date)}</span>
-                <span>{formatOvertimeRange(ot)}</span>
+                <span>{formatOvertimeRange(t, ot)}</span>
                 <span>{typeName(t, ot)}</span>
                 <span>
                     {hoursText(t, ot)}

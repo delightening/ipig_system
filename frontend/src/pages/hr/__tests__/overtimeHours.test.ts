@@ -9,7 +9,7 @@ const t = ((key: string, opts: Record<string, unknown>) =>
 describe('加班照實際分鐘計算', () => {
     it('不捨入到半小時', () => {
         expect(calculateOvertimeHours('18:00', '18:25')).toBeCloseTo(25 / 60)
-        expect(calculateOvertimeHours('21:00', '18:00')).toBe(0)
+        expect(calculateOvertimeHours('18:00', '18:00')).toBe(0)
     })
 
     it('時數顯示到分鐘', () => {
@@ -20,8 +20,15 @@ describe('加班照實際分鐘計算', () => {
 
     it('起訖時間顯示登錄時的時分，不換算時區', () => {
         expect(
-            formatOvertimeRange({ start_time: '2026-12-26T08:30:00Z', end_time: '2026-12-26T12:10:00Z' }),
+            formatOvertimeRange(t, { start_time: '2026-12-26T08:30:00Z', end_time: '2026-12-26T12:10:00Z' }),
         ).toBe('08:30 ~ 12:10')
+    })
+
+    it('跨夜時結束在隔天', () => {
+        expect(calculateOvertimeHours('22:00', '01:30')).toBe(3.5)
+        expect(
+            formatOvertimeRange(t, { start_time: '2026-12-31T22:00:00Z', end_time: '2027-01-01T01:30:00Z' }),
+        ).toBe('22:00 ~ nextDayTime 01:30')
     })
 
     it('平日只有加班，假日各有值班與加班', () => {

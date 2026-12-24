@@ -1,5 +1,18 @@
-import { useEffect, useCallback, useState } from 'react'
+import { useEffect, useCallback, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
+
+import api from '@/lib/api'
+import { queryKeys } from '@/lib/queryKeys'
+import { useAuthIsGuest } from '@/stores/auth'
+
+import {
+  addDays,
+  countLeaveDays,
+  HOURS_PER_DAY,
+  leaveEndDate,
+  NON_WORKING_LOOKAHEAD_DAYS,
+} from '../leaveDays'
 
 interface LeaveRequestFormData {
   leaveType: string
@@ -15,7 +28,10 @@ interface LeaveRequestFormData {
 export const roundToHalfHour = (value: number): number =>
   Math.round(value * 2) / 2
 
-const HOURS_PER_DAY = 8
+interface NonWorkingDays {
+  dates: string[]
+  years_without_holidays: number[]
+}
 
 export function useLeaveRequestForm() {
   const form = useForm<LeaveRequestFormData>({
@@ -60,37 +76,39 @@ export function useLeaveRequestForm() {
     setLastChangedField('totalHours')
   }, [setValue])
 
-  // 自動計算日期/時數（雙向計算，以 0.5 小時為單位）
+  const isGuest = useAuthIsGuest()
+  const { data: nonWorkingDays } = useQuery({
+    queryKey: queryKeys.hr.nonWorkingDays(startDate),
+    queryFn: async () => {
+      const res = await api.get<NonWorkingDays>('/hr/leaves/non-working-days', {
+        params: { start_date: startDate, end_date: addDays(startDate, NON_WORKING_LOOKAHEAD_DAYS) },
+      })
+      return res.data
+    },
+    enabled: !!startDate && !isGuest,
+    staleTime: 60 * 60 * 1000,
+  })
+  const nonWorking = useMemo(() => new Set(nonWorkingDays?.dates), [nonWorkingDays])
+
+  // 自動計算日期/時數（雙向計算，以 0.5 小時為單位）；週末與國定假日不計入
   useEffect(() => {
-    if (!lastChangedField) return
+    if (!lastChangedField || !startDate) return
 
-    // 使用曆日計算（含週末），後端為實際請假時數的最終來源
-    if ((lastChangedField === 'startDate' || lastChangedField === 'endDate') && startDate && endDate) {
-      const start = new Date(startDate)
-      const end = new Date(endDate)
-      if (end >= start) {
-        const diffTime = end.getTime() - start.getTime()
-        const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1
-        const hours = roundToHalfHour(diffDays * HOURS_PER_DAY)
-        setValue('totalHours', String(hours))
+    if (lastChangedField !== 'totalHours') {
+      if (endDate && endDate >= startDate && endDate <= addDays(startDate, NON_WORKING_LOOKAHEAD_DAYS)) {
+        setValue('totalHours', String(countLeaveDays(leaveType, startDate, endDate, nonWorking) * HOURS_PER_DAY))
       }
+      return
     }
 
-    if (lastChangedField === 'totalHours' && startDate && totalHours) {
-      const hours = parseFloat(totalHours)
-      if (hours >= 0.5) {
-        const days = Math.ceil(hours / HOURS_PER_DAY)
-        const start = new Date(startDate)
-        const end = new Date(start.getTime() + (days - 1) * 24 * 60 * 60 * 1000)
-        // 使用本地日期格式化，避免 toISOString() 在 UTC+8 時區偏移一天
-        const pad = (n: number) => String(n).padStart(2, '0')
-        const newEndDate = `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`
-        if (newEndDate !== endDate) {
-          setValue('endDate', newEndDate)
-        }
+    const hours = parseFloat(totalHours)
+    if (hours >= 0.5) {
+      const newEndDate = leaveEndDate(leaveType, startDate, Math.ceil(hours / HOURS_PER_DAY), nonWorking)
+      if (newEndDate !== endDate) {
+        setValue('endDate', newEndDate)
       }
     }
-  }, [startDate, endDate, totalHours, lastChangedField, setValue])
+  }, [leaveType, startDate, endDate, totalHours, nonWorking, lastChangedField, setValue])
 
   const resetForm = useCallback(() => {
     resetRHF()
@@ -142,6 +160,8 @@ export function useLeaveRequestForm() {
     addSupportingImages,
     removeSupportingImage,
     isAnnualLeave,
+    nonWorking,
+    yearsWithoutHolidays: nonWorkingDays?.years_without_holidays ?? [],
     buildSubmitPayload,
   }
 }

@@ -67,6 +67,10 @@ pub fn routes() -> Router<AppState> {
         // 但擺在前面可避免日後有人把它挪到 `{id}` 之後時 `calendar` 被當成 UUID 解析。
         .route("/hr/leaves/calendar", get(handlers::get_leave_calendar))
         .route(
+            "/hr/leaves/non-working-days",
+            get(handlers::get_non_working_days),
+        )
+        .route(
             "/hr/leaves/{id}",
             get(handlers::get_leave)
                 .put(handlers::update_leave)

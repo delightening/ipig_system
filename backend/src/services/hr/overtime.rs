@@ -91,9 +91,29 @@ pub const WEEKDAY_OT_TIER1_MULTIPLIER: f64 = 4.0 / 3.0;
 /// 勞基法 §24：平日加班超過 2 小時的加給係數（使用者 2026-12-24 決定用分數，不用 1.33、1.66）。
 pub const WEEKDAY_OT_TIER2_MULTIPLIER: f64 = 5.0 / 3.0;
 
-/// 起訖分鐘數（自午夜起算）換算為實際時數，不捨入；結束早於開始一律回 0。
+const MINUTES_PER_DAY: i64 = 24 * 60;
+
+/// 起訖分鐘數（自午夜起算）換算為實際時數，不捨入；結束早於開始視為隔天結束。
 pub(super) fn hours_from_minutes(start_minutes: i64, end_minutes: i64) -> f64 {
-    (end_minutes - start_minutes).max(0) as f64 / 60.0
+    (end_minutes - start_minutes).rem_euclid(MINUTES_PER_DAY) as f64 / 60.0
+}
+
+/// 組合起訖時間：當地時刻、標成 UTC 儲存。結束早於開始時，結束落在隔天；
+/// 整筆仍歸屬開始那天（`overtime_date`）。
+fn overtime_span(
+    date: NaiveDate,
+    start: NaiveTime,
+    end: NaiveTime,
+) -> (DateTime<Utc>, DateTime<Utc>) {
+    let end_date = if end < start {
+        date + chrono::Duration::days(1)
+    } else {
+        date
+    };
+    (
+        Utc.from_utc_datetime(&date.and_time(start)),
+        Utc.from_utc_datetime(&end_date.and_time(end)),
+    )
 }
 
 /// 平日加班加權係數時數 = tier1×(1又1/3) + tier2×(1又2/3)。
@@ -196,9 +216,7 @@ pub(super) fn compute_overtime_figures(
     let minutes = |t: NaiveTime| t.hour() as i64 * 60 + t.minute() as i64;
     let hours = hours_from_minutes(minutes(start), minutes(end));
     if hours <= 0.0 {
-        return Err(AppError::Validation(
-            "結束時間必須晚於開始時間（不支援跨午夜）".into(),
-        ));
+        return Err(AppError::Validation("開始時間和結束時間不能相同".into()));
     }
 
     let multiplier = if is_duty {
@@ -402,10 +420,8 @@ impl HrService {
         let user = actor.require_user()?;
         let user_id = user.id;
 
-        // 將 NaiveTime 結合 overtime_date 轉換為 DateTime<Utc>
-        let start_datetime =
-            Utc.from_utc_datetime(&payload.overtime_date.and_time(payload.start_time));
-        let end_datetime = Utc.from_utc_datetime(&payload.overtime_date.and_time(payload.end_time));
+        let (start_datetime, end_datetime) =
+            overtime_span(payload.overtime_date, payload.start_time, payload.end_time);
 
         let work_kind = payload.work_kind.as_deref().unwrap_or(WORK_KIND_OVERTIME);
         let figures = compute_overtime_figures(
@@ -544,7 +560,7 @@ impl HrService {
             return Err(AppError::BusinessRule("僅草稿狀態的加班可更新".into()));
         }
 
-        // 時間以「當地時刻、標成 UTC」儲存（見 create_overtime），故直接取 naive time 沿用。
+        // 時間以「當地時刻、標成 UTC」儲存（見 overtime_span），故直接取 naive time 沿用。
         let start = payload
             .start_time
             .unwrap_or_else(|| before.start_time.time());
@@ -555,6 +571,7 @@ impl HrService {
             .unwrap_or(&before.overtime_type);
         let work_kind = payload.work_kind.as_deref().unwrap_or(&before.work_kind);
         let figures = compute_overtime_figures(overtime_type, work_kind, start, end)?;
+        let (start_datetime, end_datetime) = overtime_span(before.overtime_date, start, end);
 
         let after = sqlx::query_as::<_, OvertimeRecord>(
             r#"
@@ -568,8 +585,8 @@ impl HrService {
             "#,
         )
         .bind(id)
-        .bind(Utc.from_utc_datetime(&before.overtime_date.and_time(start)))
-        .bind(Utc.from_utc_datetime(&before.overtime_date.and_time(end)))
+        .bind(start_datetime)
+        .bind(end_datetime)
         .bind(overtime_type)
         .bind(work_kind)
         .bind(&payload.reason)
@@ -1453,10 +1470,10 @@ impl HrService {
 mod tests {
     use super::{
         comp_time_hours_for_type, compute_overtime_figures, hours_from_minutes,
-        overtime_multiplier, split_weekday_overtime, weekday_overtime_weighted_hours,
-        OvertimeFigures, WORK_KIND_DUTY, WORK_KIND_OVERTIME,
+        overtime_multiplier, overtime_span, split_weekday_overtime,
+        weekday_overtime_weighted_hours, OvertimeFigures, WORK_KIND_DUTY, WORK_KIND_OVERTIME,
     };
-    use chrono::NaiveTime;
+    use chrono::{NaiveDate, NaiveTime};
 
     fn figures(ty: &str, kind: &str, start: (u32, u32), end: (u32, u32)) -> OvertimeFigures {
         let t = |(h, m)| NaiveTime::from_hms_opt(h, m, 0).expect("valid time");
@@ -1483,7 +1500,7 @@ mod tests {
     fn hours_keep_every_minute() {
         assert_eq!(hours_from_minutes(0, 25), 25.0 / 60.0);
         assert_eq!(hours_from_minutes(0, 35), 35.0 / 60.0);
-        assert_eq!(hours_from_minutes(60, 0), 0.0);
+        assert_eq!(hours_from_minutes(60, 60), 0.0);
     }
 
     #[test]
@@ -1516,6 +1533,18 @@ mod tests {
     }
 
     #[test]
+    fn end_before_start_means_next_day() {
+        let ot = figures("A", WORK_KIND_OVERTIME, (22, 0), (1, 30));
+        assert_eq!((ot.hours, ot.tier1_hours, ot.tier2_hours), (3.5, 2.0, 1.5));
+
+        let t = |h| NaiveTime::from_hms_opt(h, 0, 0).expect("valid time");
+        let new_year_eve = NaiveDate::from_ymd_opt(2026, 12, 31).expect("valid date");
+        let (start, end) = overtime_span(new_year_eve, t(22), t(1));
+        assert_eq!(end - start, chrono::Duration::hours(3));
+        assert_eq!(end.date_naive(), new_year_eve + chrono::Duration::days(1));
+    }
+
+    #[test]
     fn invalid_combinations_are_rejected() {
         let t = |h| NaiveTime::from_hms_opt(h, 0, 0).expect("valid time");
         let bad = |ty, kind, a, b| compute_overtime_figures(ty, kind, t(a), t(b)).is_err();
@@ -1523,6 +1552,5 @@ mod tests {
         assert!(bad("X", WORK_KIND_OVERTIME, 8, 12));
         assert!(bad("B", "other", 8, 12));
         assert!(bad("B", WORK_KIND_DUTY, 12, 12));
-        assert!(bad("B", WORK_KIND_DUTY, 12, 8));
     }
 }

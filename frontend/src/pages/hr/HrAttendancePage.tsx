@@ -12,6 +12,8 @@ import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
 import type { AttendanceWithUser } from '@/types/hr'
 import type { PaginatedResponse } from '@/types/common'
 
+import { pickClockRecords } from './attendanceShift'
+import { addDays } from './leaveDays'
 import { TodayClockTab } from './components/TodayClockTab'
 import { AttendanceHistoryTab } from './components/AttendanceHistoryTab'
 import { MonthlyReportTab } from './components/MonthlyReportTab'
@@ -33,17 +35,17 @@ export function HrAttendancePage() {
     const hasPermission = useAuthHasPermission()
     const canViewMonthly = hasPermission('hr.attendance.view')
 
-    // 今日打卡狀態
-    const { data: todayAttendance, refetch: refetchToday } = useGuestQuery(
-        DEMO_ATTENDANCE.data[0] ?? null,
+    // 今日打卡狀態；多查昨天一天，才看得到跨夜還沒下班的那筆
+    const { data: clockRecords, refetch: refetchToday } = useGuestQuery(
+        { today: DEMO_ATTENDANCE.data[0] ?? null, openShift: null },
         {
             queryKey: queryKeys.hr.todayAttendance,
             queryFn: async () => {
                 const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Taipei' })
                 const res = await api.get<PaginatedResponse<AttendanceWithUser>>(
-                    `/hr/attendance?from=${today}&to=${today}`
+                    `/hr/attendance?from=${addDays(today, -1)}&to=${today}`
                 )
-                return res.data.data[0] || null
+                return pickClockRecords(res.data.data, today, new Date())
             },
         },
     )
@@ -72,7 +74,8 @@ export function HrAttendancePage() {
                 <PageTabContent value="today" className="space-y-4">
                     {/* R49 follow-up：guest 看完整頁面 + 按鈕（disabled），TodayClockTab 內讀 isGuest 鎖按鈕 */}
                     <TodayClockTab
-                        todayAttendance={todayAttendance}
+                        todayAttendance={clockRecords?.today}
+                        openShift={clockRecords?.openShift}
                         clockInPending={clockInMutation.isPending}
                         clockOutPending={clockOutMutation.isPending}
                         onClockIn={() => clockInMutation.mutate()}

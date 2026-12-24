@@ -119,9 +119,9 @@ pub use hr::balance::{
     RecomputeExpiryReport,
 };
 pub use hr::overtime::{OvertimeLimitCheck, WeekdayOvertimeTiers, WorkHoursValidation};
-pub use hr::CancelLeaveOutcome;
 pub use hr::HrService;
 pub use hr::{BackfillLeavePinsReport, BackfilledLeavePin};
+pub use hr::{CancelLeaveOutcome, NonWorkingDaysResponse};
 pub use invitation::InvitationService;
 pub use ip_blocklist::{IpBlocklistEntry, IpBlocklistService};
 pub use login_tracker::LoginTracker;

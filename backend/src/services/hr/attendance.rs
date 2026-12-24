@@ -497,13 +497,16 @@ impl HrService {
         let user = actor.require_user()?;
         let user_id = user.id;
 
-        // 使用台灣時區 (UTC+8) 的日期，與 clock_in 保持一致
-        let taipei_offset = chrono::FixedOffset::east_opt(8 * 3600)
-            .ok_or_else(|| AppError::Internal("invalid timezone offset UTC+8".to_string()))?;
-        let today = Utc::now().with_timezone(&taipei_offset).date_naive();
+        // 在 Rust 端固定下班時間；日期用台灣時區，與 clock_in 保持一致
+        let clock_out_time = Utc::now();
+        let today = clock_out_time
+            .with_timezone(&crate::time::taiwan_offset())
+            .date_naive();
 
         let mut tx = pool.begin().await?;
 
+        // 跨夜班：今天沒有上班卡時，補在昨天那筆還沒下班的紀錄上。今天已打上班卡則一律算今天，
+        // 昨天忘記打的下班卡走補卡。
         let before = sqlx::query_as::<_, AttendanceRecord>(
             r#"SELECT id, user_id, work_date, clock_in_time, clock_out_time,
                     regular_hours, overtime_hours, status, clock_in_source,
@@ -512,33 +515,40 @@ impl HrService {
                     clock_out_latitude, clock_out_longitude,
                     remark, is_corrected, corrected_by, corrected_at,
                     correction_reason, created_at, updated_at
-               FROM attendance_records WHERE user_id = $1 AND work_date = $2 FOR UPDATE"#,
+               FROM attendance_records
+              WHERE user_id = $1
+                AND clock_in_time IS NOT NULL
+                AND (work_date = $2
+                     OR (work_date = $2::date - 1 AND clock_out_time IS NULL AND clock_in_time > $3))
+              ORDER BY work_date DESC
+              LIMIT 1
+              FOR UPDATE"#,
         )
         .bind(user_id)
         .bind(today)
+        .bind(clock_out_time - chrono::Duration::hours(MAX_ATTENDANCE_SPAN_HOURS))
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Validation("請先打卡上班".to_string()))?;
 
-        // 在 Rust 端固定下班時間，並以扣除午休後的工時寫入 regular_hours
+        // 以扣除午休後的工時寫入 regular_hours
         // （平日扣 12:00–13:00 實際重疊，週末值班不扣；見 compute_regular_hours）
-        let clock_out_time = Utc::now();
         let regular_hours = before
             .clock_in_time
-            .map(|ci| compute_regular_hours(ci, clock_out_time, today))
+            .map(|ci| compute_regular_hours(ci, clock_out_time, before.work_date))
             .and_then(regular_hours_decimal);
 
         let after = sqlx::query_as::<_, AttendanceRecord>(
             r#"
             UPDATE attendance_records
-            SET clock_out_time = $3,
-                clock_out_source = $4,
-                clock_out_ip = $5::inet,
-                clock_out_latitude = $6,
-                clock_out_longitude = $7,
-                regular_hours = $8,
+            SET clock_out_time = $2,
+                clock_out_source = $3,
+                clock_out_ip = $4::inet,
+                clock_out_latitude = $5,
+                clock_out_longitude = $6,
+                regular_hours = $7,
                 updated_at = NOW()
-            WHERE user_id = $1 AND work_date = $2
+            WHERE id = $1
             RETURNING id, user_id, work_date, clock_in_time, clock_out_time,
                     regular_hours, overtime_hours, status, clock_in_source,
                     clock_in_ip::TEXT, clock_out_source, clock_out_ip::TEXT,
@@ -548,8 +558,7 @@ impl HrService {
                     correction_reason, created_at, updated_at
             "#,
         )
-        .bind(user_id)
-        .bind(today)
+        .bind(before.id)
         .bind(clock_out_time)
         .bind(source.unwrap_or("web"))
         .bind(ip)
