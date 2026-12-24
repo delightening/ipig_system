@@ -54,14 +54,6 @@ impl AiRepository {
         Ok(rows)
     }
 
-    pub async fn delete_api_key(pool: &PgPool, id: Uuid) -> Result<(), AppError> {
-        sqlx::query("DELETE FROM ai_api_keys WHERE id = $1")
-            .bind(id)
-            .execute(pool)
-            .await?;
-        Ok(())
-    }
-
     // ── 查詢日誌 ──
 
     pub async fn insert_query_log(

@@ -495,43 +495,6 @@ pub struct StocktakeScope {
     pub product_ids: Option<Vec<Uuid>>,
 }
 
-/// 建立盤點單請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct CreateStocktakeRequest {
-    pub warehouse_id: Uuid,
-    pub doc_date: NaiveDate,
-    pub remark: Option<String>,
-    /// 盤點範圍設定
-    pub scope: Option<StocktakeScope>,
-}
-
-/// 盤點結果輸入（匯入用）
-#[derive(Debug, Deserialize)]
-pub struct StocktakeResultInput {
-    pub product_id: Uuid,
-    pub batch_no: Option<String>,
-    pub expiry_date: Option<NaiveDate>,
-    /// 實際盤點數量
-    pub actual_qty: Decimal,
-}
-
-/// 盤點差異項目
-#[derive(Debug, Serialize)]
-pub struct StocktakeDifferenceItem {
-    pub product_id: Uuid,
-    pub product_sku: String,
-    pub product_name: String,
-    pub batch_no: Option<String>,
-    pub expiry_date: Option<NaiveDate>,
-    /// 系統庫存
-    pub system_qty: Decimal,
-    /// 實際盤點
-    pub actual_qty: Decimal,
-    /// 差異 (actual - system)
-    pub difference: Decimal,
-    pub uom: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

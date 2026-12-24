@@ -1,8 +1,6 @@
 /// Pagination
 pub const DEFAULT_PAGE_SIZE: i64 = 50;
 pub const MAX_PAGE_SIZE: i64 = 200;
-pub const REPORT_MAX_ROWS: i64 = 1000;
-pub const ANALYSIS_MAX_ROWS: i64 = 5000;
 
 /// Authentication
 /// Guest demo 公開試用帳號 — 豁免帳號鎖定 / 暴力破解警報，避免他人錯密試用導致全體訪客無法進入
@@ -11,10 +9,6 @@ pub const GUEST_DEMO_EMAIL: &str = "guest@guest.com";
 /// `deleted_<uuid>@deleted.local`；`UserService::list` 據此把已刪除帳號排除於清單外，
 /// 即使開啟「顯示停用帳號」也不顯示（僅顯示停用但未刪除的帳號）。
 pub const DELETED_USER_EMAIL_DOMAIN: &str = "@deleted.local";
-/// ⚠️ 死碼（2026-07-04 稽核 B-4）：實際 access token 效期由 `JWT_EXPIRATION_MINUTES`
-/// （config.rs）決定；本常數已無任何引用，保留僅為歷史，勿據此推斷 token 效期。
-pub const ACCESS_TOKEN_EXPIRY_HOURS: i64 = 24;
-pub const REFRESH_TOKEN_EXPIRY_DAYS: i64 = 30;
 pub const ACCOUNT_LOCKOUT_MAX_ATTEMPTS: i32 = 5;
 pub const ACCOUNT_LOCKOUT_DURATION_MINUTES: i64 = 30;
 
@@ -107,12 +101,6 @@ pub const CONFLICT_STATUS_RESOLVED_KEEP: &str = "resolved_keep_ipig";
 pub const CONFLICT_STATUS_RESOLVED_ACCEPT: &str = "resolved_accept_google";
 pub const CONFLICT_STATUS_DISMISSED: &str = "dismissed";
 pub const CONFLICT_STATUS_RESOLVED: &str = "resolved";
-
-/// Scheduler cron expressions
-pub const CRON_DAILY_3AM: &str = "0 0 3 * * *";
-pub const CRON_DAILY_330AM: &str = "0 30 3 * * *";
-pub const CRON_EVERY_5MIN: &str = "0 */5 * * * *";
-pub const CRON_EVERY_30MIN: &str = "0 */30 * * * *";
 
 /// Audit HMAC 金鑰最小長度（SEC-34：base64 編碼的 32 bytes = 44 字元，對應 SHA-256 輸出長度）。
 ///
@@ -220,7 +208,6 @@ pub const ROLE_ADMIN_STAFF: &str = "ADMIN_STAFF";
 pub const ROLE_DIRECTOR: &str = "DIRECTOR";
 pub const ROLE_GUEST: &str = "GUEST";
 pub const ROLE_QAU: &str = "QAU";
-pub const ROLE_TEST_FACILITY_MANAGEMENT: &str = "TEST_FACILITY_MANAGEMENT";
 
 /// Leave type codes
 pub const LEAVE_ANNUAL: &str = "ANNUAL";

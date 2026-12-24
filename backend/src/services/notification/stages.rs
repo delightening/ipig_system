@@ -420,29 +420,6 @@ impl NotificationService {
         }))
     }
 
-    /// [`Self::sync_stage_todos_tx`] 的 pool 版：**只給沒有 tx 的既有呼叫端用**。
-    ///
-    /// 自己開一個短 tx 做同步。與 tx 版的差別是它不與業務狀態寫入同一個 tx，因此留有
-    /// 「狀態已 commit → 併發的下一個轉換也同步完 → 本次同步才跑」這條時序，
-    /// 可能補出一則已經不該存在的待辦。冪等設計讓它不會累積（下一次同步就清掉），
-    /// 每日對帳（`reconcile.rs`）也接得住，最長 24 小時。
-    ///
-    /// ⚠️ **新程式碼一律用 tx 版。** 這支存在的唯一理由是不把 AUP 既有的非 tx 流程
-    /// （`services/amendment/workflow.rs` 的 `submit` / `start_review`、
-    /// `services/protocol/` 的審查指派）為了掛通知而改寫成 tx——那是獨立的一件事，
-    /// 風險不該混進通知這個 PR 裡（TODO.md R112-7 追蹤）。
-    pub async fn sync_stage_todos(
-        &self,
-        entity: StageEntity,
-        actor_id: Option<Uuid>,
-    ) -> Result<(), AppError> {
-        let mut tx = self.db.begin().await?;
-        let emails = self.sync_stage_todos_tx(&mut tx, entity, actor_id).await?;
-        tx.commit().await?;
-        self.send_stage_emails(emails).await;
-        Ok(())
-    }
-
     /// [`Self::sync_stage_todos_tx`] 的 commit 後配套：把該批 email 寄出去。
     /// 傳 `None`（沒有人要收信）是常態，直接略過。
     pub async fn send_stage_emails(&self, batch: Option<StageEmailBatch>) {

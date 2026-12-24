@@ -479,51 +479,6 @@ impl HrService {
         Ok(count)
     }
 
-    pub async fn copy_previous_year_entitlement(
-        pool: &PgPool,
-        actor: &ActorContext,
-        user_id: Uuid,
-        new_year: i32,
-        hire_date: Option<NaiveDate>,
-    ) -> Result<Option<AnnualLeaveEntitlement>> {
-        let _user = actor.require_user()?;
-
-        let existing: Option<(Uuid,)> = sqlx::query_as(
-            "SELECT id FROM annual_leave_entitlements WHERE user_id = $1 AND entitlement_year = $2",
-        )
-        .bind(user_id)
-        .bind(new_year)
-        .fetch_optional(pool)
-        .await?;
-
-        if existing.is_some() {
-            return Ok(None);
-        }
-
-        let previous: Option<(f64, Option<String>)> = sqlx::query_as(
-            r#"SELECT entitled_days::float8, notes FROM annual_leave_entitlements WHERE user_id = $1 AND entitlement_year = $2"#,
-        ).bind(user_id).bind(new_year - 1).fetch_optional(pool).await?;
-
-        if let Some((entitled_days, notes)) = previous {
-            let payload = CreateAnnualLeaveRequest {
-                user_id,
-                entitlement_year: new_year,
-                entitled_days,
-                hire_date,
-                calculation_basis: Some("copied_from_previous".to_string()),
-                notes: Some(format!(
-                    "沿用{}年度設定。{}",
-                    new_year - 1,
-                    notes.unwrap_or_default()
-                )),
-            };
-            let record = Self::create_annual_leave_entitlement(pool, actor, &payload).await?;
-            Ok(Some(record))
-        } else {
-            Ok(None)
-        }
-    }
-
     /// 回填：依 `users.entry_date`（到職日）以「週年前一天」規則重算所有特休額度的到期日。
     /// - 缺到職日者列入 `missing_hire_date`（不動其資料，需另行通知補填）。
     /// - 到期日有變動者逐筆更新並寫稽核；`dry_run=true` 時只計算不寫入。

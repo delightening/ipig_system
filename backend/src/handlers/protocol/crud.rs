@@ -5,7 +5,6 @@ use axum::{
     http::StatusCode,
     Extension, Json,
 };
-use serde::Deserialize;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -22,12 +21,6 @@ use crate::{
     services::{access, NotificationService, ProtocolService, UserService},
     AppError, AppState, Result,
 };
-
-#[derive(Debug, Deserialize)]
-pub struct CopyProtocolRequest {
-    /// 新計畫的 PI（不填則沿用來源計畫的 PI）
-    pub pi_user_id: Option<Uuid>,
-}
 
 /// 建立專案
 #[utoipa::path(post, path = "/api/v1/protocols", request_body = CreateProtocolRequest, responses((status = 201, description = "建立成功", body = Protocol)), tag = "計畫書管理", security(("bearer" = [])))]

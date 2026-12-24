@@ -87,9 +87,4 @@ impl GeoIpService {
             timezone,
         })
     }
-
-    /// 檢查 GeoIP 服務是否可用
-    pub fn is_available(&self) -> bool {
-        self.reader.is_some()
-    }
 }

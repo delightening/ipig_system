@@ -36,11 +36,6 @@ pub const SIGNING_BRIDGE_TTL_MINUTES: i64 = 5;
 /// 桌機正常輪詢秒級即取走；超過此寬限視為棄單，由 GC 連 payload 明文一起刪除。
 const COMPLETED_GRACE_MINUTES: i64 = 60;
 
-/// purpose 常數（audit / debug 用，DB 約定 1-50 字元）
-pub const PURPOSE_ROLE_CREATE: &str = "role.create";
-pub const PURPOSE_ROLE_UPDATE: &str = "role.update";
-pub const PURPOSE_ROLE_DELETE: &str = "role.delete";
-
 /// service::start() 的回傳：session_id 與 plaintext mobile_token（後者只此一次回給桌機）
 pub struct StartedSession {
     pub session_id: Uuid,

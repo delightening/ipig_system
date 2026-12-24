@@ -290,18 +290,6 @@ pub struct UpdateCalibrationRequest {
 // ========== Equipment Suppliers (設備-廠商關聯) ==========
 
 #[derive(Debug, Clone, Serialize, FromRow)]
-pub struct EquipmentSupplier {
-    pub id: Uuid,
-    pub equipment_id: Uuid,
-    pub partner_id: Uuid,
-    pub contact_person: Option<String>,
-    pub contact_phone: Option<String>,
-    pub contact_email: Option<String>,
-    pub notes: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Clone, Serialize, FromRow)]
 pub struct EquipmentSupplierWithPartner {
     pub id: Uuid,
     pub equipment_id: Uuid,
@@ -602,30 +590,6 @@ pub struct ApproveIdleRequestRequest {
 }
 
 // ========== Annual Plan (年度維護校正計畫表) ==========
-
-#[derive(Debug, Clone, Serialize, FromRow)]
-pub struct EquipmentAnnualPlan {
-    pub id: Uuid,
-    pub year: i32,
-    pub equipment_id: Uuid,
-    pub calibration_type: CalibrationType,
-    pub cycle: CalibrationCycle,
-    pub month_1: bool,
-    pub month_2: bool,
-    pub month_3: bool,
-    pub month_4: bool,
-    pub month_5: bool,
-    pub month_6: bool,
-    pub month_7: bool,
-    pub month_8: bool,
-    pub month_9: bool,
-    pub month_10: bool,
-    pub month_11: bool,
-    pub month_12: bool,
-    pub generated_at: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct AnnualPlanWithEquipment {
