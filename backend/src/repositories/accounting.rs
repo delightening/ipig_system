@@ -394,11 +394,12 @@ pub async fn find_avg_cost_by_product(
     tx: &mut Transaction<'_, Postgres>,
     product_id: Uuid,
 ) -> Result<Option<Decimal>> {
-    let sql = format!("SELECT avg_cost FROM ({PRODUCT_AVG_COST_SQL}) c WHERE product_id = $1");
-    let avg_cost: Option<Option<Decimal>> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
-        .bind(product_id)
-        .fetch_optional(&mut **tx)
-        .await?;
+    let mut qb = sqlx::QueryBuilder::new("SELECT avg_cost FROM (");
+    qb.push(PRODUCT_AVG_COST_SQL);
+    qb.push(") c WHERE product_id = ");
+    qb.push_bind(product_id);
+    let avg_cost: Option<Option<Decimal>> =
+        qb.build_query_scalar().fetch_optional(&mut **tx).await?;
     Ok(avg_cost.flatten())
 }
 
