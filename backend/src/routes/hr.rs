@@ -151,13 +151,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/training-records/{id}",
-            get(handlers::get_training_record)
-                .put(handlers::update_training_record)
-                .delete(handlers::delete_training_record),
+            get(handlers::get_training_record).put(handlers::update_training_record),
         )
         .route(
-            "/training-records/{id}/delete",
-            post(handlers::delete_training_record),
+            "/training-records/{id}/verify",
+            post(handlers::verify_training_record),
         )
         // Equipment & Calibrations (GLP 合規)
         // 設備沒有刪除端點：外鍵是 ON DELETE CASCADE，刪除會連同校正、維修、報廢與狀態歷程

@@ -9,6 +9,8 @@ export interface CreateOvertimeData {
     start_time: string
     end_time: string
     overtime_type: string
+    /** overtime=加班；duty=值班（僅假日） */
+    work_kind: string
     reason: string
 }
 
@@ -32,12 +34,24 @@ export const OVERTIME_STATUS_LABEL_KEYS: Record<string, string> = {
     voided: 'hrPages.shared.overtimeStatus.voided',
 }
 
-/** 下拉選單用的 code 清單（順序沿用對照表定義） */
-export const OVERTIME_TYPE_CODES = Object.keys(OVERTIME_TYPE_LABEL_KEYS)
+const DUTY_TYPE_LABEL_KEYS: Record<string, string> = {
+    B: 'hrPages.shared.dutyType.B',
+    C: 'hrPages.shared.dutyType.C',
+    D: 'hrPages.shared.dutyType.D',
+}
+
+/** 登錄與篩選共用的選項：假日類型各有「值班」與「加班」，平日只有加班 */
+export const OVERTIME_CATEGORIES = Object.keys(OVERTIME_TYPE_LABEL_KEYS).flatMap((type) =>
+    (type in DUTY_TYPE_LABEL_KEYS ? ['duty', 'overtime'] : ['overtime']).map((kind) => ({
+        value: `${type}:${kind}`,
+        type,
+        kind,
+    })),
+)
 export const OVERTIME_STATUS_CODES = Object.keys(OVERTIME_STATUS_LABEL_KEYS)
 
-export const overtimeTypeLabel = (t: TFunction, code: string): string => {
-    const key = OVERTIME_TYPE_LABEL_KEYS[code]
+export const overtimeTypeLabel = (t: TFunction, code: string, kind = 'overtime'): string => {
+    const key = (kind === 'duty' ? DUTY_TYPE_LABEL_KEYS : OVERTIME_TYPE_LABEL_KEYS)[code]
     return key ? t(key) : code
 }
 
@@ -110,13 +124,31 @@ export const calculateCompTime = (overtimeType: string): number => {
     return 0
 }
 
-/** 從開始/結束時間計算加班時數，以 0.5 小時為單位四捨五入 */
+/** 從開始/結束時間計算實際時數，不捨入（後端同一規則） */
 export const calculateOvertimeHours = (start: string, end: string): number => {
     const [sh, sm] = start.split(':').map(Number)
     const [eh, em] = end.split(':').map(Number)
     const minutes = (eh * 60 + em) - (sh * 60 + sm)
-    const raw = minutes / 60
-    return Math.round(raw * 2) / 2
+    return Math.max(0, minutes) / 60
+}
+
+/** 時數顯示到分鐘，例：2.25 → 「2 小時 15 分」 */
+export const formatDuration = (t: TFunction, hours: number): string => {
+    const total = Math.round(hours * 60)
+    const h = Math.floor(total / 60)
+    const m = total % 60
+    if (m === 0) return t('hrPages.shared.hoursValue', { hours: h })
+    if (h === 0) return t('hrPages.shared.minutesValue', { minutes: m })
+    return t('hrPages.shared.hoursMinutesValue', { hours: h, minutes: m })
+}
+
+/**
+ * 加班單的起訖時間。後端把登錄的當地時刻直接標成 UTC 存放，
+ * 所以取字面上的時分，不能再換算時區（換算會差 8 小時）。
+ */
+export const formatOvertimeRange = (ot: { start_time: string; end_time: string }): string => {
+    const clock = (value: string) => (value.includes('T') ? value.slice(11, 16) : value.slice(0, 5))
+    return `${clock(ot.start_time)} ~ ${clock(ot.end_time)}`
 }
 
 // ============================================

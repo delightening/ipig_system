@@ -100,6 +100,16 @@ pub(crate) async fn resolve(
                 Ok(vec![])
             }
         },
+        // 加班單目前待終審的負責人（無合格負責人時為代批的管理員），與核准守衛同源。
+        "overtime_current_stage_approvers" => match ctx.entity_id {
+            Some(id) => {
+                crate::services::HrService::current_overtime_stage_approvers(&svc.db, id).await
+            }
+            None => {
+                tracing::warn!("[resolver] overtime_current_stage_approvers 缺 entity_id，回空");
+                Ok(vec![])
+            }
+        },
         // 曾核准此假單的經手人（leave_approvals action='APPROVE'）。
         "leave_request_approvers" => match ctx.entity_id {
             Some(lid) => {
@@ -139,6 +149,11 @@ pub(crate) fn resolver_meta(key: &str) -> (&'static str, &'static str, bool) {
         "protocol_pi" => ("計畫 PI", "依事件所屬計畫動態決定", true),
         "assigned_reviewers" => ("被指派審查委員", "依計畫審查指派動態決定", true),
         "event_subject" => ("當事人本人", "如申請人本人，由事件決定", true),
+        "overtime_current_stage_approvers" => (
+            "加班單待核准的負責人",
+            "依加班單目前狀態動態決定；沒有合格負責人時改通知管理員",
+            true,
+        ),
         "leave_current_stage_approvers" => (
             "本關合法審核人",
             "依假單目前狀態動態決定（單位主管／負責人／卡關代批管理員）",

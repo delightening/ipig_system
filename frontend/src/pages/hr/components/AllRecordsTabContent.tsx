@@ -19,7 +19,7 @@ import {
 import type { OvertimeWithUser } from '@/types/hr'
 import type { PaginatedResponse } from '@/types/common'
 import {
-    OVERTIME_TYPE_CODES,
+    OVERTIME_CATEGORIES,
     OVERTIME_STATUS_CODES,
     overtimeTypeLabel,
     overtimeStatusLabel,
@@ -79,7 +79,7 @@ export function AllRecordsTabContent({ isActive, staffList }: AllRecordsTabConte
     }
 
     const filteredData = allOvertime?.data?.filter(
-        (ot) => filterOvertimeType === 'all' || ot.overtime_type === filterOvertimeType
+        (ot) => filterOvertimeType === 'all' || `${ot.overtime_type}:${ot.work_kind}` === filterOvertimeType
     )
 
     return (
@@ -192,8 +192,8 @@ function AllRecordsFilterBar({
                     </SelectTrigger>
                     <SelectContent>
                         <SelectItem value="all">{t('hrPages.shared.filter.allTypes')}</SelectItem>
-                        {OVERTIME_TYPE_CODES.map((code) => (
-                            <SelectItem key={code} value={code}>{overtimeTypeLabel(t, code)}</SelectItem>
+                        {OVERTIME_CATEGORIES.map(({ value, type, kind }) => (
+                            <SelectItem key={value} value={value}>{overtimeTypeLabel(t, type, kind)}</SelectItem>
                         ))}
                     </SelectContent>
                 </Select>

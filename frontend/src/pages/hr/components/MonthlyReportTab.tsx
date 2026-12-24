@@ -27,6 +27,7 @@ import { TableEmptyRow } from '@/components/ui/empty-state'
 import { useTableSort } from '@/hooks/useTableSort'
 import { GuestHide } from '@/components/ui/guest-hide'
 import type { MonthlyAttendanceSummary, StaffInfo } from '@/types/hr'
+import { formatDuration } from '../constants'
 
 /** 台灣時區的當月 `yyyy-MM`，供 `<input type="month">` 的預設值 */
 function taipeiCurrentMonth(): string {
@@ -215,7 +216,7 @@ export function MonthlyReportTab() {
                                             <TableCell className="font-medium">{r.user_name}</TableCell>
                                             <TableCell>{t('hrPages.shared.daysValue', { days: r.work_days })}</TableCell>
                                             <TableCell>{formatHours(t, r.total_regular_hours)}</TableCell>
-                                            <TableCell>{formatHours(t, r.total_overtime_hours)}</TableCell>
+                                            <TableCell>{formatDuration(t, r.total_overtime_hours)}</TableCell>
                                             <TableCell className="hidden @[1000px]:table-cell">{t('hrPages.shared.daysValue', { days: r.incomplete_days })}</TableCell>
                                             <TableCell className="hidden @[1000px]:table-cell">{t('hrPages.shared.daysValue', { days: r.corrected_days })}</TableCell>
                                         </TableRow>
@@ -224,7 +225,7 @@ export function MonthlyReportTab() {
                                         <TableCell>{t('hrPages.attendance.monthly.total')}</TableCell>
                                         <TableCell>{t('hrPages.shared.daysValue', { days: sumBy(visibleRows, (r) => r.work_days) })}</TableCell>
                                         <TableCell>{formatHours(t, sumBy(visibleRows, (r) => r.total_regular_hours))}</TableCell>
-                                        <TableCell>{formatHours(t, sumBy(visibleRows, (r) => r.total_overtime_hours))}</TableCell>
+                                        <TableCell>{formatDuration(t, sumBy(visibleRows, (r) => r.total_overtime_hours))}</TableCell>
                                         <TableCell className="hidden @[1000px]:table-cell">{t('hrPages.shared.daysValue', { days: sumBy(visibleRows, (r) => r.incomplete_days) })}</TableCell>
                                         <TableCell className="hidden @[1000px]:table-cell">{t('hrPages.shared.daysValue', { days: sumBy(visibleRows, (r) => r.corrected_days) })}</TableCell>
                                     </TableRow>
@@ -251,7 +252,7 @@ export function MonthlyReportTab() {
                                 </div>
                                 <div className="text-xs text-muted-foreground flex flex-wrap gap-x-3">
                                     <span>{t('hrPages.attendance.history.workHoursShort', { hours: formatHours(t, r.total_regular_hours) })}</span>
-                                    <span>{t('hrPages.attendance.history.overtimeShort', { hours: formatHours(t, r.total_overtime_hours) })}</span>
+                                    <span>{t('hrPages.attendance.history.overtimeShort', { hours: formatDuration(t, r.total_overtime_hours) })}</span>
                                     {/* 標籤與桌機表頭一致：這個數字含「更正既有紀錄」，
                                         只寫「補登」會漏掉一半語意（CodeRabbit PR #35） */}
                                     <span>{t('hrPages.attendance.monthly.incompleteShort', { days: r.incomplete_days })}</span>

@@ -322,6 +322,11 @@ pub const QA_INSPECTION_NUMBERING_LOCK_KEY: &str = "qa_inspection_number_gen";
 /// `pg_advisory_xact_lock(hashtext($1))` by `qa_plan.rs::generate_sop_number`.
 pub const QA_SOP_NUMBERING_LOCK_KEY: &str = "qa_sop_number_gen";
 
+/// 補休授予鎖的**前綴**，實際 key 為 `comp_time_day:{user_id}:{date}`：
+/// 同一人同一天的值班與加班只補假一天，兩筆同時核准時須序列化。
+/// `pg_advisory_xact_lock(hashtext($1))` by `hr/overtime.rs::lock_comp_time_day`.
+pub const COMP_TIME_DAY_LOCK_KEY_PREFIX: &str = "comp_time_day";
+
 /// 關卡待辦同步鎖（`services/notification/stages.rs::sync_stage_todos_tx`）。
 ///
 /// ⚠️ **這是本表唯一的「前綴」而非完整 key**：實際 key 為

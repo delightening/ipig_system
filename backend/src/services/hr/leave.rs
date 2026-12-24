@@ -341,7 +341,7 @@ impl HrService {
     /// （見該函式開頭 `applicant_id == user.id` 檢查）——這裡若不排除申請人，當申請人
     /// 本身是管理員、且該關卡關時，會把申請人自己放進通知名單，點下去必定被那條規則
     /// 擋成 403，重新製造「被通知卻 403」的情境（CodeRabbit PR #67 review）。
-    async fn admin_roster(
+    pub(super) async fn admin_roster(
         executor: impl sqlx::PgExecutor<'_>,
         exclude_user_id: Uuid,
     ) -> Result<Vec<Uuid>> {

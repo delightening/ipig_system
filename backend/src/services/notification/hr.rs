@@ -214,7 +214,7 @@ impl NotificationService {
         .await
     }
 
-    /// 通知加班申請已提交（依 notification_routing 表判斷收件角色）
+    /// 通知加班申請待負責人核准（收件人依單據目前關卡決定）
     pub async fn notify_overtime_submitted(
         &self,
         overtime_id: Uuid,
@@ -228,11 +228,14 @@ impl NotificationService {
             applicant_name, overtime_date, hours
         );
 
-        // 統一派送：收件人與管道由 notification_routing 決定（overtime_submitted → 角色型）。
+        // 統一派送：收件人與管道由 notification_routing 決定（overtime_submitted → resolver 型）。
         let count = self
             .dispatch_event(
                 "overtime_submitted",
-                &EventContext::default(),
+                &EventContext {
+                    entity_id: Some(overtime_id),
+                    ..Default::default()
+                },
                 NotificationPayload {
                     notification_type: NotificationType::OvertimeApproval,
                     title,

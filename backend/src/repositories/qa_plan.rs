@@ -289,14 +289,15 @@ pub async fn insert_non_conformance(
     executor: impl sqlx::PgExecutor<'_>,
     number: &str,
     payload: &CreateNcRequest,
+    related_calibration_id: Option<Uuid>,
     created_by: Uuid,
 ) -> Result<QaNonConformance> {
     let row = sqlx::query_as::<_, QaNonConformance>(
         r#"
         INSERT INTO qa_non_conformances
             (nc_number, title, description, severity, source,
-             related_inspection_id, assignee_id, due_date, created_by)
-        VALUES ($1, $2, $3, $4::nc_severity, $5::nc_source, $6, $7, $8, $9)
+             related_inspection_id, assignee_id, due_date, created_by, related_calibration_id)
+        VALUES ($1, $2, $3, $4::nc_severity, $5::nc_source, $6, $7, $8, $9, $10)
         RETURNING *
         "#,
     )
@@ -314,6 +315,7 @@ pub async fn insert_non_conformance(
     .bind(payload.assignee_id)
     .bind(payload.due_date)
     .bind(created_by)
+    .bind(related_calibration_id)
     .fetch_one(executor)
     .await?;
 

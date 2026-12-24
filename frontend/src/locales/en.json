@@ -2689,7 +2689,7 @@
       "calibratedAtRequired": "Performed date *",
       "nextDueAt": "Next due date",
       "result": "Result",
-      "resultPlaceholder": "e.g. Pass / Fail",
+      "resultPlaceholder": "Select a result",
       "certificateNumber": "Calibration certificate number",
       "reportNumber": "Report number",
       "calibrationReportNumberPlaceholder": "Calibration report number",
@@ -2707,7 +2707,10 @@
       "validationReportNumberPlaceholder": "Validation report number",
       "inspector": "Inspector",
       "inspectorPlaceholder": "Inspector name",
-      "notes": "Notes"
+      "notes": "Notes",
+      "resultPass": "Pass",
+      "resultFail": "Fail",
+      "failNotice": "On saving, equipment in use is suspended and a non-conformance is opened automatically."
     },
     "maintenanceFormDialog": {
       "titleCreate": "Add Maintenance/Service Record",
@@ -3366,7 +3369,10 @@
       "guestMode": "Guest mode",
       "prevPage": "Previous",
       "nextPage": "Next",
-      "pageIndicator": "Page {{page}} / {{totalPages}}"
+      "pageIndicator": "Page {{page}} / {{totalPages}}",
+      "colVerification": "Supervisor Verification",
+      "unverified": "Not verified",
+      "verifiedBy": "{{name}}, {{date}}"
     },
     "userTable": {
       "name": "Name",
@@ -6528,32 +6534,34 @@
         "rejectTitle": "Confirm Overtime Rejection"
       },
       "create": {
-        "button": "New Overtime",
+        "button": "Log Overtime / Duty",
         "date": "Overtime Date",
         "dateRequired": "Please select the overtime date",
-        "description": "Fill in the overtime details and submit for review",
+        "description": "Record the actual start and end times afterwards; the director confirms the record",
         "endTime": "End Time",
         "endTimeAfterStart": "End time must be later than start time (overnight shifts are not supported)",
         "endTimeRequired": "Please select an end time",
         "estimatedCompHours": "Estimated Comp Leave Hours",
-        "estimatedHours": "Estimated Overtime Hours",
+        "estimatedHours": "Overtime hours",
         "reason": "Overtime Reason",
         "reasonPlaceholder": "Please explain the reason for the overtime...",
         "reasonRequired": "Please enter the reason for the overtime",
         "reasonTooLong": "The overtime reason cannot exceed 500 characters",
         "startTime": "Start Time",
         "startTimeRequired": "Please select a start time",
-        "title": "New Overtime Request"
+        "title": "Log Overtime / Duty",
+        "dutyHours": "Duty hours",
+        "compOncePerDay": "Duty and overtime on the same day earn one compensatory day in total."
       },
       "hoursColumn": "Overtime Hours",
       "mine": {
         "empty": "No overtime records"
       },
       "page": {
-        "description": "Apply for overtime and accrue comp leave hours"
+        "description": "Log actual overtime and duty times and accrue compensatory leave"
       },
       "pending": {
-        "description": "Overtime requests awaiting your review",
+        "description": "Overtime and duty records waiting for your confirmation",
         "empty": "No overtime requests pending review",
         "title": "Overtime Pending Review"
       },
@@ -6666,7 +6674,7 @@
       },
       "overtimeType": {
         "A": "Weekday Overtime",
-        "B": "Rest Day Overtime",
+        "B": "Weekend Overtime",
         "C": "National Holiday Overtime",
         "D": "Natural Disaster Overtime"
       },
@@ -6680,7 +6688,14 @@
       },
       "totalRecords": "{{count}} records in total",
       "tryAgainLater": "Please try again later",
-      "yearValue": "{{year}}"
+      "yearValue": "{{year}}",
+      "minutesValue": "{{minutes}} min",
+      "hoursMinutesValue": "{{hours}} hrs {{minutes}} min",
+      "dutyType": {
+        "B": "Weekend Duty",
+        "C": "National Holiday Duty",
+        "D": "Disaster Duty"
+      }
     }
   },
   "reportsPages": {
@@ -9769,7 +9784,16 @@
         "protocolTemplateVersionCreated": "Create Protocol Template Version",
         "protocolTemplateVersionDeleted": "Delete Protocol Template Version",
         "protocolTemplateVersionSetCurrent": "Set as Current Protocol Template Version",
-        "vetPatrolReportSubmitted": "Submit Patrol Report"
+        "vetPatrolReportSubmitted": "Submit Patrol Report",
+        "compTimeTransfer": "Transfer Comp Time",
+        "trainingCreate": "Create Training Record",
+        "trainingUpdate": "Update Training Record",
+        "trainingVerify": "Verify Training Record",
+        "calibrationCreate": "Create Calibration",
+        "calibrationUpdate": "Update Calibration",
+        "calibrationDelete": "Delete Calibration",
+        "equipmentSuspend": "Suspend Equipment",
+        "ncAutoCreate": "Auto-open Non-conformance"
       },
       "entityType": {
         "document": "Document",
@@ -9873,10 +9897,12 @@
       "toast": {
         "added": "Training record added",
         "updated": "Training record updated",
-        "deleted": "Training record deleted"
+        "verified": "Training record verified and locked"
       },
       "fillRequiredWithFields": "Please fill in the required fields (course name, completion date)",
-      "confirmDelete": "Are you sure you want to delete the training record for \"{{name}}\"?"
+      "verifyButton": "Verify",
+      "verifyTitle": "Verify training record",
+      "confirmVerify": "Confirm that \"{{name}}\" for {{user}} is correct? The record is locked after verification and can no longer be edited."
     },
     "facilities": {
       "description": "Manage species categories, facilities, buildings, zones, pens, and department structure",

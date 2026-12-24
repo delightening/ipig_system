@@ -78,7 +78,7 @@ export const DEMO_OVERTIME: PaginatedResponse<OvertimeWithUser> = {
       id: 'demo-ot1', user_id: 'demo-u1', user_email: 'demo-a@example.com',
       user_name: '範例員工 A', overtime_date: '2026-03-22',
       start_time: '18:00', end_time: '20:00', hours: 2,
-      overtime_type: 'weekday', multiplier: 1.34, comp_time_hours: 2.68,
+      overtime_type: 'A', work_kind: 'overtime', multiplier: 1, comp_time_hours: 0,
       comp_time_expires_at: '2026-09-22T00:00:00Z', status: 'APPROVED',
       reason: '範例加班事由', can_approve: false,
     },

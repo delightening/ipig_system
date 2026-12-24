@@ -7,7 +7,7 @@ import { DataTable, type ColumnDef } from '@/components/ui/data-table'
 import { parseDecimal } from '@/lib/utils'
 import type { OvertimeWithUser } from '@/types/hr'
 import type { PaginatedResponse } from '@/types/common'
-import { overtimeTypeLabel, formatDate } from '../constants'
+import { overtimeTypeLabel, formatDate, formatDuration, formatOvertimeRange } from '../constants'
 import { OvertimeStatusBadge } from './OvertimeStatusBadge'
 
 interface MyOvertimeTabContentProps {
@@ -39,17 +39,17 @@ export function MyOvertimeTabContent({
         {
             key: 'time',
             header: t('hrPages.shared.col.time'),
-            cell: (ot) => `${ot.start_time} ~ ${ot.end_time}`,
+            cell: (ot) => <span className="whitespace-nowrap">{formatOvertimeRange(ot)}</span>,
         },
         {
             key: 'type',
             header: t('hrPages.shared.col.type'),
-            cell: (ot) => overtimeTypeLabel(t, ot.overtime_type),
+            cell: (ot) => overtimeTypeLabel(t, ot.overtime_type, ot.work_kind),
         },
         {
             key: 'hours',
             header: t('hrPages.overtime.hoursColumn'),
-            cell: (ot) => t('hrPages.shared.hoursValue', { hours: parseDecimal(ot.hours).toFixed(1) }),
+            cell: (ot) => formatDuration(t, parseDecimal(ot.hours)),
         },
         {
             key: 'comp_time',

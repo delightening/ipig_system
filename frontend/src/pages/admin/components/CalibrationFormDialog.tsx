@@ -37,6 +37,10 @@ interface CalibrationFormDialogProps {
   editingCalib: CalibrationWithEquipment | null
 }
 
+/** 送後端比對用的值，不隨語言切換 */
+const CALIBRATION_PASS = '合格'
+const CALIBRATION_FAIL = '不合格'
+
 const calTypeOptions: CalibrationType[] = ['calibration', 'validation', 'inspection']
 const validationPhaseOptions: ValidationPhase[] = ['IQ', 'OQ', 'PQ']
 
@@ -53,6 +57,9 @@ export function CalibrationFormDialog({
 }: CalibrationFormDialogProps) {
   const { t } = useTranslation()
   const isCreate = mode === 'create'
+  const savedResult = editingCalib?.result
+  const legacyResult =
+    savedResult && savedResult !== CALIBRATION_PASS && savedResult !== CALIBRATION_FAIL ? savedResult : null
   const isInspection = form.calibration_type === 'inspection'
   const isValidation = form.calibration_type === 'validation'
   const isCalibration = form.calibration_type === 'calibration'
@@ -142,11 +149,20 @@ export function CalibrationFormDialog({
           {/* 結果 */}
           <div>
             <Label>{t('admin.calibrationFormDialog.result')}</Label>
-            <Input
-              value={form.result}
-              onChange={(e) => onFormChange({ ...form, result: e.target.value })}
-              placeholder={t('admin.calibrationFormDialog.resultPlaceholder')}
-            />
+            <Select value={form.result} onValueChange={(v) => onFormChange({ ...form, result: v })}>
+              <SelectTrigger aria-label={t('admin.calibrationFormDialog.result')}>
+                <SelectValue placeholder={t('admin.calibrationFormDialog.resultPlaceholder')} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={CALIBRATION_PASS}>{t('admin.calibrationFormDialog.resultPass')}</SelectItem>
+                <SelectItem value={CALIBRATION_FAIL}>{t('admin.calibrationFormDialog.resultFail')}</SelectItem>
+                {/* 舊紀錄的結果是自由輸入，編輯時要保留原文 */}
+                {legacyResult && <SelectItem value={legacyResult}>{legacyResult}</SelectItem>}
+              </SelectContent>
+            </Select>
+            {form.result === CALIBRATION_FAIL && editingCalib?.result !== CALIBRATION_FAIL && (
+              <p className="mt-1 text-sm text-destructive">{t('admin.calibrationFormDialog.failNotice')}</p>
+            )}
           </div>
 
           {/* ── 校正（calibration）特有欄位 ── */}

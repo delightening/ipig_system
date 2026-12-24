@@ -23,7 +23,8 @@ import {
     SelectValue,
 } from '@/components/ui/select'
 import {
-    OVERTIME_TYPE_CODES,
+    OVERTIME_CATEGORIES,
+    formatDuration,
     overtimeTypeLabel,
     calculateOvertimeHours,
     calculateCompTime,
@@ -34,7 +35,7 @@ interface OvertimeRequestFormData {
     overtimeDate: string
     startTime: string
     endTime: string
-    overtimeType: string
+    category: string
     reason: string
 }
 
@@ -67,21 +68,24 @@ export function CreateOvertimeDialog({
             overtimeDate: '',
             startTime: '18:00',
             endTime: '21:00',
-            overtimeType: 'A',
+            category: 'A:overtime',
             reason: '',
         },
     })
 
     const startTime = watch('startTime')
     const endTime = watch('endTime')
-    const overtimeType = watch('overtimeType')
+    const category = watch('category')
+    const [overtimeType, workKind] = category.split(':')
 
     const onValid = (data: OvertimeRequestFormData) => {
+        const [type, kind] = data.category.split(':')
         onSubmit({
             overtime_date: data.overtimeDate,
             start_time: data.startTime,
             end_time: data.endTime,
-            overtime_type: data.overtimeType,
+            overtime_type: type,
+            work_kind: kind,
             reason: data.reason,
         })
         reset()
@@ -129,14 +133,14 @@ export function CreateOvertimeDialog({
                             </FormField>
                         </div>
                         <FormField label={t('hrPages.overtime.type')}>
-                            <Select value={overtimeType} onValueChange={(v) => setValue('overtimeType', v)}>
-                                <SelectTrigger>
+                            <Select value={category} onValueChange={(v) => setValue('category', v)}>
+                                <SelectTrigger aria-label={t('hrPages.overtime.type')}>
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
-                                    {OVERTIME_TYPE_CODES.map((code) => (
-                                        <SelectItem key={code} value={code}>
-                                            {overtimeTypeLabel(t, code)}
+                                    {OVERTIME_CATEGORIES.map(({ value, type, kind }) => (
+                                        <SelectItem key={value} value={value}>
+                                            {overtimeTypeLabel(t, type, kind)}
                                         </SelectItem>
                                     ))}
                                 </SelectContent>
@@ -154,9 +158,9 @@ export function CreateOvertimeDialog({
                         </FormField>
                         <div className="grid gap-2 p-3 bg-muted rounded-lg space-y-1">
                             <div className="flex justify-between items-center">
-                                <span className="text-sm text-muted-foreground">{t('hrPages.overtime.create.estimatedHours')}</span>
+                                <span className="text-sm text-muted-foreground">{t(workKind === 'duty' ? 'hrPages.overtime.create.dutyHours' : 'hrPages.overtime.create.estimatedHours')}</span>
                                 <span className="text-lg font-semibold">
-                                    {t('hrPages.shared.hoursValue', { hours: calculateOvertimeHours(startTime, endTime).toFixed(1) })}
+                                    {formatDuration(t, calculateOvertimeHours(startTime, endTime))}
                                 </span>
                             </div>
                             <div className="flex justify-between items-center">
@@ -165,6 +169,9 @@ export function CreateOvertimeDialog({
                                     {t('hrPages.shared.hoursValue', { hours: calculateCompTime(overtimeType).toFixed(1) })}
                                 </span>
                             </div>
+                            {calculateCompTime(overtimeType) > 0 && (
+                                <p className="text-xs text-muted-foreground">{t('hrPages.overtime.create.compOncePerDay')}</p>
+                            )}
                         </div>
                     </div>
                     <DialogFooter>
