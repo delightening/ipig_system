@@ -37,7 +37,7 @@ const SPECS: &[Spec] = &[
         // 是更早的「犧牲記錄是否存在」查詢：那個 SELECT 本身就會間接洩漏
         // 「這隻動物有沒有犧牲記錄」，物件層授權必須在它之前，不是只要在
         // 檔案真正寫入前就算數（2026-08-24 CodeRabbit 指出）。
-        write_marker: "FROM animal_sacrifices",
+        write_marker: "AttachmentService::find_sacrifice_id(",
     },
     Spec {
         handler: "upload_observation_attachment",

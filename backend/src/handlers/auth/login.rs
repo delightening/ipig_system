@@ -123,11 +123,14 @@ pub async fn login(
     // unique 索引、需 cleanup cron 才清）。改為 session 先建好再簽 token，
     // 失敗路徑不留 DB 副作用，並確保 SEC-28 併發 session 上限始終被執行。
     let user_id = user.id;
-    SessionManager::create_session(&state.db, user_id, Some(&ip), user_agent.as_deref()).await?;
+    let session_id =
+        SessionManager::create_session(&state.db, user_id, Some(&ip), user_agent.as_deref())
+            .await?;
     SessionManager::end_excess_sessions(&state.db, user_id, state.config.max_sessions_per_user)
         .await?;
 
     let response = AuthService::issue_login_tokens(&state.db, &state.config, &user).await?;
+    SessionManager::link_login_token(&state.db, session_id, &response.refresh_token).await;
 
     // R26-15: LOGIN_SUCCESS → user_activity_logs
     {

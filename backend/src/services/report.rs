@@ -3,7 +3,10 @@ use rust_decimal::Decimal;
 use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{
+    repositories::{accounting::PRODUCT_AVG_COST_SQL, push_taiwan_date_range},
+    Result,
+};
 
 pub struct ReportService;
 
@@ -167,7 +170,8 @@ pub struct ProtocolConsumptionReport {
     pub doc_count: i64,
     pub first_trx_date: chrono::DateTime<chrono::Utc>,
     pub last_trx_date: chrono::DateTime<chrono::Utc>,
-    /// 依 `stock_ledger.unit_cost` 加總。未維護成本的異動以 0 計，故可能低估。
+    /// 依核准時記在 `stock_ledger.unit_cost` 的成本加總。沒有記成本的舊領用以目前平均成本
+    /// 估計；品項從未有計價進貨時以 0 計，故可能低估。
     pub total_cost: Option<Decimal>,
 }
 
@@ -195,7 +199,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<StockOnHandReport>> {
-        let mut qb = sqlx::QueryBuilder::new(
+        let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             WITH inventory AS (
                 SELECT 
@@ -204,8 +208,7 @@ impl ReportService {
                     SUM(CASE 
                         WHEN direction IN ('in', 'transfer_in', 'adjust_in') THEN qty_base 
                         ELSE -qty_base 
-                    END) as qty_on_hand,
-                    AVG(unit_cost) FILTER (WHERE unit_cost IS NOT NULL) as avg_cost
+                    END) as qty_on_hand
                 FROM stock_ledger
                 GROUP BY warehouse_id, product_id
             )
@@ -219,17 +222,18 @@ impl ReportService {
                 pc.name as category_name,
                 p.base_uom,
                 COALESCE(i.qty_on_hand, 0) as qty_on_hand,
-                i.avg_cost,
-                COALESCE(i.qty_on_hand, 0) * COALESCE(i.avg_cost, 0) as total_value,
+                pac.avg_cost,
+                COALESCE(i.qty_on_hand, 0) * COALESCE(pac.avg_cost, 0) as total_value,
                 p.safety_stock,
                 p.reorder_point
             FROM warehouses w
             CROSS JOIN products p
             LEFT JOIN inventory i ON w.id = i.warehouse_id AND p.id = i.product_id
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
             LEFT JOIN product_categories pc ON p.category_id = pc.id
             WHERE w.is_active = true AND p.is_active = true
-            "#,
-        );
+            "#
+        ));
 
         if let Some(wid) = query.warehouse_id {
             qb.push(" AND w.id = ");
@@ -289,14 +293,7 @@ impl ReportService {
             qb.push(" AND sl.product_id = ");
             qb.push_bind(pid);
         }
-        if let Some(df) = query.date_from {
-            qb.push(" AND sl.trx_date >= ");
-            qb.push_bind(df);
-        }
-        if let Some(dt) = query.date_to {
-            qb.push(" AND sl.trx_date <= ");
-            qb.push_bind(dt);
-        }
+        push_taiwan_date_range(&mut qb, "sl.trx_date", query.date_from, query.date_to);
 
         qb.push(" ORDER BY sl.trx_date DESC, sl.doc_no LIMIT 1000");
 
@@ -372,7 +369,7 @@ impl ReportService {
 
     /// 銷貨明細報表
     pub async fn sales_lines(pool: &PgPool, query: &ReportQuery) -> Result<Vec<SalesLinesReport>> {
-        let mut qb = sqlx::QueryBuilder::new(
+        let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
                 d.id as doc_id,
@@ -388,14 +385,8 @@ impl ReportService {
                 -- 沖銷互抵：沖銷單（REV）取負值，沖銷領用單的沖銷單算領用（同採購明細）。
                 dl.qty * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END) as qty,
                 dl.uom,
-                COALESCE(dl.unit_price,
-                    (SELECT AVG(sl.unit_cost) FROM stock_ledger sl
-                     WHERE sl.product_id = dl.product_id AND sl.unit_cost IS NOT NULL)
-                ) as unit_price,
-                dl.qty * COALESCE(dl.unit_price,
-                    (SELECT AVG(sl.unit_cost) FROM stock_ledger sl
-                     WHERE sl.product_id = dl.product_id AND sl.unit_cost IS NOT NULL),
-                    0) * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END) as line_total,
+                cost.per_uom as unit_price,
+                ROUND(dl.qty * COALESCE(cost.per_uom, 0), 4) * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END) as line_total,
                 u1.display_name as created_by_name,
                 u2.display_name as approved_by_name
             FROM documents d
@@ -406,9 +397,31 @@ impl ReportService {
             LEFT JOIN partners pa ON d.partner_id = pa.id
             INNER JOIN users u1 ON d.created_by = u1.id
             LEFT JOIN users u2 ON d.approved_by = u2.id
+            LEFT JOIN product_uom_conversions conv
+                ON conv.product_id = dl.product_id AND conv.uom = dl.uom
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = dl.product_id
+            -- 核准時記下的數量與成本。沖銷單的明細不會自己產生流水，要看原單的同一行。
+            LEFT JOIN LATERAL (
+                SELECT sl.qty_base, sl.unit_cost
+                FROM document_lines src
+                INNER JOIN stock_ledger sl
+                    ON sl.line_id = src.id AND sl.doc_id = src.document_id AND sl.direction = 'out'
+                WHERE src.document_id = COALESCE(od.id, d.id) AND src.line_no = dl.line_no
+                LIMIT 1
+            ) issued ON true
+            -- 換算成「每一個領用單位」的成本。未核准或舊單沒有記成本時，以目前平均成本估計。
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(
+                    dl.unit_price,
+                    COALESCE(issued.unit_cost, pac.avg_cost) * COALESCE(
+                        issued.qty_base / NULLIF(dl.qty, 0),
+                        CASE WHEN dl.uom = p.base_uom THEN 1 ELSE conv.factor_to_base END
+                    )
+                ) AS per_uom
+            ) cost
             WHERE COALESCE(od.doc_type, d.doc_type) = 'SO'
-            "#,
-        );
+            "#
+        ));
 
         if let Some(pid) = query.partner_id {
             qb.push(" AND d.partner_id = ");
@@ -467,7 +480,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<ProtocolConsumptionReport>> {
-        let mut qb = sqlx::QueryBuilder::new(
+        let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
                 d.protocol_id,
@@ -486,16 +499,17 @@ impl ReportService {
                 MAX(sl.trx_date) as last_trx_date,
                 SUM(
                     CASE WHEN sl.direction = 'out' THEN sl.qty_base ELSE -sl.qty_base END
-                    * COALESCE(sl.unit_cost, 0)
+                    * COALESCE(sl.unit_cost, pac.avg_cost, 0)
                 ) as total_cost
             FROM stock_ledger sl
             INNER JOIN documents d ON d.id = sl.doc_id
             INNER JOIN protocols pr ON pr.id = d.protocol_id
             INNER JOIN products p ON p.id = sl.product_id
             LEFT JOIN product_categories pc ON pc.id = p.category_id
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
             WHERE sl.doc_type = 'SO'
-            "#,
-        );
+            "#
+        ));
 
         if let Some(pid) = query.protocol_id {
             qb.push(" AND d.protocol_id = ");
@@ -515,33 +529,7 @@ impl ReportService {
         }
         // 以異動時點篩，不是單據日期——單據日期可回填，扣帳時點不會。
         //
-        // 🔴 日期邊界必須明確錨在台灣時間，不能讓裸日期直接跟 timestamptz 比。
-        //
-        // `sl.trx_date` 是 `timestamp with time zone`（002_schema.sql:5246），使用者送來的
-        // 則是不帶時區的日期。直接比較時 PostgreSQL 會用 **session 時區**把日期解讀成該時區
-        // 的午夜——而本專案沒有任何地方設過 session 時區（`startup/database.rs` 的
-        // after_connect 只設 statement_timeout，db 容器也沒給 TZ），實際上就是 UTC。
-        //
-        // 後果：使用者選 2026-09-05 想看台灣的 9/5，邊界卻落在台灣時間 9/5 08:00，
-        // **台灣時間 9/5 00:00–07:59 的領用會被算進 9/4**。這支報表是給 IACUC 稽核查
-        // 「這段期間消耗了什麼」用的，差 8 小時會被追問。
-        //
-        // `AT TIME ZONE 'Asia/Taipei'` 把「不帶時區的當地午夜」轉成正確的 timestamptz，
-        // 且由 tzdata 處理該時區的規則，不寫死 +08。
-        //
-        // ⚠️ 同檔的 `stock_ledger()`（:292-298）有一模一樣的問題，本 PR 不動它——
-        // 那是既有函式，改它要連帶重驗既有報表，屬於另一件事。
-        if let Some(df) = query.date_from {
-            qb.push(" AND sl.trx_date >= (");
-            qb.push_bind(df);
-            qb.push("::date::timestamp AT TIME ZONE 'Asia/Taipei')");
-        }
-        if let Some(dt) = query.date_to {
-            // 結束日當天要含在內，故比到隔天台灣時間零時之前。
-            qb.push(" AND sl.trx_date < ((");
-            qb.push_bind(dt);
-            qb.push("::date + 1)::timestamp AT TIME ZONE 'Asia/Taipei')");
-        }
+        push_taiwan_date_range(&mut qb, "sl.trx_date", query.date_from, query.date_to);
 
         qb.push(
             r#"
@@ -577,7 +565,7 @@ impl ReportService {
         pool: &PgPool,
         _query: &ReportQuery,
     ) -> Result<Vec<CostSummaryReport>> {
-        let results = sqlx::query_as::<_, CostSummaryReport>(
+        let results = sqlx::query_as::<_, CostSummaryReport>(sqlx::AssertSqlSafe(format!(
             r#"
             WITH inventory AS (
                 SELECT 
@@ -586,8 +574,7 @@ impl ReportService {
                     SUM(CASE 
                         WHEN direction IN ('in', 'transfer_in', 'adjust_in') THEN qty_base 
                         ELSE -qty_base 
-                    END) as qty_on_hand,
-                    AVG(unit_cost) FILTER (WHERE unit_cost IS NOT NULL) as avg_cost
+                    END) as qty_on_hand
                 FROM stock_ledger
                 GROUP BY warehouse_id, product_id
                 HAVING SUM(CASE 
@@ -604,15 +591,16 @@ impl ReportService {
                 p.name as product_name,
                 pc.name as category_name,
                 i.qty_on_hand,
-                i.avg_cost,
-                i.qty_on_hand * COALESCE(i.avg_cost, 0) as total_value
+                pac.avg_cost,
+                i.qty_on_hand * COALESCE(pac.avg_cost, 0) as total_value
             FROM inventory i
             INNER JOIN warehouses w ON i.warehouse_id = w.id
             INNER JOIN products p ON i.product_id = p.id
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
             LEFT JOIN product_categories pc ON p.category_id = pc.id
             ORDER BY w.code, p.sku
-            "#,
-        )
+            "#
+        )))
         .fetch_all(pool)
         .await?;
 

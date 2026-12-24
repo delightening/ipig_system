@@ -893,7 +893,8 @@ jobs:
         run: pnpm exec tsc --noEmit
 
       - name: ESLint
-        run: pnpm exec eslint src --max-warnings=50
+        # 門檻與 lint-staged（package.json）一致：0 個 warning。
+        run: pnpm exec eslint src --max-warnings=0
 
       - name: 單元測試 (Vitest) + coverage ratchet
         # 不指定 project，直接執行所有 test 檔（unit + storybook）；Playwright 已安裝
@@ -1091,7 +1092,9 @@ jobs:
       - uses: ./.github/actions/setup-osv-scanner
 
       - name: OSV 依賴漏洞掃描（services/print-pdf/requirements.txt）
-        run: osv-scanner scan --no-resolve --lockfile=services/print-pdf/requirements.txt
+        # --config 明確指向豁免清單（不倚賴自動尋找），作法比照 frontend。清單內每條
+        # 均須附評估理由、解除條件與 ignoreUntil 到期日。
+        run: osv-scanner scan --no-resolve --config=services/print-pdf/osv-scanner.toml --lockfile=services/print-pdf/requirements.txt
 
       # 根目錄 uv.lock（pyproject.toml 的本機開發腳本依賴）原本不在任何掃描範圍內，
       # 只靠 Dependabot alert 才會發現問題（2026-10-22 的 certifi 即是如此）。

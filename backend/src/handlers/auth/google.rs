@@ -146,10 +146,13 @@ pub async fn google_login_callback(
     }
 
     // 與密碼登入同一順序：session（含併發上限）先建好，最後才簽 token（見 login.rs H4 註解）
-    SessionManager::create_session(&state.db, user.id, Some(&ip), user_agent.as_deref()).await?;
+    let session_id =
+        SessionManager::create_session(&state.db, user.id, Some(&ip), user_agent.as_deref())
+            .await?;
     SessionManager::end_excess_sessions(&state.db, user.id, state.config.max_sessions_per_user)
         .await?;
     let tokens = AuthService::issue_login_tokens(&state.db, &state.config, &user).await?;
+    SessionManager::link_login_token(&state.db, session_id, &tokens.refresh_token).await;
 
     audit_login_success(&state, &user, &ip, user_agent.as_deref()).await?;
     spawn_login_success_telemetry(&state, &user, ip, user_agent);
