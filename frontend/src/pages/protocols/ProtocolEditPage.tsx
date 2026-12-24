@@ -114,9 +114,14 @@ export function ProtocolEditPage() {
   const [validationResult, setValidationResult] = useState<ValidationResult | null>(null)
   const [isValidating, setIsValidating] = useState(false)
 
-  const apply = useApplyAmendment(searchParams.get('applyAmendment'), id, () => setIsDirty(false))
+  const { isBlocked, proceed, reset, markSaved } = useUnsavedChangesGuard(isDirty)
+  const clearDirty = () => {
+    markSaved()
+    setIsDirty(false)
+  }
 
-  const { isBlocked, proceed, reset } = useUnsavedChangesGuard(isDirty)
+  const apply = useApplyAmendment(searchParams.get('applyAmendment'), id, clearDirty)
+
   const { dialogState, confirm } = useConfirmDialog()
   const isAdmin = useAuthIsAdmin()
   const isIACUCStaff = isAdmin || (user?.roles?.includes('IACUC_STAFF') ?? false)
@@ -225,7 +230,7 @@ export function ProtocolEditPage() {
   const createMutation = useMutation({
     mutationFn: async (data: CreateProtocolRequest) => api.post('/protocols', data),
     onSuccess: (response) => {
-      setIsDirty(false)
+      clearDirty()
       toast({ title: t('common.success'), description: t('aup.messages.created') })
       queryClient.invalidateQueries({ queryKey: ['protocols'] })
       navigate(`/protocols/${response.data.id}`)
@@ -238,7 +243,7 @@ export function ProtocolEditPage() {
   const updateMutation = useMutation({
     mutationFn: async (data: UpdateProtocolRequest) => api.put(`/protocols/${id}`, data),
     onSuccess: () => {
-      setIsDirty(false)
+      clearDirty()
       toast({ title: t('common.success'), description: t('aup.messages.saved') })
       queryClient.invalidateQueries({ queryKey: ['protocol', id] })
       queryClient.invalidateQueries({ queryKey: ['protocols'] })
@@ -313,7 +318,7 @@ export function ProtocolEditPage() {
       // state 的 stale value）
       updateMutation.mutate(
         { ...data, version: protocol?.version },
-        { onSuccess: () => setIsDirty(false) },
+        { onSuccess: clearDirty },
       )
     }
   }
@@ -360,7 +365,7 @@ export function ProtocolEditPage() {
     // R30-B: 帶當前 version 防 lost update
     updateMutation.mutate({ ...data, version: protocol?.version }, {
       onSuccess: async () => {
-        setIsDirty(false)
+        clearDirty()
         // R20-3: 先呼叫 validate endpoint
         setIsValidating(true)
         try {
