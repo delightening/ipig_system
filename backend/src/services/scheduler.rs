@@ -1950,6 +1950,15 @@ impl SchedulerService {
                     Ok(_) => {}
                     Err(e) => error!("[Scheduler] session_cleanup failed: {}", e),
                 }
+                // SEC-AUDIT-009：登入滿絕對上限的 session 一併標為結束
+                match SessionManager::end_absolute_timeout(&db).await {
+                    Ok(n) if n > 0 => info!(
+                        "[Scheduler] session_cleanup: ended {} session(s) past the absolute limit",
+                        n
+                    ),
+                    Ok(_) => {}
+                    Err(e) => error!("[Scheduler] session_cleanup (absolute) failed: {}", e),
+                }
             })
         })?;
         sched.add(job).await?;
