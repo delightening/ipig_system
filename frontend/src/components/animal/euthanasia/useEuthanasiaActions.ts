@@ -17,6 +17,11 @@ interface DecideInput {
   signature: EuthanasiaSignature
 }
 
+interface ExecuteInput {
+  signature: EuthanasiaSignature
+  witnessId: string
+}
+
 /**
  * 一張安樂死單上的五個寫入動作。
  *
@@ -87,8 +92,12 @@ export function useEuthanasiaActions(order: EuthanasiaOrderDetail, onDone: () =>
   })
 
   const execute = useMutation({
-    mutationFn: (signature: EuthanasiaSignature) =>
-      euthanasiaApi.execute(order.id, { ...signature, version: order.version }),
+    mutationFn: ({ signature, witnessId }: ExecuteInput) =>
+      euthanasiaApi.execute(order.id, {
+        ...signature,
+        witness_user_id: witnessId,
+        version: order.version,
+      }),
     onSuccess: () =>
       succeed(
         t('animalActions.euthanasia.execute.doneTitle'),

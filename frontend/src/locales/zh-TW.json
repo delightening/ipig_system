@@ -5700,6 +5700,12 @@
         "approveDescription": "同意後，開單獸醫即可執行安樂死。此操作會留下您的電子簽章。"
       },
       "execute": {
+        "witnessLabel": "另一位在場的執行人員（必填）",
+        "witnessPlaceholder": "請選擇人員",
+        "witnessHint": "執行安樂死至少要兩人在場。只列出獸醫師與可執行安樂死的試驗人員。",
+        "witnessLoadFailed": "名單載入失敗，請關閉後重試",
+        "record": "安樂死已執行：{{date}}，執行者 {{executor}}，在場人員 {{witness}}",
+        "noWitness": "未記錄",
         "action": "執行安樂死",
         "title": "確認執行安樂死",
         "description": "執行後動物狀態會改為已安樂死並移出欄位。此操作無法復原，會留下您的電子簽章。",

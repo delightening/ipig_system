@@ -744,8 +744,8 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
                 // 緊急處置權限
                 "animal.emergency.medication",
                 "animal.emergency.stop",
-                // 安樂死執行權限（需由 PI 或 VET 核准）
-                "animal.euthanasia.execute",
+                // 不含 animal.euthanasia.execute：AD-04-03 §6.4.1 限獸醫師或訓練合格人員
+                //（2026-12-24 使用者裁定；既有授予由 migration 034 收回）
                 // 匯出（含病歷）
                 "animal.export.medical",
                 "animal.export.observation",

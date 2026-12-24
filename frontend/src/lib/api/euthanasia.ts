@@ -29,6 +29,15 @@ export interface EuthanasiaOrder {
   animal_iacuc_no?: string | null
   vet_name?: string | null
   pi_name?: string | null
+  executed_by_name?: string | null
+  /** 執行時在場的第二位合格人員（AD-04-03 §6.4.1） */
+  witness_name?: string | null
+}
+
+/** 後端 `EuthanasiaExecutor`：可執行安樂死的在職人員 */
+export interface EuthanasiaExecutor {
+  id: string
+  display_name: string
 }
 
 /** 後端 `EuthanasiaAppealSummary`：每張單最新一筆暫緩申請 */
@@ -81,7 +90,11 @@ export const euthanasiaApi = {
     appealId: string,
     body: EuthanasiaSignature & { decision: ChairDecision; comment?: string; version: number },
   ) => api.post(`/euthanasia/appeals/${appealId}/decide`, body),
-  execute: (orderId: string, body: EuthanasiaSignature & { version: number }) =>
+  listExecutors: () => api.get<EuthanasiaExecutor[]>('/euthanasia/executors'),
+  execute: (
+    orderId: string,
+    body: EuthanasiaSignature & { witness_user_id: string; version: number },
+  ) =>
     api.post<EuthanasiaOrder>(`/euthanasia/orders/${orderId}/execute`, body),
   withdraw: (orderId: string, body: { reason: string; version: number }) =>
     api.post<EuthanasiaOrder>(`/euthanasia/orders/${orderId}/withdraw`, body),

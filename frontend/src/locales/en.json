@@ -5700,6 +5700,12 @@
         "approveDescription": "Once you approve, the ordering veterinarian may carry out the euthanasia. Your electronic signature will be recorded."
       },
       "execute": {
+        "witnessLabel": "Second person present (required)",
+        "witnessPlaceholder": "Select a person",
+        "witnessHint": "At least two people must be present. Only veterinarians and staff allowed to perform euthanasia are listed.",
+        "witnessLoadFailed": "Could not load the list. Close this and try again.",
+        "record": "Euthanasia performed {{date}} by {{executor}}, with {{witness}} present",
+        "noWitness": "not recorded",
         "action": "Carry out euthanasia",
         "title": "Confirm euthanasia",
         "description": "The animal will be marked as euthanized and removed from its pen. This cannot be undone and your electronic signature will be recorded.",

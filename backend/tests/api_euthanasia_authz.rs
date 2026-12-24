@@ -264,18 +264,67 @@ async fn execute_order_forbidden_without_permission() {
 
 #[tokio::test]
 #[serial]
+async fn execute_order_forbidden_for_intern() {
+    let app = TestApp::spawn().await;
+    let (pi_id, _) = seed_login_user(&app, "pi-exec-intern", "PI").await;
+    let animal_id = seed_protocol_and_animal(&app, pi_id).await;
+    let (vet_id, _) = seed_login_user(&app, "vet-exec-intern", "VET").await;
+    let order_id = seed_order(&app, animal_id, vet_id, pi_id, "approved").await;
+    let (_, intern_email) = seed_login_user(&app, "intern-exec", "INTERN").await;
+    let token = app
+        .login(&intern_email, PASSWORD)
+        .await
+        .expect("intern login");
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/euthanasia/orders/{order_id}/execute"),
+            &serde_json::json!({ "password": PASSWORD, "witness_user_id": vet_id }),
+            &token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 403, "實習生不得執行安樂死");
+}
+
+#[tokio::test]
+#[serial]
 async fn execute_order_vet_succeeds() {
     let app = TestApp::spawn().await;
     let (pi_id, _) = seed_login_user(&app, "pi-exec-owner", "PI").await;
     let animal_id = seed_protocol_and_animal(&app, pi_id).await;
     let (vet_id, vet_email) = seed_login_user(&app, "vet-exec", "VET").await;
     let order_id = seed_order(&app, animal_id, vet_id, pi_id, "approved").await;
+    let (staff_id, _) = seed_login_user(&app, "staff-witness", "EXPERIMENT_STAFF").await;
+    let (intern_id, _) = seed_login_user(&app, "intern-witness", "INTERN").await;
     let token = app.login(&vet_email, PASSWORD).await.expect("vet login");
+    let url = format!("/api/v1/euthanasia/orders/{order_id}/execute");
+
+    let executors: Vec<serde_json::Value> = app
+        .auth_get("/api/v1/euthanasia/executors", &token)
+        .await
+        .json()
+        .await
+        .expect("executors json");
+    let listed = |id: Uuid| executors.iter().any(|e| e["id"] == id.to_string());
+    assert!(listed(vet_id) && listed(staff_id), "獸醫與試驗人員應可選");
+    assert!(!listed(intern_id), "實習生不得列入執行人員");
+
+    for (witness, why) in [
+        (None, "未填在場人員"),
+        (Some(vet_id), "在場人員是執行者本人"),
+        (Some(intern_id), "在場人員是實習生"),
+    ] {
+        let body = serde_json::json!({ "password": PASSWORD, "witness_user_id": witness });
+        let res = app.auth_post(&url, &body, &token).await;
+        assert!(res.status().is_client_error(), "{why}，應被擋下");
+    }
 
     let res = app
         .auth_post(
-            &format!("/api/v1/euthanasia/orders/{order_id}/execute"),
-            &serde_json::json!({ "password": PASSWORD, "handwriting_svg": "<svg/>" }),
+            &url,
+            &serde_json::json!({
+                "password": PASSWORD, "handwriting_svg": "<svg/>", "witness_user_id": staff_id
+            }),
             &token,
         )
         .await;
@@ -293,6 +342,20 @@ async fn execute_order_vet_succeeds() {
             .expect("fetch order after execute");
     assert_eq!(status, "executed", "執行成功後單據狀態應轉 executed");
     assert_eq!(executed_by, Some(vet_id), "執行者應記為該獸醫");
+    let detail: serde_json::Value = app
+        .auth_get(&format!("/api/v1/euthanasia/orders/{order_id}"), &token)
+        .await
+        .json()
+        .await
+        .expect("order json");
+    assert!(detail["executed_by_name"].is_string() && detail["witness_name"].is_string());
+    let witness: Option<Uuid> =
+        sqlx::query_scalar("SELECT witness_user_id FROM euthanasia_orders WHERE id = $1")
+            .bind(order_id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("fetch witness");
+    assert_eq!(witness, Some(staff_id), "應記下第二位在場人員");
 
     let animal_status: String =
         sqlx::query_scalar("SELECT status::text FROM animals WHERE id = $1")
@@ -311,6 +374,7 @@ async fn execute_order_admin_bypasses_without_vet_or_staff_role() {
     let (pi_id, _) = seed_login_user(&app, "pi-exec-owner2", "PI").await;
     let animal_id = seed_protocol_and_animal(&app, pi_id).await;
     let order_id = seed_order(&app, animal_id, admin_id, pi_id, "approved").await;
+    let (staff_id, _) = seed_login_user(&app, "staff-witness2", "EXPERIMENT_STAFF").await;
     let token = app.login_as_admin().await;
     let admin_password = std::env::var("ADMIN_INITIAL_PASSWORD")
         .ok()
@@ -320,7 +384,9 @@ async fn execute_order_admin_bypasses_without_vet_or_staff_role() {
     let res = app
         .auth_post(
             &format!("/api/v1/euthanasia/orders/{order_id}/execute"),
-            &serde_json::json!({ "password": admin_password, "handwriting_svg": "<svg/>" }),
+            &serde_json::json!({
+                "password": admin_password, "handwriting_svg": "<svg/>", "witness_user_id": staff_id
+            }),
             &token,
         )
         .await;

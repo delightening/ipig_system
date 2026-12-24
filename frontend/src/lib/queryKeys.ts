@@ -142,6 +142,7 @@ export const queryKeys = {
     orders: ['euthanasia-orders'] as const,
     byAnimal: (animalId: string) => ['euthanasia-orders', 'animal', animalId] as const,
     todo: ['euthanasia-orders', 'todo'] as const,
+    executors: ['euthanasia-executors'] as const,
   },
 
   // ───── Amendments ─────

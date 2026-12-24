@@ -1,22 +1,25 @@
 import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 
 import { euthanasiaApi, type EuthanasiaOrderDetail } from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
+import { formatDateTime } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth'
 
 import { EuthanasiaOrderCard } from './EuthanasiaOrderCard'
 
-/** 尚未結束的單才需要佔動物頁的版面；結束的單留在稽核紀錄裡。 */
+/** 尚未結束的單顯示完整卡片；已執行的只留一行執行紀錄，撤回的不顯示。 */
 const isOpen = (order: EuthanasiaOrderDetail) =>
   order.status !== 'executed' && order.status !== 'cancelled'
 
 /**
  * 動物詳情頁上的安樂死單區塊。
  *
- * 通知的落點是動物頁，PI、主席、執行者都從這裡進來。沒有進行中的單、或目前
- * 使用者無權看時整塊不顯示。
+ * 通知的落點是動物頁，PI、主席、執行者都從這裡進來。沒有單、或目前使用者
+ * 無權看時整塊不顯示。
  */
 export function EuthanasiaOrdersSection({ animalId }: { animalId: string }) {
+  const { t } = useTranslation()
   const isGuest = useAuthStore((s) => s.isGuest())
   const { data } = useQuery({
     queryKey: queryKeys.euthanasia.byAnimal(animalId),
@@ -26,13 +29,24 @@ export function EuthanasiaOrdersSection({ animalId }: { animalId: string }) {
     refetchInterval: 60_000,
   })
 
-  const openOrders = Array.isArray(data) ? data.filter(isOpen) : []
-  if (openOrders.length === 0) return null
+  const orders = Array.isArray(data) ? data : []
+  const openOrders = orders.filter(isOpen)
+  const executedOrders = orders.filter((order) => order.status === 'executed')
+  if (openOrders.length === 0 && executedOrders.length === 0) return null
 
   return (
     <div className="space-y-3">
       {openOrders.map((order) => (
         <EuthanasiaOrderCard key={order.id} order={order} />
+      ))}
+      {executedOrders.map((order) => (
+        <p key={order.id} className="rounded border px-3 py-2 text-sm text-muted-foreground">
+          {t('animalActions.euthanasia.execute.record', {
+            date: order.executed_at ? formatDateTime(order.executed_at) : '-',
+            executor: order.executed_by_name ?? '-',
+            witness: order.witness_name ?? t('animalActions.euthanasia.execute.noWitness'),
+          })}
+        </p>
       ))}
     </div>
   )

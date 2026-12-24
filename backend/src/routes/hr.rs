@@ -465,6 +465,10 @@ pub fn routes() -> Router<AppState> {
             post(handlers::euthanasia::create_order),
         )
         .route(
+            "/euthanasia/executors",
+            get(handlers::euthanasia::list_executors),
+        )
+        .route(
             "/euthanasia/orders/pending",
             get(handlers::euthanasia::get_pending_orders),
         )
