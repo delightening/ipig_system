@@ -6,7 +6,7 @@
 mod common;
 
 use common::TestApp;
-use serde_json::json;
+use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
@@ -174,4 +174,48 @@ async fn rejection_does_not_require_signature() {
         .await;
     assert!(res.status().is_success(), "駁回實得 {}", res.status());
     assert_eq!(equipment_status(&app, equipment_id).await, "active");
+}
+
+/// 申請人從畫面走的路徑：送出申請 → 為自己的申請簽章 → 清單看得到已簽章。
+#[tokio::test]
+#[serial]
+async fn applicant_can_create_and_sign_own_request() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let (equipment_id, _) = seed_pending_disposal(&app).await;
+
+    let res = app
+        .auth_post(
+            "/api/v1/equipment-disposals",
+            &json!({ "equipment_id": equipment_id, "reason": "老舊" }),
+            &token,
+        )
+        .await;
+    assert!(res.status().is_success(), "建立實得 {}", res.status());
+    let created: Value = TestApp::json(res).await;
+    assert!(created["applicant_signature_id"].is_null(), "{created}");
+    let id = created["id"].as_str().expect("disposal id");
+
+    let res = app
+        .auth_post(
+            &format!("/api/v1/signatures/disposal/{id}/applicant"),
+            &json!({ "password": admin_password(), "handwriting_svg": "<svg/>" }),
+            &token,
+        )
+        .await;
+    assert!(res.status().is_success(), "簽章實得 {}", res.status());
+
+    let res = app
+        .auth_get(
+            &format!("/api/v1/equipment-disposals?equipment_id={equipment_id}"),
+            &token,
+        )
+        .await;
+    assert!(res.status().is_success(), "清單實得 {}", res.status());
+    let list: Value = TestApp::json(res).await;
+    let row = list["data"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["id"] == id))
+        .expect("created disposal in list");
+    assert!(row["applicant_signature_id"].is_string(), "{row}");
 }

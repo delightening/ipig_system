@@ -121,7 +121,8 @@ impl EquipmentService {
                    ins.status, ins.disposal_date, ins.reason, ins.disposal_method,
                    ins.applied_by, u1.display_name AS applicant_name, ins.applied_at,
                    ins.approved_by, NULL::text AS approver_name, ins.approved_at,
-                   ins.rejection_reason, ins.notes, ins.created_at
+                   ins.rejection_reason, ins.applicant_signature_id, ins.approver_signature_id,
+                   ins.notes, ins.created_at
             FROM ins
             INNER JOIN equipment e ON ins.equipment_id = e.id
             INNER JOIN users u1 ON ins.applied_by = u1.id
