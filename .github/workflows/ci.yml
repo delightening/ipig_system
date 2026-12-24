@@ -482,6 +482,9 @@ jobs:
           # 基準解析也要有測試：2026-08-23 的事故不是守門邏輯錯，是「跟誰比」算錯，
           # 而那條路徑當時零覆蓋。案例 4 直接重現「CI 排隊期間 main 前進 + 淺層截斷」。
           bash scripts/ci/test-resolve-diff-base.sh
+          # pub 死碼探針的判定函式（不編譯，秒級）。探針本體在 backend-dead-pub job，
+          # 那個 job 只在後端有變動時才跑；只改探針腳本的 PR 至少要過這一關。
+          python3 scripts/ci/dead-pub-probe.py --self-test
           # 基準解析共用 scripts/ci/resolve-diff-base.sh，理由與事故紀錄見該檔檔頭。
           BASE="$(bash scripts/ci/resolve-diff-base.sh)"
           if [ -z "$BASE" ]; then
@@ -623,6 +626,40 @@ jobs:
         # R26-4 已完成（2026-04-23, PR #188 + #190）：舊版 AuditService::log_activity 已刪除，
         # 不再需要 -A deprecated 容忍標記。新 PR 引入 deprecated 警告會直接 CI 紅燈。
         run: cargo clippy --all-targets -- -D warnings -W clippy::unwrap_used
+
+  # =========================
+  # 🧹 後端：pub 死碼偵測（2026-12 新增）
+  #
+  # rustc 的 dead_code 不管 lib crate 裡的 `pub` 項目，所以沒人呼叫的 `pub fn` 不會有
+  # 任何警告。services/mod.rs 寫的「新死碼進不來，未標註即 clippy 紅燈」只對非 pub 的
+  # 項目成立；2026-12 盤點時因此累積了 90 個沒人用的 pub 項目。
+  #
+  # 作法：把 crate 複製一份、改造成單一 binary、所有 pub 改成 pub(crate)，再讓編譯器
+  # 自己找（細節與限制見 scripts/ci/dead-pub-probe.py 檔頭）。
+  #
+  # 基準檔 backend/dead-pub-baseline.txt 列的是刻意保留的項目。出現基準以外的項目會紅；
+  # 基準裡的項目被接上或刪掉後沒有同步拿掉也會紅，所以基準只會變短。
+  #
+  # DEAD_PUB_TARGET_DIR 指向 backend/target：探針在暫存目錄編譯，但相依套件的編譯結果
+  # 與路徑無關，接上 setup-rust 還原的快取之後只需要重編本專案這一個 crate。
+  # =========================
+  backend-dead-pub:
+    name: "🧹 Backend: pub 死碼偵測"
+    runs-on: ubuntu-latest
+    needs: [changes]
+    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key-suffix: dead-pub
+
+      - name: pub 死碼探針
+        env:
+          DEAD_PUB_TARGET_DIR: ${{ github.workspace }}/backend/target
+        run: python3 scripts/ci/dead-pub-probe.py
 
   # =========================
   # 📊 後端：cargo-llvm-cov 行覆蓋率量測（R82-4 分組並行；2026-07-22 CI 加速方案 C
