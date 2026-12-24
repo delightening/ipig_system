@@ -1,22 +1,32 @@
 // 年度計畫（annual plans）與執行摘要
 
 use rand::RngExt;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     models::{
         AnnualPlanExecutionRow, AnnualPlanExecutionSummary, AnnualPlanQuery,
         AnnualPlanWithEquipment, CalibrationCycle, CreateAnnualPlanRequest, Equipment,
         ExecutionSummaryQuery, GenerateAnnualPlanRequest, MonthExecutionDetail,
         MonthExecutionStatus, UpdateAnnualPlanRequest,
     },
+    services::audit::AuditEntity,
     Result,
 };
 
-use super::{check_view_permission, EquipmentService};
+use super::{check_view_permission, lock_equipment, log_equipment_tx, EquipmentService};
+
+fn check_plan_permission(current_user: &CurrentUser) -> Result<()> {
+    if !current_user.has_permission("equipment.plan.manage")
+        && !current_user.has_permission("equipment.manage")
+    {
+        return Err(AppError::Forbidden("無權管理年度計畫".into()));
+    }
+    Ok(())
+}
 
 impl EquipmentService {
     // ========== Annual Plan (年度計畫) ==========
@@ -57,19 +67,19 @@ impl EquipmentService {
     pub async fn generate_annual_plan(
         pool: &PgPool,
         payload: &GenerateAnnualPlanRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<Vec<AnnualPlanWithEquipment>> {
-        if !current_user.has_permission("equipment.plan.manage")
-            && !current_user.has_permission("equipment.manage")
-        {
-            return Err(AppError::Forbidden("無權管理年度計畫".into()));
-        }
+        let current_user = actor.require_user()?;
+        check_plan_permission(current_user)?;
 
-        // 取得所有啟用的設備（有設定週期的）
+        let mut tx = pool.begin().await?;
+
+        // 取得所有啟用的設備（有設定週期的）。鎖定並固定順序：與單筆新增計畫序列化，
+        // 也避免兩人同時產生時互相等待。
         let equipment_list = sqlx::query_as::<_, Equipment>(
-            "SELECT * FROM equipment WHERE status = 'active' AND (calibration_cycle IS NOT NULL OR inspection_cycle IS NOT NULL)",
+            "SELECT * FROM equipment WHERE status = 'active' AND (calibration_cycle IS NOT NULL OR inspection_cycle IS NOT NULL) ORDER BY id FOR UPDATE",
         )
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?;
 
         // 查詢各設備最後一次校正月份，用於智慧月份推算
@@ -93,7 +103,7 @@ impl EquipmentService {
                 "#,
             )
             .bind(&eq_ids)
-            .fetch_all(pool)
+            .fetch_all(&mut *tx)
             .await?
         };
 
@@ -136,8 +146,18 @@ impl EquipmentService {
         };
 
         for (eq_id, cal_type, cycle, months) in &plans {
-            insert_annual_plan(pool, payload.year, *eq_id, cal_type, cycle, months).await?;
+            upsert_annual_plan(
+                &mut tx,
+                actor,
+                payload.year,
+                *eq_id,
+                cal_type,
+                cycle,
+                months,
+            )
+            .await?;
         }
+        tx.commit().await?;
 
         // 回傳產生的計畫
         let query = AnnualPlanQuery {
@@ -151,13 +171,9 @@ impl EquipmentService {
     pub async fn create_annual_plan(
         pool: &PgPool,
         payload: &CreateAnnualPlanRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<AnnualPlanWithEquipment> {
-        if !current_user.has_permission("equipment.plan.manage")
-            && !current_user.has_permission("equipment.manage")
-        {
-            return Err(AppError::Forbidden("無權管理年度計畫".into()));
-        }
+        check_plan_permission(actor.require_user()?)?;
 
         let months = [
             payload.month_1,
@@ -173,8 +189,11 @@ impl EquipmentService {
             payload.month_11,
             payload.month_12,
         ];
-        insert_annual_plan(
-            pool,
+        let mut tx = pool.begin().await?;
+        lock_equipment(&mut tx, payload.equipment_id).await?;
+        let plan = upsert_annual_plan(
+            &mut tx,
+            actor,
             payload.year,
             payload.equipment_id,
             &payload.calibration_type,
@@ -182,26 +201,7 @@ impl EquipmentService {
             &months,
         )
         .await?;
-
-        let plan = sqlx::query_as::<_, AnnualPlanWithEquipment>(
-            r#"
-            SELECT ap.id, ap.year, ap.equipment_id, e.name AS equipment_name,
-                   e.serial_number AS equipment_serial_number,
-                   ap.calibration_type, ap.cycle,
-                   ap.month_1, ap.month_2, ap.month_3, ap.month_4,
-                   ap.month_5, ap.month_6, ap.month_7, ap.month_8,
-                   ap.month_9, ap.month_10, ap.month_11, ap.month_12,
-                   ap.generated_at
-            FROM equipment_annual_plans ap
-            INNER JOIN equipment e ON ap.equipment_id = e.id
-            WHERE ap.year = $1 AND ap.equipment_id = $2 AND ap.calibration_type = $3
-            "#,
-        )
-        .bind(payload.year)
-        .bind(payload.equipment_id)
-        .bind(&payload.calibration_type)
-        .fetch_one(pool)
-        .await?;
+        tx.commit().await?;
 
         Ok(plan)
     }
@@ -210,13 +210,12 @@ impl EquipmentService {
         pool: &PgPool,
         id: Uuid,
         payload: &UpdateAnnualPlanRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<AnnualPlanWithEquipment> {
-        if !current_user.has_permission("equipment.plan.manage")
-            && !current_user.has_permission("equipment.manage")
-        {
-            return Err(AppError::Forbidden("無權管理年度計畫".into()));
-        }
+        check_plan_permission(actor.require_user()?)?;
+
+        let mut tx = pool.begin().await?;
+        let before = lock_annual_plan(&mut tx, id).await?;
 
         sqlx::query(
             r#"
@@ -245,49 +244,34 @@ impl EquipmentService {
         .bind(payload.month_10)
         .bind(payload.month_11)
         .bind(payload.month_12)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
 
-        let plan = sqlx::query_as::<_, AnnualPlanWithEquipment>(
-            r#"
-            SELECT ap.id, ap.year, ap.equipment_id, e.name AS equipment_name,
-                   e.serial_number AS equipment_serial_number,
-                   ap.calibration_type, ap.cycle,
-                   ap.month_1, ap.month_2, ap.month_3, ap.month_4,
-                   ap.month_5, ap.month_6, ap.month_7, ap.month_8,
-                   ap.month_9, ap.month_10, ap.month_11, ap.month_12,
-                   ap.generated_at
-            FROM equipment_annual_plans ap
-            INNER JOIN equipment e ON ap.equipment_id = e.id
-            WHERE ap.id = $1
-            "#,
+        let after = lock_annual_plan(&mut tx, id).await?;
+        log_annual_plan(
+            &mut tx,
+            actor,
+            "ANNUAL_PLAN_UPDATE",
+            Some(&before),
+            Some(&after),
         )
-        .bind(id)
-        .fetch_one(pool)
         .await?;
+        tx.commit().await?;
 
-        Ok(plan)
+        Ok(after)
     }
 
-    pub async fn delete_annual_plan(
-        pool: &PgPool,
-        id: Uuid,
-        current_user: &CurrentUser,
-    ) -> Result<()> {
-        if !current_user.has_permission("equipment.plan.manage")
-            && !current_user.has_permission("equipment.manage")
-        {
-            return Err(AppError::Forbidden("無權管理年度計畫".into()));
-        }
+    pub async fn delete_annual_plan(pool: &PgPool, id: Uuid, actor: &ActorContext) -> Result<()> {
+        check_plan_permission(actor.require_user()?)?;
 
-        let result = sqlx::query("DELETE FROM equipment_annual_plans WHERE id = $1")
+        let mut tx = pool.begin().await?;
+        let before = lock_annual_plan(&mut tx, id).await?;
+        sqlx::query("DELETE FROM equipment_annual_plans WHERE id = $1")
             .bind(id)
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
-
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound("年度計畫項目不存在".into()));
-        }
+        log_annual_plan(&mut tx, actor, "ANNUAL_PLAN_DELETE", Some(&before), None).await?;
+        tx.commit().await?;
 
         Ok(())
     }
@@ -542,15 +526,78 @@ fn pick_random_months(cycle: &CalibrationCycle, rng: &mut impl RngExt) -> [bool;
     months
 }
 
-async fn insert_annual_plan(
-    pool: &PgPool,
+/// 鎖定並讀取一筆年度計畫項目；更新前後各讀一次，供操作紀錄比對。
+async fn lock_annual_plan(conn: &mut PgConnection, id: Uuid) -> Result<AnnualPlanWithEquipment> {
+    sqlx::query_as::<_, AnnualPlanWithEquipment>(
+        r#"
+        SELECT ap.id, ap.year, ap.equipment_id, e.name AS equipment_name,
+               e.serial_number AS equipment_serial_number,
+               ap.calibration_type, ap.cycle,
+               ap.month_1, ap.month_2, ap.month_3, ap.month_4,
+               ap.month_5, ap.month_6, ap.month_7, ap.month_8,
+               ap.month_9, ap.month_10, ap.month_11, ap.month_12,
+               ap.generated_at
+        FROM equipment_annual_plans ap
+        INNER JOIN equipment e ON ap.equipment_id = e.id
+        WHERE ap.id = $1
+        FOR UPDATE OF ap
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound("年度計畫項目不存在".into()))
+}
+
+async fn log_annual_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    event_type: &'static str,
+    before: Option<&AnnualPlanWithEquipment>,
+    after: Option<&AnnualPlanWithEquipment>,
+) -> Result<()> {
+    let Some(plan) = after.or(before) else {
+        return Ok(());
+    };
+    let display = format!("{} {} 年度計畫", plan.equipment_name, plan.year);
+    log_equipment_tx(
+        tx,
+        actor,
+        event_type,
+        AuditEntity::new("equipment_annual_plan", plan.id, &display),
+        before,
+        after,
+    )
+    .await
+}
+
+/// 新增年度計畫項目；同年度、同設備、同類型已有項目時改為覆蓋，並記錄覆蓋前的內容。
+///
+/// 呼叫端須先鎖定設備列，否則兩人同時新增同一項目時，後者會被記成「新增」。
+async fn upsert_annual_plan(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
     year: i32,
     equipment_id: Uuid,
     calibration_type: &crate::models::CalibrationType,
     cycle: &CalibrationCycle,
     months: &[bool; 12],
-) -> Result<()> {
-    sqlx::query(
+) -> Result<AnnualPlanWithEquipment> {
+    let existing_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM equipment_annual_plans \
+         WHERE year = $1 AND equipment_id = $2 AND calibration_type = $3",
+    )
+    .bind(year)
+    .bind(equipment_id)
+    .bind(calibration_type)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let before = match existing_id {
+        Some(id) => Some(lock_annual_plan(tx, id).await?),
+        None => None,
+    };
+
+    let id: Uuid = sqlx::query_scalar(
         r#"
         INSERT INTO equipment_annual_plans
             (year, equipment_id, calibration_type, cycle,
@@ -567,6 +614,7 @@ async fn insert_annual_plan(
             month_9 = EXCLUDED.month_9, month_10 = EXCLUDED.month_10,
             month_11 = EXCLUDED.month_11, month_12 = EXCLUDED.month_12,
             generated_at = NOW(), updated_at = NOW()
+        RETURNING id
         "#,
     )
     .bind(year)
@@ -585,8 +633,15 @@ async fn insert_annual_plan(
     .bind(months[9])
     .bind(months[10])
     .bind(months[11])
-    .execute(pool)
+    .fetch_one(&mut **tx)
     .await?;
 
-    Ok(())
+    let after = lock_annual_plan(tx, id).await?;
+    let event_type = if before.is_some() {
+        "ANNUAL_PLAN_UPDATE"
+    } else {
+        "ANNUAL_PLAN_CREATE"
+    };
+    log_annual_plan(tx, actor, event_type, before.as_ref(), Some(&after)).await?;
+    Ok(after)
 }

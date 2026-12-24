@@ -6,16 +6,21 @@ use validator::Validate;
 
 use crate::{
     error::AppError,
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     models::{
         CreateEquipmentRequest, CreateEquipmentSupplierRequest, Equipment, EquipmentHistoryQuery,
         EquipmentQuery, EquipmentStatusLog, EquipmentSupplierWithPartner, EquipmentTimelineEntry,
         PaginatedResponse, TimelineRow, UpdateEquipmentRequest,
     },
-    repositories, Result,
+    repositories,
+    services::audit::AuditEntity,
+    Result,
 };
 
-use super::{check_manage_permission, check_view_permission, EquipmentService};
+use super::{
+    check_manage_permission, check_view_permission, lock_equipment, log_equipment_tx,
+    EquipmentService,
+};
 
 impl EquipmentService {
     // ========== Equipment CRUD ==========
@@ -80,11 +85,12 @@ impl EquipmentService {
     pub async fn create_equipment(
         pool: &PgPool,
         payload: &CreateEquipmentRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<Equipment> {
-        check_manage_permission(current_user)?;
+        check_manage_permission(actor.require_user()?)?;
         payload.validate()?;
 
+        let mut tx = pool.begin().await?;
         let record = sqlx::query_as::<_, Equipment>(
             r#"
             INSERT INTO equipment
@@ -106,8 +112,19 @@ impl EquipmentService {
         .bind(&payload.calibration_type)
         .bind(&payload.calibration_cycle)
         .bind(&payload.inspection_cycle)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+
+        log_equipment_tx(
+            &mut tx,
+            actor,
+            "EQUIPMENT_CREATE",
+            AuditEntity::new("equipment", record.id, &record.name),
+            None,
+            Some(&record),
+        )
+        .await?;
+        tx.commit().await?;
 
         Ok(record)
     }
@@ -116,14 +133,13 @@ impl EquipmentService {
         pool: &PgPool,
         id: Uuid,
         payload: &UpdateEquipmentRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<Equipment> {
-        check_manage_permission(current_user)?;
+        check_manage_permission(actor.require_user()?)?;
         payload.validate()?;
 
-        let existing = repositories::equipment::find_equipment_by_id(pool, id)
-            .await?
-            .ok_or_else(|| AppError::NotFound("設備不存在".into()))?;
+        let mut tx = pool.begin().await?;
+        let existing = lock_equipment(&mut tx, id).await?;
 
         let name = payload.name.as_deref().unwrap_or(&existing.name);
         let model = payload.model.as_ref().or(existing.model.as_ref()).cloned();
@@ -185,26 +201,21 @@ impl EquipmentService {
         .bind(cal_type)
         .bind(cal_cycle)
         .bind(insp_cycle)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
 
-        Ok(record)
-    }
+        log_equipment_tx(
+            &mut tx,
+            actor,
+            "EQUIPMENT_UPDATE",
+            AuditEntity::new("equipment", id, &record.name),
+            Some(&existing),
+            Some(&record),
+        )
+        .await?;
+        tx.commit().await?;
 
-    pub async fn delete_equipment(
-        pool: &PgPool,
-        id: Uuid,
-        current_user: &CurrentUser,
-    ) -> Result<()> {
-        check_manage_permission(current_user)?;
-        let result = sqlx::query("DELETE FROM equipment WHERE id = $1")
-            .bind(id)
-            .execute(pool)
-            .await?;
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound("設備不存在".into()));
-        }
-        Ok(())
+        Ok(record)
     }
 
     // ========== Equipment Suppliers ==========
@@ -256,11 +267,13 @@ impl EquipmentService {
         pool: &PgPool,
         equipment_id: Uuid,
         payload: &CreateEquipmentSupplierRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<EquipmentSupplierWithPartner> {
-        check_manage_permission(current_user)?;
+        check_manage_permission(actor.require_user()?)?;
         payload.validate()?;
 
+        let mut tx = pool.begin().await?;
+        let equipment = lock_equipment(&mut tx, equipment_id).await?;
         let record = sqlx::query_as::<_, EquipmentSupplierWithPartner>(
             r#"
             WITH ins AS (
@@ -283,8 +296,20 @@ impl EquipmentService {
         .bind(&payload.contact_phone)
         .bind(&payload.contact_email)
         .bind(&payload.notes)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+
+        // 掛在設備底下，查該設備的操作紀錄就看得到廠商異動。
+        log_equipment_tx(
+            &mut tx,
+            actor,
+            "EQUIPMENT_SUPPLIER_ADD",
+            AuditEntity::new("equipment", equipment.id, &equipment.name),
+            None,
+            Some(&record),
+        )
+        .await?;
+        tx.commit().await?;
 
         Ok(record)
     }
@@ -292,16 +317,41 @@ impl EquipmentService {
     pub async fn remove_equipment_supplier(
         pool: &PgPool,
         id: Uuid,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<()> {
-        check_manage_permission(current_user)?;
-        let result = sqlx::query("DELETE FROM equipment_suppliers WHERE id = $1")
-            .bind(id)
-            .execute(pool)
-            .await?;
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound("廠商關聯不存在".into()));
-        }
+        check_manage_permission(actor.require_user()?)?;
+        let mut tx = pool.begin().await?;
+        let removed = sqlx::query_as::<_, EquipmentSupplierWithPartner>(
+            r#"
+            WITH del AS (
+                DELETE FROM equipment_suppliers WHERE id = $1
+                RETURNING *
+            )
+            SELECT del.id, del.equipment_id, del.partner_id, p.name AS partner_name,
+                   del.contact_person, del.contact_phone, del.contact_email, del.notes,
+                   p.phone AS partner_phone, p.phone_ext AS partner_phone_ext,
+                   p.email AS partner_email, p.address AS partner_address,
+                   del.created_at
+            FROM del
+            INNER JOIN partners p ON del.partner_id = p.id
+            "#,
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("廠商關聯不存在".into()))?;
+        let equipment = lock_equipment(&mut tx, removed.equipment_id).await?;
+        log_equipment_tx(
+            &mut tx,
+            actor,
+            "EQUIPMENT_SUPPLIER_REMOVE",
+            AuditEntity::new("equipment", equipment.id, &equipment.name),
+            Some(&removed),
+            None,
+        )
+        .await?;
+        tx.commit().await?;
+
         Ok(())
     }
 

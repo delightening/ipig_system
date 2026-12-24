@@ -289,6 +289,9 @@ pub struct UpdateCalibrationRequest {
 
 // ========== Equipment Suppliers (設備-廠商關聯) ==========
 
+// 廠商聯絡資料是公司往來資訊，操作紀錄保留原值
+impl crate::models::audit_diff::AuditRedact for EquipmentSupplierWithPartner {}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct EquipmentSupplierWithPartner {
     pub id: Uuid,
@@ -592,6 +595,8 @@ pub struct ApproveIdleRequestRequest {
 }
 
 // ========== Annual Plan (年度維護校正計畫表) ==========
+
+impl crate::models::audit_diff::AuditRedact for AnnualPlanWithEquipment {}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct AnnualPlanWithEquipment {

@@ -51,7 +51,9 @@ pub async fn create_equipment(
     Extension(current_user): Extension<CurrentUser>,
     Json(payload): Json<CreateEquipmentRequest>,
 ) -> Result<(StatusCode, Json<Equipment>)> {
-    let record = EquipmentService::create_equipment(&state.db, &payload, &current_user).await?;
+    let record =
+        EquipmentService::create_equipment(&state.db, &payload, &ActorContext::User(current_user))
+            .await?;
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -61,17 +63,14 @@ pub async fn update_equipment(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateEquipmentRequest>,
 ) -> Result<Json<Equipment>> {
-    let record = EquipmentService::update_equipment(&state.db, id, &payload, &current_user).await?;
+    let record = EquipmentService::update_equipment(
+        &state.db,
+        id,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok(Json(record))
-}
-
-pub async fn delete_equipment(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-) -> Result<StatusCode> {
-    EquipmentService::delete_equipment(&state.db, id, &current_user).await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 // ========== Equipment Suppliers ==========
@@ -101,9 +100,13 @@ pub async fn add_equipment_supplier(
     Path(equipment_id): Path<Uuid>,
     Json(payload): Json<CreateEquipmentSupplierRequest>,
 ) -> Result<(StatusCode, Json<EquipmentSupplierWithPartner>)> {
-    let record =
-        EquipmentService::add_equipment_supplier(&state.db, equipment_id, &payload, &current_user)
-            .await?;
+    let record = EquipmentService::add_equipment_supplier(
+        &state.db,
+        equipment_id,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -112,7 +115,8 @@ pub async fn remove_equipment_supplier(
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    EquipmentService::remove_equipment_supplier(&state.db, id, &current_user).await?;
+    EquipmentService::remove_equipment_supplier(&state.db, id, &ActorContext::User(current_user))
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -363,7 +367,12 @@ pub async fn generate_annual_plan(
     Extension(current_user): Extension<CurrentUser>,
     Json(payload): Json<GenerateAnnualPlanRequest>,
 ) -> Result<Json<Vec<AnnualPlanWithEquipment>>> {
-    let result = EquipmentService::generate_annual_plan(&state.db, &payload, &current_user).await?;
+    let result = EquipmentService::generate_annual_plan(
+        &state.db,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok(Json(result))
 }
 
@@ -372,7 +381,12 @@ pub async fn create_annual_plan(
     Extension(current_user): Extension<CurrentUser>,
     Json(payload): Json<CreateAnnualPlanRequest>,
 ) -> Result<(StatusCode, Json<AnnualPlanWithEquipment>)> {
-    let plan = EquipmentService::create_annual_plan(&state.db, &payload, &current_user).await?;
+    let plan = EquipmentService::create_annual_plan(
+        &state.db,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(plan)))
 }
 
@@ -382,7 +396,13 @@ pub async fn update_annual_plan(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateAnnualPlanRequest>,
 ) -> Result<Json<AnnualPlanWithEquipment>> {
-    let plan = EquipmentService::update_annual_plan(&state.db, id, &payload, &current_user).await?;
+    let plan = EquipmentService::update_annual_plan(
+        &state.db,
+        id,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok(Json(plan))
 }
 
@@ -391,7 +411,7 @@ pub async fn delete_annual_plan(
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    EquipmentService::delete_annual_plan(&state.db, id, &current_user).await?;
+    EquipmentService::delete_annual_plan(&state.db, id, &ActorContext::User(current_user)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

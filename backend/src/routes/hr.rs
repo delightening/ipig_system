@@ -160,17 +160,16 @@ pub fn routes() -> Router<AppState> {
             post(handlers::delete_training_record),
         )
         // Equipment & Calibrations (GLP 合規)
+        // 設備沒有刪除端點：外鍵是 ON DELETE CASCADE，刪除會連同校正、維修、報廢與狀態歷程
+        // 一起消失。不再使用的設備走閒置（停用）或報廢申請。
         .route(
             "/equipment",
             get(handlers::list_equipment).post(handlers::create_equipment),
         )
         .route(
             "/equipment/{id}",
-            get(handlers::get_equipment)
-                .put(handlers::update_equipment)
-                .delete(handlers::delete_equipment),
+            get(handlers::get_equipment).put(handlers::update_equipment),
         )
-        .route("/equipment/{id}/delete", post(handlers::delete_equipment))
         // Equipment Suppliers
         .route(
             "/equipment-suppliers/summary",
