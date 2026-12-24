@@ -60,16 +60,23 @@ docker compose exec db-backup /usr/local/bin/pg_restore.sh /backups/ipig_YYYYMMD
 ./scripts/backup/pg_restore.sh /path/to/ipig_YYYYMMDD_HHMMSS.sql.gz
 ```
 
-環境變數：`DB_HOST`、`DB_USER`、`DB_NAME`、`DB_PASSWORD`（同備份腳本）
+環境變數：`DB_HOST`、`DB_USER`、`DB_NAME`、`POSTGRES_PASSWORD_FILE` 或 `DB_PASSWORD`（同備份腳本）
+
+- 加密備份（`.sql.gz.gpg`）須在已匯入 GPG 私鑰的環境執行。備份容器只有公鑰，無法解密。
+- 還原在單一交易內執行。任何一步失敗就全部回滾並以非零結束，資料庫維持原狀。
+- 還原會先清空目標資料庫的 `public` schema，執行前請停止 api 與 outbox-worker。
+- 不還原資料表權限，Grafana 唯讀帳號（`grafana_readonly`）的授權需重新設定。
 
 ### 手動還原
 
-```bash
-# 方法一：從容器 volume（custom format 需用 pg_restore）
-gunzip -c /backups/ipig_YYYYMMDD_HHMMSS.sql.gz | docker compose exec -T db pg_restore -U postgres -d ipig_db --clean --if-exists --no-owner -
+還原到新建的空資料庫，確認無誤後再對調名稱。不要對既有資料庫使用 `pg_restore --clean`：本系統有分割表，刪除繼承來的約束時必定出錯。
 
-# 方法二：從主機檔案
-gunzip -c backup.sql.gz | docker compose exec -T db pg_restore -U postgres -d ipig_db --clean --if-exists --no-owner -
+```bash
+# 備份檔解密、解壓後得到 dump（custom format）
+docker cp dump ipig-db:/tmp/dump
+docker compose exec db createdb -U postgres ipig_restore
+docker compose exec db pg_restore -U postgres --exit-on-error --no-owner -d ipig_restore /tmp/dump
+docker compose exec db rm /tmp/dump
 ```
 
 ## 異地備份（rsync 到 NAS）
