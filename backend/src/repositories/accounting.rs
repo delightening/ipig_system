@@ -364,22 +364,57 @@ pub async fn insert_ar_receipt(
     Ok(())
 }
 
-/// 查詢品項加權平均成本
+/// 各品項的平均成本：依進貨數量加權，以 `base_uom` 計，全公司一個值。
+///
+/// 總帳、庫存快照與各報表都必須引用這一份，否則同一品項會在不同畫面算出不同成本。
+///
+/// - 只計有單價的入向流水；調撥不帶單價，因此不影響結果。
+/// - 沖銷單的入向是「領用被退回」，不是進貨，不計。
+/// - 沖銷單的出向是「進貨被取消」，要扣回，否則打錯單價的入庫沖銷後仍會留在平均裡。
+pub const PRODUCT_AVG_COST_SQL: &str = r#"
+    SELECT product_id, SUM(qty * unit_cost) / NULLIF(SUM(qty), 0) AS avg_cost
+    FROM (
+        SELECT
+            l.product_id,
+            l.unit_cost,
+            CASE
+                WHEN l.direction IN ('in', 'transfer_in', 'adjust_in') THEN l.qty_base
+                ELSE -l.qty_base
+            END AS qty
+        FROM stock_ledger l
+        INNER JOIN documents ld ON ld.id = l.doc_id
+        WHERE l.unit_cost IS NOT NULL
+          AND (l.direction IN ('in', 'transfer_in', 'adjust_in')) = (ld.reverses_doc_id IS NULL)
+    ) purchases
+    GROUP BY product_id
+"#;
+
+/// 查詢單一品項的加權平均成本（每 `base_uom`）。沒有任何計價進貨時為 `None`。
 pub async fn find_avg_cost_by_product(
     tx: &mut Transaction<'_, Postgres>,
     product_id: Uuid,
 ) -> Result<Option<Decimal>> {
-    let avg_cost: Option<Decimal> = sqlx::query_scalar(
+    let sql = format!("SELECT avg_cost FROM ({PRODUCT_AVG_COST_SQL}) c WHERE product_id = $1");
+    let avg_cost: Option<Option<Decimal>> = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(product_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(avg_cost.flatten())
+}
+
+/// 單據實際出庫的成本合計，取自核准時寫入庫存流水的數量與單位成本。
+pub async fn sum_issued_cost(tx: &mut Transaction<'_, Postgres>, doc_id: Uuid) -> Result<Decimal> {
+    let total: Decimal = sqlx::query_scalar(
         r#"
-        SELECT AVG(unit_cost) FILTER (WHERE unit_cost IS NOT NULL)
+        SELECT COALESCE(SUM(ROUND(qty_base * unit_cost, 4)), 0)
         FROM stock_ledger
-        WHERE product_id = $1 AND direction IN ('in', 'transfer_in', 'adjust_in')
+        WHERE doc_id = $1 AND direction = 'out'
         "#,
     )
-    .bind(product_id)
+    .bind(doc_id)
     .fetch_one(&mut **tx)
     .await?;
-    Ok(avg_cost)
+    Ok(total)
 }
 
 /// 損益表查詢（指定日期範圍內的收入與費用明細）
