@@ -185,7 +185,7 @@ mod glp_compliance;
 mod invitation;
 pub use glp_compliance::GlpComplianceService;
 mod data_export;
-mod data_import;
+pub(crate) mod data_import;
 pub mod legacy_import;
 mod schema_mapping;
 pub use data_export::{export_full_database, get_schema_version, ExportFormat, ExportParams};

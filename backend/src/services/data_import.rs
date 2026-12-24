@@ -496,7 +496,7 @@ async fn import_from_zip(
     Ok(result)
 }
 
-fn parse_ndjson(bytes: &[u8]) -> Result<Vec<serde_json::Value>> {
+pub(crate) fn parse_ndjson(bytes: &[u8]) -> Result<Vec<serde_json::Value>> {
     let s = std::str::from_utf8(bytes)
         .map_err(|e| AppError::Validation(format!("NDJSON UTF-8: {}", e)))?;
     let mut out = Vec::new();
