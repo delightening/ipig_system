@@ -78,6 +78,8 @@ export interface Animal {
     experiment_date?: string
     experiment_assigned_by?: string
     experiment_assigned_by_name?: string
+    /** 隔離結束日（YYYY-MM-DD），當天起可分配到計畫。單隻查詢才有值。 */
+    quarantine_until?: string | null
     remark?: string
     deletion_reason?: string
     vet_last_viewed_at?: string

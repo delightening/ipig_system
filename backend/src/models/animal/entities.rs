@@ -69,6 +69,8 @@ pub struct Animal {
     pub reserved_protocol_id: Option<Uuid>, // 預約給已核准計畫
     #[sqlx(default)]
     pub reserved_planned_experiment_id: Option<Uuid>, // 預約給規劃中試驗
+    #[sqlx(default)]
+    pub quarantine_until: Option<NaiveDate>, // 隔離結束日，當天起可分配（單隻查詢時填入）
 }
 
 // R26-9 方針：remark / deletion_reason 為自由文字，GLP 需完整軌跡；空 allowlist。

@@ -183,6 +183,7 @@ use utoipa::OpenApi;
         crate::handlers::update_animal,
         crate::handlers::delete_animal,
         crate::handlers::batch_assign_animals,
+        crate::handlers::set_animal_quarantine_end,
         crate::handlers::batch_create_animals,
         crate::handlers::mark_animal_vet_read,
         crate::handlers::get_animal_events,
@@ -456,6 +457,8 @@ use utoipa::OpenApi;
             crate::handlers::AnimalEvent,
             crate::services::BackfillIacucEventDateRequest,
             crate::services::BackfillIacucEventDateResponse,
+            crate::services::SetQuarantineEndRequest,
+            crate::services::QuarantineEndResponse,
             crate::services::IacucEventBackfill,
             // 動物子模組
             crate::models::AnimalObservation,

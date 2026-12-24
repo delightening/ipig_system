@@ -5479,6 +5479,17 @@
       "unreserve": "Cancel Reservation",
       "viewAnimalDetails": "View Animal Details"
     },
+    "quarantine": {
+      "active": "In quarantine, assignable from {{date}}",
+      "adjust": "Adjust",
+      "description": "Defaults to 14 days after entry. A veterinarian can move it earlier or later; the reason is recorded.",
+      "dialogTitle": "Adjust quarantine end date (ear tag {{earTag}})",
+      "done": "Ended on {{date}}",
+      "endDate": "Quarantine end date (assignable from this day)",
+      "label": "Quarantine",
+      "reason": "Reason",
+      "updated": "Quarantine end date updated"
+    },
     "shared": {
       "addFailed": "Failed to add",
       "ageMonths": "Age (Months)",
@@ -9459,6 +9470,7 @@
         "animalDelete": "Delete Animal",
         "animalBatchAssign": "Batch Assign",
         "animalBatchCreate": "Batch Add Animals",
+        "animalQuarantineEndSet": "Adjust Quarantine End Date",
         "observationCreate": "Create Observation",
         "observationUpdate": "Update Observation",
         "observationDelete": "Delete Observation",

@@ -79,6 +79,7 @@ pub use animal::iacuc_event_date::{
     BackfillIacucEventDateRequest, BackfillIacucEventDateResponse, IacucEventBackfill,
 };
 pub use animal::pen_alignment;
+pub use animal::quarantine::{QuarantineEndResponse, SetQuarantineEndRequest};
 pub use animal::sacrifice_backfill;
 pub use animal::vet_advice::{
     AnimalVetAdvice, UpsertVetAdviceRequest, VetAdviceRecord, VetAdviceRecordService,

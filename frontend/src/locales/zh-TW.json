@@ -5479,6 +5479,17 @@
       "unreserve": "解除預約",
       "viewAnimalDetails": "查看動物詳情"
     },
+    "quarantine": {
+      "active": "隔離中，{{date}} 起可分配",
+      "adjust": "調整",
+      "description": "預設為進場後 14 天。獸醫師可提前或延後，調整原因會留下紀錄。",
+      "dialogTitle": "調整隔離結束日（耳號 {{earTag}}）",
+      "done": "已於 {{date}} 結束",
+      "endDate": "隔離結束日（當天起可分配）",
+      "label": "隔離期",
+      "reason": "調整原因",
+      "updated": "隔離結束日已更新"
+    },
     "shared": {
       "addFailed": "新增失敗",
       "ageMonths": "月齡",
@@ -9459,6 +9470,7 @@
         "animalDelete": "刪除動物",
         "animalBatchAssign": "批次分配",
         "animalBatchCreate": "批次新增動物",
+        "animalQuarantineEndSet": "調整隔離結束日",
         "observationCreate": "建立觀察",
         "observationUpdate": "更新觀察",
         "observationDelete": "刪除觀察",

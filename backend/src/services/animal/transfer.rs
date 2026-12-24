@@ -563,6 +563,12 @@ impl AnimalTransferService {
         if before.transfer_type.as_str() == "external" {
             Self::apply_external_completion_tx(&mut tx, before.animal_id, &to_iacuc).await?;
         } else {
+            super::AnimalService::ensure_quarantine_done(
+                &mut tx,
+                &[before.animal_id],
+                crate::time::today_taiwan_naive(),
+            )
+            .await?;
             Self::apply_internal_completion_tx(&mut tx, before.animal_id, &to_iacuc).await?;
         }
 
