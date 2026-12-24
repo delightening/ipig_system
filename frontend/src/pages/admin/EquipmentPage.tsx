@@ -219,12 +219,6 @@ export function EquipmentPage() {
     dialogs.open('equipEdit')
   }
 
-  const handleDeleteEquip = (id: string, name: string) => {
-    if (window.confirm(t('adminOps.equipment.confirm.deleteEquipment', { name }))) {
-      mutations.deleteEquipMutation.mutate(id)
-    }
-  }
-
   const handleAddCalib = () => {
     setCalibForm({
       equipment_id: calibEquipmentFilter || (equipmentList[0]?.id ?? ''),
@@ -377,7 +371,6 @@ export function EquipmentPage() {
             }}
             actions={{
               onEdit: handleEditEquip,
-              onDelete: handleDeleteEquip,
               onRequestIdle: canManage ? handleRequestIdle : undefined,
             }}
           />

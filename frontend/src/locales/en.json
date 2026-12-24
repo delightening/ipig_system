@@ -3039,7 +3039,7 @@
       "statusFilterLabel": "Filter by status",
       "emptyTitle": "No equipment yet",
       "overdue": "Overdue",
-      "requestIdle": "Request idle",
+      "requestIdle": "Request idle (deactivate)",
       "requestRestore": "Request restore",
       "requestRestoreTitle": "Request restore to active",
       "columns": {
@@ -9033,7 +9033,6 @@
         "annualPlan": "Annual Plan"
       },
       "confirm": {
-        "deleteEquipment": "Delete equipment \"{{name}}\"?",
         "deleteRecord": "Delete this record?",
         "restoreEquipment": "Restore this equipment to active status?",
         "approveIdle": "Approve this idle request?"
@@ -9050,7 +9049,6 @@
         "fullHistory": "Full History"
       },
       "toast": {
-        "equipmentDeleted": "Equipment deleted",
         "recordCreated": "Record added",
         "recordUpdated": "Record updated",
         "recordDeleted": "Record deleted",
@@ -9482,6 +9480,7 @@
         "hr": "Personnel Management",
         "messaging": "Internal Messages",
         "plannedExperiment": "Experiment Planning",
+        "qa": "Quality Assurance",
         "protocolTemplate": "Protocol Templates",
         "security": "Security"
       },
@@ -9684,6 +9683,25 @@
         "disposalApproverSignature": "Disposal Approver Signature",
         "disposalRestore": "Cancel Equipment Disposal",
         "equipmentAutoRestore": "Equipment Auto-Restore",
+        "equipmentCreate": "Create Equipment",
+        "equipmentUpdate": "Update Equipment",
+        "equipmentSupplierAdd": "Add Equipment Supplier",
+        "equipmentSupplierRemove": "Remove Equipment Supplier",
+        "annualPlanCreate": "Create Annual Plan Item",
+        "annualPlanUpdate": "Update Annual Plan Item",
+        "annualPlanDelete": "Delete Annual Plan Item",
+        "qaInspectionCreate": "Create Inspection Report",
+        "qaInspectionUpdate": "Update Inspection Report",
+        "ncCreate": "Create Non-conformance",
+        "ncUpdate": "Update Non-conformance",
+        "capaCreate": "Create CAPA",
+        "capaUpdate": "Update CAPA",
+        "qaSopCreate": "Create SOP Document",
+        "qaSopUpdate": "Update SOP Document",
+        "qaSopAcknowledge": "Acknowledge SOP Document",
+        "qaScheduleCreate": "Create Inspection Schedule",
+        "qaScheduleUpdate": "Update Inspection Schedule",
+        "qaScheduleItemUpdate": "Update Inspection Schedule Item",
         "facilitySpeciesCreate": "Create Species",
         "facilitySpeciesUpdate": "Update Species",
         "facilitySpeciesDelete": "Delete Species",
@@ -9770,6 +9788,8 @@
         "facility": "Facility",
         "equipment": "Equipment",
         "maintenanceRecord": "Maintenance Record",
+        "equipmentAnnualPlan": "Equipment Annual Plan",
+        "qaCapa": "CAPA",
         "overtimeRecord": "Overtime Record",
         "leaveRequest": "Leave Request",
         "attendanceRecord": "Attendance Record",

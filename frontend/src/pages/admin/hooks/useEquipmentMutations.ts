@@ -54,18 +54,6 @@ export function useEquipmentMutations(options: UseEquipmentMutationsOptions) {
     queryClient.invalidateQueries({ queryKey: CALIB_KEYS.all })
   }
 
-  const deleteEquipMutation = useMutation({
-    mutationFn: (id: string) => deleteResource(`/equipment/${id}`),
-    onSuccess: () => {
-      invalidateEquip()
-      invalidateCalib()
-      toast({ title: t('common.success'), description: t('adminOps.equipment.toast.equipmentDeleted') })
-    },
-    onError: (err: unknown) => {
-      toast({ title: t('common.error'), description: getApiErrorMessage(err, t('adminOps.shared.deleteFailed')), variant: 'destructive' })
-    },
-  })
-
   const createCalibMutation = useMutation({
     mutationFn: (payload: CalibrationForm) =>
       api.post('/equipment-calibrations', {
@@ -240,7 +228,6 @@ export function useEquipmentMutations(options: UseEquipmentMutationsOptions) {
 
   return {
     equipSaving,
-    deleteEquipMutation,
     createCalibMutation,
     updateCalibMutation,
     deleteCalibMutation,

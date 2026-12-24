@@ -17,7 +17,7 @@ import { StatusBadge } from '@/components/ui/status-badge'
 import type { StatusVariant } from '@/components/ui/status-badge'
 import { FilterBar } from '@/components/ui/filter-bar'
 import { DataTable, type ColumnDef } from '@/components/ui/data-table'
-import { Pencil, Trash2, Building2, ArrowUpDown, Pause, Play } from 'lucide-react'
+import { Pencil, Building2, ArrowUpDown, Pause, Play } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import api from '@/lib/api'
 
@@ -48,7 +48,6 @@ interface EquipmentTableProps {
 
 interface EquipmentActions {
   onEdit: (equip: Equipment) => void
-  onDelete: (id: string, name: string) => void
   onRequestIdle?: (equipmentId: string, requestType: 'idle' | 'restore') => void
 }
 
@@ -98,7 +97,7 @@ export function EquipmentTabContent({
 }: EquipmentTabContentProps) {
   const { t } = useTranslation()
   const { records, isLoading, page, totalPages, onPageChange } = tableProps
-  const { onEdit, onDelete, onRequestIdle } = actions
+  const { onEdit, onRequestIdle } = actions
   const [supplierDialogOpen, setSupplierDialogOpen] = useState(false)
   const [selectedEquipmentId, setSelectedEquipmentId] = useState<string | null>(null)
   const [sortColumn, setSortColumn] = useState<SortKey | null>(null)
@@ -277,9 +276,6 @@ export function EquipmentTabContent({
             <Button variant="ghost" size="icon" onClick={() => onEdit(r)} aria-label={t('common.edit')}>
               <Pencil className="h-4 w-4" />
             </Button>
-            <Button variant="ghost" size="icon" className="text-destructive hover:text-destructive" onClick={() => onDelete(r.id, r.name)} aria-label={t('common.delete')}>
-              <Trash2 className="h-4 w-4" />
-            </Button>
           </div>
         ),
       })
@@ -287,7 +283,7 @@ export function EquipmentTabContent({
     return cols
   // t 加入 deps：語系切換時 react-i18next 的 t identity 變更 → 表頭/標籤即時重新翻譯
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canManage, sortColumn, sortDirection, supplierMap, allCalibrations, onEdit, onDelete, onRequestIdle, t])
+  }, [canManage, sortColumn, sortDirection, supplierMap, allCalibrations, onEdit, onRequestIdle, t])
 
   return (
     <>

@@ -354,10 +354,19 @@ describe('admin 元件的查詢失敗不得渲染成空狀態', () => {
             totalPages: 1,
             onPageChange: () => {},
           }}
-          actions={{ onEdit: () => {}, onDelete: () => {} }}
+          actions={{ onEdit: () => {} }}
         />,
       )
     }
+
+    it('沒有刪除按鈕：刪除會連同校正、維修與報廢紀錄一起消失', async () => {
+      apiGet.mockResolvedValue({ data: [] })
+
+      renderEquipmentTab()
+
+      expect(await screen.findByLabelText('common.edit')).toBeInTheDocument()
+      expect(screen.queryByLabelText('common.delete')).not.toBeInTheDocument()
+    })
 
     // 廠商 summary 掛掉時整欄退成「—」，跟「這台設備沒登錄廠商」完全同形，
     // 而「沒登錄廠商」在稽核上是要去補登的——所以必須講出來
