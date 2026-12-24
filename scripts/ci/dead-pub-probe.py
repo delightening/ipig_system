@@ -83,6 +83,18 @@ KINDS = {
     "static": "static",
 }
 IGNORED_KINDS = ("field", "fields", "variant", "variants", "multiple fields", "multiple variants")
+# 宣告關鍵字 → 種類。基準檔的種類以這張表為準（見 kind_from_declaration）。
+DECLARATION_KINDS = {
+    "fn": "function",
+    "const": "constant",
+    "static": "static",
+    "struct": "struct",
+    "enum": "enum",
+    "union": "union",
+    "trait": "trait",
+    "type": "type",
+}
+DECLARATION_RE = re.compile(r"\b(" + "|".join(DECLARATION_KINDS) + r")\b")
 
 
 def to_crate_visibility(source: str) -> str:
@@ -125,12 +137,24 @@ def classify(message: str) -> str | None:
     return None
 
 
+def kind_from_declaration(prefix: str, fallback: str) -> str:
+    """由名稱前面的宣告關鍵字判斷種類。
+
+    不能直接用診斷訊息的字樣：rustc 會把同一個 impl 裡的死項目合併成一則訊息，字樣隨
+    「同伴是誰」而變。同一個 `fn`，旁邊還有死的 `const` 時叫 associated items，那個
+    `const` 被接上之後就改叫 associated functions。用訊息字樣當 key，會讓別人的修改
+    把沒動過的項目變成「基準檔過期」。宣告關鍵字只跟項目自己有關。
+    """
+    keywords = DECLARATION_RE.findall(prefix)
+    return DECLARATION_KINDS[keywords[-1]] if keywords else fallback
+
+
 def entries_from_diagnostic(diag: dict, crate_root: Path) -> list[str]:
     """一則 `dead_code` 診斷可能一次點名好幾個項目（每個是一個 primary span）。"""
     if (diag.get("code") or {}).get("code") != "dead_code":
         return []
-    kind = classify(diag.get("message", ""))
-    if kind is None:
+    message_kind = classify(diag.get("message", ""))
+    if message_kind is None:
         return []
     out = []
     for span in diag.get("spans", []):
@@ -140,6 +164,7 @@ def entries_from_diagnostic(diag: dict, crate_root: Path) -> list[str]:
         name = line["text"][line["highlight_start"] - 1 : line["highlight_end"] - 1]
         if not IDENT_RE.fullmatch(name):
             continue
+        kind = kind_from_declaration(line["text"][: line["highlight_start"] - 1], message_kind)
         file_name = Path(span["file_name"])
         if file_name.is_absolute():
             file_name = file_name.relative_to(crate_root)
@@ -251,7 +276,7 @@ BASELINE_HEADER = """\
 #
 # 這裡列的是寫好但還沒接上的功能，不是可以隨意增加的豁免清單。
 # 這個檔只會變短：把項目接上或刪掉之後，請把對應的那一行拿掉。
-# 格式：<相對於 backend/ 的路徑>::<種類>::<名稱>
+# 格式：<相對於 backend/ 的路徑>::<種類>::<名稱>（種類取自宣告關鍵字，fn 一律記成 function）
 """
 
 
@@ -298,9 +323,15 @@ def self_test() -> None:
     assert classify("multiple fields are never read") is None
     assert classify("something rustc starts saying next year") is None
 
-    def span(name: str, primary: bool = True) -> dict:
-        text = f"    pub(crate) fn {name}() {{}}"
-        start = text.index(name) + 1
+    assert kind_from_declaration("    pub(crate) async fn ", "item") == "function"
+    assert kind_from_declaration("    pub(crate) const ", "item") == "constant"
+    assert kind_from_declaration("    pub(crate) const fn ", "item") == "function"
+    assert kind_from_declaration("pub(crate) struct ", "function") == "struct"
+    assert kind_from_declaration("    ", "method") == "method"
+
+    def span(name: str, primary: bool = True, declaration: str = "fn") -> dict:
+        text = f"    pub(crate) {declaration} {name}() {{}}"
+        start = text.rindex(name) + 1
         return {
             "is_primary": primary,
             "file_name": "src/services/x.rs",
@@ -308,7 +339,12 @@ def self_test() -> None:
         }
 
     diag = {"code": {"code": "dead_code"}, "message": "methods `a` and `b` are never used", "spans": [span("a"), span("b"), span("ctx", primary=False)]}
-    assert entries_from_diagnostic(diag, Path("/tmp")) == ["src/services/x.rs::method::a", "src/services/x.rs::method::b"]
+    assert entries_from_diagnostic(diag, Path("/tmp")) == ["src/services/x.rs::function::a", "src/services/x.rs::function::b"]
+    # 同一個項目，不管 rustc 把它跟誰合併成一則訊息，key 都要一樣。
+    grouped = {**diag, "message": "associated items `LIMIT` and `a` are never used", "spans": [span("LIMIT", declaration="const"), span("a")]}
+    alone = {**diag, "message": "associated function `a` is never used", "spans": [span("a")]}
+    assert entries_from_diagnostic(grouped, Path("/tmp")) == ["src/services/x.rs::constant::LIMIT", "src/services/x.rs::function::a"]
+    assert entries_from_diagnostic(alone, Path("/tmp")) == ["src/services/x.rs::function::a"]
     assert entries_from_diagnostic({**diag, "code": {"code": "unused_imports"}}, Path("/tmp")) == []
     assert entries_from_diagnostic({**diag, "message": "fields `a` and `b` are never read"}, Path("/tmp")) == []
 

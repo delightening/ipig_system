@@ -2,7 +2,7 @@
 #
 # 這裡列的是寫好但還沒接上的功能，不是可以隨意增加的豁免清單。
 # 這個檔只會變短：把項目接上或刪掉之後，請把對應的那一行拿掉。
-# 格式：<相對於 backend/ 的路徑>::<種類>::<名稱>
+# 格式：<相對於 backend/ 的路徑>::<種類>::<名稱>（種類取自宣告關鍵字，fn 一律記成 function）
 src/models/euthanasia.rs::struct::CreateMeetingRequest
 src/models/euthanasia.rs::struct::CreateReviewerDecisionRequest
 src/models/euthanasia.rs::struct::EuthanasiaAppealResponse
@@ -13,14 +13,14 @@ src/models/euthanasia.rs::struct::ReviewerDecisionResponse
 src/models/pdf_artifact.rs::struct::CreatePdfArtifact
 src/models/pdf_artifact.rs::struct::PdfArtifact
 src/services/email/auth.rs::function::send_password_changed_email
-src/services/google_calendar.rs::method::get_event
-src/services/google_calendar.rs::method::get_event_internal
-src/services/notification/euthanasia.rs::method::notify_euthanasia_timeout_approved
+src/services/google_calendar.rs::function::get_event
+src/services/google_calendar.rs::function::get_event_internal
+src/services/notification/euthanasia.rs::function::notify_euthanasia_timeout_approved
 src/services/pdf_artifact.rs::function::find_artifact_by_id
 src/services/pdf_artifact.rs::function::list_artifacts_by_resource
-src/services/session_manager.rs::item::ABSOLUTE_SESSION_TIMEOUT_MINUTES
-src/services/session_manager.rs::item::end_session
-src/services/session_manager.rs::item::get_active_session_count
-src/services/session_manager.rs::item::is_session_valid
-src/services/session_manager.rs::item::record_action
+src/services/session_manager.rs::constant::ABSOLUTE_SESSION_TIMEOUT_MINUTES
+src/services/session_manager.rs::function::end_session
+src/services/session_manager.rs::function::get_active_session_count
+src/services/session_manager.rs::function::is_session_valid
+src/services/session_manager.rs::function::record_action
 src/utils/jsonb_validation.rs::struct::AttachmentItem
