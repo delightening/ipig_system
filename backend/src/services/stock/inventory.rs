@@ -17,7 +17,7 @@ use crate::{
 };
 
 use super::StockService;
-use crate::repositories::product::ALT_UOMS_SUBQUERY;
+use crate::repositories::{accounting::PRODUCT_AVG_COST_SQL, product::ALT_UOMS_SUBQUERY};
 
 /// `v_grn_line_unshelved` 查詢列，供分配時 FIFO 攤扣（最舊來源先扣）。
 #[derive(Debug, sqlx::FromRow)]
@@ -310,7 +310,7 @@ impl StockService {
                         ELSE 0
                     END
                 ), 0) as qty_on_hand,
-                AVG(sl.unit_cost) FILTER (WHERE sl.unit_cost IS NOT NULL) as avg_cost,
+                pac.avg_cost,
                 NULL::varchar as batch_no, NULL::date as expiry_date,
                 p.safety_stock, p.reorder_point,
                 MAX(sl.created_at) as last_updated_at,
@@ -318,9 +318,10 @@ impl StockService {
             FROM warehouses w
             CROSS JOIN products p
             LEFT JOIN stock_ledger sl ON w.id = sl.warehouse_id AND p.id = sl.product_id
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
             WHERE w.is_active = true AND p.is_active = true
               {keyword_filter}
-            GROUP BY w.id, w.code, w.name, p.id, p.sku, p.name, p.base_uom, p.category_code, p.safety_stock, p.reorder_point
+            GROUP BY w.id, w.code, w.name, p.id, p.sku, p.name, p.base_uom, p.category_code, p.safety_stock, p.reorder_point, pac.avg_cost
             HAVING COALESCE(SUM(
                 CASE
                     WHEN sl.direction IN ('in', 'transfer_in', 'adjust_in') THEN sl.qty_base
@@ -376,7 +377,7 @@ impl StockService {
         .fetch_all(pool)
         .await?;
 
-        let agg_rows = sqlx::query_as::<_, InventoryOnHand>(
+        let agg_sql = format!(
             r#"
             SELECT
                 w.id as warehouse_id, w.code as warehouse_code, w.name as warehouse_name,
@@ -391,15 +392,16 @@ impl StockService {
                         ELSE 0
                     END
                 ), 0) as qty_on_hand,
-                AVG(sl.unit_cost) FILTER (WHERE sl.unit_cost IS NOT NULL) as avg_cost,
+                pac.avg_cost,
                 NULL::varchar as batch_no, NULL::date as expiry_date,
                 p.safety_stock, p.reorder_point,
                 MAX(sl.created_at) as last_updated_at
             FROM warehouses w
             CROSS JOIN products p
             LEFT JOIN stock_ledger sl ON w.id = sl.warehouse_id AND p.id = sl.product_id
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
             WHERE w.is_active = true AND p.is_active = true AND p.id = $1
-            GROUP BY w.id, w.code, w.name, p.id, p.sku, p.name, p.base_uom, p.category_code, p.safety_stock, p.reorder_point
+            GROUP BY w.id, w.code, w.name, p.id, p.sku, p.name, p.base_uom, p.category_code, p.safety_stock, p.reorder_point, pac.avg_cost
             HAVING COALESCE(SUM(
                 CASE
                     WHEN sl.direction IN ('in', 'transfer_in', 'adjust_in') THEN sl.qty_base
@@ -408,11 +410,12 @@ impl StockService {
                 END
             ), 0) != 0
             ORDER BY w.code
-            "#,
-        )
-        .bind(product_id)
-        .fetch_all(pool)
-        .await?;
+            "#
+        );
+        let agg_rows = sqlx::query_as::<_, InventoryOnHand>(sqlx::AssertSqlSafe(agg_sql))
+            .bind(product_id)
+            .fetch_all(pool)
+            .await?;
 
         // 各倉貨架加總 → 未分配餘量 = 帳面總量 − 貨架加總（≠0 才列，含負值以暴露資料不一致）
         let mut shelf_sum: std::collections::HashMap<Uuid, Decimal> =

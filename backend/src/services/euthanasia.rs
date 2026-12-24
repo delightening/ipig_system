@@ -4,12 +4,13 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    middleware::ActorContext,
+    middleware::{ActorContext, CurrentUser},
     models::{
         audit_diff::DataDiff, AnimalStatus, ChairDecisionRequest, CreateEuthanasiaAppealRequest,
-        CreateEuthanasiaOrderRequest, EuthanasiaAppeal, EuthanasiaOrder, EuthanasiaOrderResponse,
+        CreateEuthanasiaOrderRequest, EuthanasiaAppeal, EuthanasiaAppealSummary, EuthanasiaOrder,
+        EuthanasiaOrderActions, EuthanasiaOrderDetail, EuthanasiaOrderResponse,
         EuthanasiaOrderStatus, ExecuteEuthanasiaRequest, PiApproveEuthanasiaRequest,
-        DECISION_APPROVE_APPEAL, DECISION_REJECT_APPEAL,
+        WithdrawEuthanasiaOrderRequest, DECISION_APPROVE_APPEAL, DECISION_REJECT_APPEAL,
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
@@ -32,6 +33,7 @@ const EVT_CHAIR_DECIDED: &str = "EuthanasiaChairDecided";
 const EVT_ORDER_EXECUTED: &str = "EuthanasiaOrderExecuted";
 const EVT_NOTIFY_FAILED: &str = "EuthanasiaNotificationFailed";
 const EVT_ORDER_TIMEOUT: &str = "EuthanasiaOrderTimeout";
+const EVT_ORDER_WITHDRAWN: &str = "EuthanasiaOrderWithdrawn";
 
 const CONFLICT_MSG: &str = "此記錄已被其他人修改，請重新載入後再試。";
 
@@ -58,6 +60,111 @@ struct ExpiredAppealRow {
     id: Uuid,
     order_id: Uuid,
     vet_user_id: Uuid,
+}
+
+/// 輔助結構：`list_orders_for_animal` 的查詢列（單據 + viewer 身分 + 最新暫緩申請）
+#[derive(FromRow)]
+struct OrderDetailRow {
+    #[sqlx(flatten)]
+    order: EuthanasiaOrderResponse,
+    viewer_is_pi: bool,
+    appeal_id: Option<Uuid>,
+    appeal_reason: Option<String>,
+    appeal_chair_user_id: Option<Uuid>,
+    appeal_chair_name: Option<String>,
+    appeal_chair_decision: Option<String>,
+    appeal_chair_decided_at: Option<chrono::DateTime<Utc>>,
+    appeal_chair_deadline_at: Option<chrono::DateTime<Utc>>,
+    appeal_created_at: Option<chrono::DateTime<Utc>>,
+    appeal_version: Option<i32>,
+}
+
+impl OrderDetailRow {
+    fn into_detail(self, caps: ViewerCaps) -> EuthanasiaOrderDetail {
+        // LEFT JOIN：沒有暫緩申請時 appeal_* 全為 NULL，以 id 判定有無。
+        let appeal = match (
+            self.appeal_id,
+            self.appeal_reason,
+            self.appeal_created_at,
+            self.appeal_version,
+        ) {
+            (Some(id), Some(reason), Some(created_at), Some(version)) => {
+                Some(EuthanasiaAppealSummary {
+                    id,
+                    reason,
+                    chair_user_id: self.appeal_chair_user_id,
+                    chair_name: self.appeal_chair_name,
+                    chair_decision: self.appeal_chair_decision,
+                    chair_decided_at: self.appeal_chair_decided_at,
+                    chair_deadline_at: self.appeal_chair_deadline_at,
+                    created_at,
+                    version,
+                })
+            }
+            _ => None,
+        };
+        let actions = order_actions(&self.order, self.viewer_is_pi, appeal.as_ref(), caps);
+        EuthanasiaOrderDetail {
+            order: self.order,
+            appeal,
+            actions,
+        }
+    }
+}
+
+/// viewer 與單據無關的能力（權限碼／身分），整個列表共用一份。
+#[derive(Clone, Copy)]
+struct ViewerCaps {
+    user_id: Uuid,
+    is_admin: bool,
+    can_arbitrate: bool,
+    can_execute: bool,
+}
+
+impl ViewerCaps {
+    fn of(viewer: &CurrentUser) -> Self {
+        Self {
+            user_id: viewer.id,
+            is_admin: viewer.is_admin(),
+            can_arbitrate: viewer.has_permission("animal.euthanasia.arbitrate"),
+            can_execute: viewer.has_permission("animal.euthanasia.execute"),
+        }
+    }
+
+    /// 與單據無關就看得到全部的人：admin、持仲裁權、持執行權。
+    fn sees_all(self) -> bool {
+        self.is_admin || self.can_arbitrate || self.can_execute
+    }
+}
+
+/// 目前使用者對一張單可做的動作（純函式）。
+///
+/// 每一條都對應一個寫入端點的前置條件，改那邊要記得改這邊：
+/// - `can_respond` ↔ `pi_approve` / `pi_appeal`：PI 或生效中代理人，且單據 `pending_pi`
+/// - `can_decide`  ↔ `chair_decide`：持仲裁權、單據等待裁決、暫緩申請未裁決，
+///   且裁決者是自己或尚未指定
+/// - `can_execute` ↔ `execute`：持執行權，且單據 `approved`
+/// - `can_withdraw` ↔ `withdraw`：開單獸醫本人或 admin，且單據 `pending_pi`
+fn order_actions(
+    order: &EuthanasiaOrderResponse,
+    viewer_is_pi: bool,
+    appeal: Option<&EuthanasiaAppealSummary>,
+    caps: ViewerCaps,
+) -> EuthanasiaOrderActions {
+    let pending_pi = order.status == EuthanasiaOrderStatus::PendingPi;
+    let awaiting_decision = matches!(
+        order.status,
+        EuthanasiaOrderStatus::ChairArbitration | EuthanasiaOrderStatus::Appealed
+    );
+    let appeal_open_for_viewer = appeal.is_some_and(|a| {
+        a.chair_decision.is_none() && a.chair_user_id.is_none_or(|chair| chair == caps.user_id)
+    });
+    EuthanasiaOrderActions {
+        can_respond: viewer_is_pi && pending_pi,
+        can_decide: caps.can_arbitrate && awaiting_decision && appeal_open_for_viewer,
+        can_execute: caps.can_execute && order.status == EuthanasiaOrderStatus::Approved,
+        can_withdraw: pending_pi && (caps.is_admin || order.vet_user_id == caps.user_id),
+    }
 }
 
 pub struct EuthanasiaService;
@@ -307,6 +414,229 @@ impl EuthanasiaService {
         .await?;
 
         Ok(orders)
+    }
+
+    /// 列出某隻動物的安樂死單（新到舊），附最新一筆暫緩申請與 viewer 可做的動作。
+    ///
+    /// 動物詳情頁用：PI、主席、執行者都從那裡進來，需要一次拿到
+    /// 「這隻動物現在有沒有單、輪到誰、我能做什麼」。
+    ///
+    /// 可見範圍 = `get_order` handler 的 IDOR 判準（admin／仲裁權／單據 PI／開單獸醫），
+    /// 再加兩種人：
+    /// - 持執行權者：否則核准後的單沒有人看得到，也就沒有人能執行。
+    /// - 生效中的 PI 代理人：判準與 [`Self::lock_order_for_pi`]、
+    ///   [`Self::get_pending_orders_for_pi`] 相同，三處必須同步。
+    pub async fn list_orders_for_animal(
+        pool: &PgPool,
+        viewer: &CurrentUser,
+        animal_id: Uuid,
+    ) -> Result<Vec<EuthanasiaOrderDetail>, AppError> {
+        let caps = ViewerCaps::of(viewer);
+        let rows = Self::fetch_order_details(pool, viewer.id, Some(animal_id), false).await?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| caps.sees_all() || row.viewer_is_pi || row.order.vet_user_id == viewer.id)
+            .map(|row| row.into_detail(caps))
+            .collect())
+    }
+
+    /// 列出「輪到目前使用者處理」的安樂死單（儀表板待辦用，最急的排最前）。
+    ///
+    /// 只看尚未結束的單，再以 [`order_actions`] 判定：至少有一個動作可做才列入。
+    /// 可見性不必另外過濾：能做動作的人必然有權看這張單。
+    pub async fn list_actionable_orders(
+        pool: &PgPool,
+        viewer: &CurrentUser,
+    ) -> Result<Vec<EuthanasiaOrderDetail>, AppError> {
+        let caps = ViewerCaps::of(viewer);
+        let rows = Self::fetch_order_details(pool, viewer.id, None, true).await?;
+        let mut orders: Vec<EuthanasiaOrderDetail> = rows
+            .into_iter()
+            .map(|row| row.into_detail(caps))
+            .filter(|detail| detail.actions != EuthanasiaOrderActions::default())
+            .collect();
+        orders.sort_by_key(|detail| detail.order.deadline_at);
+        Ok(orders)
+    }
+
+    /// 單據 + viewer 是否為 PI／代理人 + 最新一筆暫緩申請。
+    ///
+    /// `animal_id = None` 不限動物；`open_only = true` 只取尚未結束的單
+    /// （`executed`／`cancelled` 以外）。兩個條件都用 bind 參數開關，SQL 本身是定值。
+    async fn fetch_order_details(
+        pool: &PgPool,
+        viewer_id: Uuid,
+        animal_id: Option<Uuid>,
+        open_only: bool,
+    ) -> Result<Vec<OrderDetailRow>, AppError> {
+        let rows = sqlx::query_as::<_, OrderDetailRow>(
+            r#"
+            SELECT
+                eo.id, eo.animal_id, eo.vet_user_id, eo.pi_user_id, eo.reason,
+                eo.status,
+                eo.deadline_at, eo.pi_responded_at, eo.executed_at, eo.executed_by,
+                eo.created_at, eo.updated_at, eo.version,
+                p.ear_tag as animal_ear_tag,
+                p.iacuc_no as animal_iacuc_no,
+                uv.display_name as vet_name,
+                up.display_name as pi_name,
+                (
+                  eo.pi_user_id = $2
+                  OR EXISTS (
+                    SELECT 1
+                    FROM protocol_pi_delegates d
+                    JOIN protocols pr ON pr.id = d.protocol_id
+                    WHERE pr.iacuc_no = p.iacuc_no
+                      AND d.delegate_user_id = $2
+                      AND d.revoked_at IS NULL
+                      AND (d.expires_at IS NULL OR d.expires_at > now())
+                  )
+                ) as viewer_is_pi,
+                ea.id as appeal_id,
+                ea.reason as appeal_reason,
+                ea.chair_user_id as appeal_chair_user_id,
+                uc.display_name as appeal_chair_name,
+                ea.chair_decision as appeal_chair_decision,
+                ea.chair_decided_at as appeal_chair_decided_at,
+                ea.chair_deadline_at as appeal_chair_deadline_at,
+                ea.created_at as appeal_created_at,
+                ea.version as appeal_version
+            FROM euthanasia_orders eo
+            JOIN animals p ON eo.animal_id = p.id
+            JOIN users uv ON eo.vet_user_id = uv.id
+            JOIN users up ON eo.pi_user_id = up.id
+            LEFT JOIN LATERAL (
+                SELECT a.id, a.reason, a.chair_user_id, a.chair_decision, a.chair_decided_at,
+                       a.chair_deadline_at, a.created_at, a.version
+                FROM euthanasia_appeals a
+                WHERE a.order_id = eo.id
+                ORDER BY a.created_at DESC
+                LIMIT 1
+            ) ea ON true
+            LEFT JOIN users uc ON uc.id = ea.chair_user_id
+            WHERE ($1::uuid IS NULL OR eo.animal_id = $1)
+              AND (NOT $3 OR eo.status NOT IN ('executed', 'cancelled'))
+            ORDER BY eo.created_at DESC
+            "#,
+        )
+        .bind(animal_id)
+        .bind(viewer_id)
+        .bind(open_only)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// 開單獸醫撤回安樂死單（PI 尚未回應前）。
+    ///
+    /// tx + FOR UPDATE + version optimistic lock + audit，全 tx 原子。
+    /// - 只有開單獸醫本人或 admin 可撤回；其他人一律 `NotFound`（不洩漏單據存在與否）。
+    /// - 只有 `pending_pi` 可撤回：PI 一旦回應，單據就進入同意／仲裁流程，不再由開單端單方面取消。
+    /// - 不是簽章節點（開單本身也不簽），但理由必填，寫進 `change_reasons` 與 audit。
+    pub async fn withdraw(
+        pool: &PgPool,
+        actor: &ActorContext,
+        order_id: Uuid,
+        req: &WithdrawEuthanasiaOrderRequest,
+    ) -> Result<EuthanasiaOrder, AppError> {
+        let user = actor.require_user()?;
+        let mut tx = pool.begin().await?;
+
+        let before = sqlx::query_as::<_, EuthanasiaOrder>(
+            r#"
+            SELECT id, animal_id, vet_user_id, pi_user_id, reason,
+                   status,
+                   deadline_at, pi_responded_at, executed_at, executed_by,
+                   created_at, updated_at, version
+            FROM euthanasia_orders
+            WHERE id = $1 AND (vet_user_id = $2 OR $3)
+            FOR UPDATE
+            "#,
+        )
+        .bind(order_id)
+        .bind(user.id)
+        .bind(user.is_admin())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("找不到指定的安樂死單據".to_string()))?;
+
+        if before.status != EuthanasiaOrderStatus::PendingPi {
+            return Err(AppError::BadRequest(format!(
+                "單據狀態為「{}」，不可撤回",
+                before.status.display_name()
+            )));
+        }
+
+        let after = sqlx::query_as::<_, EuthanasiaOrder>(
+            r#"
+            UPDATE euthanasia_orders
+            SET status = 'cancelled',
+                updated_at = NOW(),
+                version = version + 1
+            WHERE id = $1
+              AND status = 'pending_pi'
+              AND ($2::INT IS NULL OR version = $2)
+            RETURNING id, animal_id, vet_user_id, pi_user_id, reason,
+                      status,
+                      deadline_at, pi_responded_at, executed_at, executed_by,
+                      created_at, updated_at, version
+            "#,
+        )
+        .bind(order_id)
+        .bind(req.version)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::Conflict(CONFLICT_MSG.to_string()))?;
+
+        Self::record_withdrawal_tx(&mut tx, actor, &before, &after, &req.reason).await?;
+        tx.commit().await?;
+
+        Self::spawn_notify(
+            pool,
+            actor,
+            order_id,
+            after.pi_user_id,
+            NotifyKind::Withdrawn,
+        );
+        Ok(after)
+    }
+
+    /// 撤回的理由與 audit（與單據 UPDATE 同 tx）。
+    async fn record_withdrawal_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &ActorContext,
+        before: &EuthanasiaOrder,
+        after: &EuthanasiaOrder,
+        reason: &str,
+    ) -> Result<(), AppError> {
+        let user = actor.require_user()?;
+        sqlx::query(
+            r#"
+            INSERT INTO change_reasons (entity_type, entity_id, change_type, reason, changed_by)
+            VALUES ($1, $2::text, 'WITHDRAW', $3, $4)
+            "#,
+        )
+        .bind(ORDER_ENTITY_TYPE)
+        .bind(after.id.to_string())
+        .bind(reason)
+        .bind(user.id)
+        .execute(&mut **tx)
+        .await?;
+
+        let display = format!("撤回安樂死單 (原因: {reason})");
+        AuditService::log_activity_tx(
+            tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "ANIMAL",
+                event_type: EVT_ORDER_WITHDRAWN,
+                entity: Some(AuditEntity::new(ORDER_ENTITY_TYPE, after.id, &display)),
+                data_diff: Some(DataDiff::compute(Some(before), Some(after))),
+                request_context: None,
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     /// PI 同意執行安樂死
@@ -564,29 +894,27 @@ impl EuthanasiaService {
 
         tx.commit().await?;
 
-        // 通知 CHAIR（commit 後 fire-and-forget）
-        if let Some(chair_id) = chair_user_id {
-            let appeal_id = appeal.id;
-            let reason = req.reason.clone();
-            let pool_clone = pool.clone();
-            let actor_clone = actor.clone();
-            tokio::spawn(async move {
-                let svc = NotificationService::new(pool_clone.clone());
-                if let Err(e) = svc
-                    .notify_euthanasia_appeal(appeal_id, order_id, chair_id, &reason)
-                    .await
-                {
-                    tracing::error!("發送暫緩通知失敗: {e}");
-                    Self::log_notification_failure(
-                        &pool_clone,
-                        &actor_clone,
-                        order_id,
-                        &e.to_string(),
-                    )
-                    .await;
+        // 通知裁決者（commit 後 fire-and-forget）。
+        // 有主席 → 通知主席；找不到在職主席 → 通知系統管理員：IACUC 不該沒有主席，
+        // 這代表角色指派出了問題，而這張單在有人持仲裁權接手之前不會前進。
+        let reason = req.reason.clone();
+        let pool_clone = pool.clone();
+        let actor_clone = actor.clone();
+        tokio::spawn(async move {
+            let svc = NotificationService::new(pool_clone.clone());
+            let res = match chair_user_id {
+                Some(chair_id) => {
+                    svc.notify_euthanasia_appeal(order_id, chair_id, &reason)
+                        .await
                 }
-            });
-        }
+                None => svc.notify_euthanasia_appeal_unassigned(order_id).await,
+            };
+            if let Err(e) = res {
+                tracing::error!("發送暫緩通知失敗: {e}");
+                Self::log_notification_failure(&pool_clone, &actor_clone, order_id, &e.to_string())
+                    .await;
+            }
+        });
 
         Ok(appeal)
     }
@@ -612,7 +940,7 @@ impl EuthanasiaService {
                    chair_decision, chair_decided_at, chair_deadline_at, created_at, version,
                    delegation_id
             FROM euthanasia_appeals
-            WHERE id = $1 AND chair_user_id = $2
+            WHERE id = $1 AND (chair_user_id = $2 OR chair_user_id IS NULL)
             FOR UPDATE
             "#,
         )
@@ -621,6 +949,10 @@ impl EuthanasiaService {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("找不到待裁決的暫緩申請".to_string()))?;
+        // `chair_user_id IS NULL` = 申請暫緩當下沒有任何在職主席（見 `pi_appeal`）。
+        // 這種單原本沒有任何人過得了上面的 `chair_user_id = $2`，單據就永遠停在
+        // `appealed`。現在由第一位持仲裁權（handler 已檢查）的人接手，並在下方 UPDATE
+        // 把自己寫進 `chair_user_id` 留下紀錄。已指定裁決者的單維持只認被指定的人。
 
         if appeal_before.chair_decision.is_some() {
             return Err(AppError::Conflict("此暫緩申請已被裁決".to_string()));
@@ -644,6 +976,18 @@ impl EuthanasiaService {
         .await?
         .ok_or_else(|| AppError::NotFound("找不到對應的安樂死單據".to_string()))?;
 
+        // 只有仍在等待裁決的單可以被裁決。下方 UPDATE order 沒有 status 條件，
+        // 少了這道檢查，一筆未裁決的暫緩申請就能把任何狀態的單改寫成 cancelled／approved。
+        if !matches!(
+            order_before.status,
+            EuthanasiaOrderStatus::ChairArbitration | EuthanasiaOrderStatus::Appealed
+        ) {
+            return Err(AppError::BadRequest(format!(
+                "單據狀態為「{}」，不可裁決",
+                order_before.status.display_name()
+            )));
+        }
+
         // 決定 order 終態 — fail-closed 白名單：未知 decision 一律拒絕，
         // 絕不預設走「approved（可執行安樂死）」路徑（Critical / #262 fail-open）。
         // 放在任何 UPDATE 之前，非法值不寫入 appeal / order。
@@ -663,6 +1007,7 @@ impl EuthanasiaService {
             UPDATE euthanasia_appeals
             SET chair_decision = $1,
                 chair_decided_at = NOW(),
+                chair_user_id = COALESCE(chair_user_id, $4),
                 version = version + 1
             WHERE id = $2
               AND chair_decision IS NULL
@@ -675,6 +1020,7 @@ impl EuthanasiaService {
         .bind(&req.decision)
         .bind(appeal_id)
         .bind(req.version)
+        .bind(chair_user_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Conflict(CONFLICT_MSG.to_string()))?;
@@ -1173,7 +1519,7 @@ impl EuthanasiaService {
         pool: &PgPool,
         actor: &ActorContext,
         order_id: Uuid,
-        vet_user_id: Uuid,
+        recipient_id: Uuid,
         kind: NotifyKind,
     ) {
         let pool_clone = pool.clone();
@@ -1181,7 +1527,13 @@ impl EuthanasiaService {
         tokio::spawn(async move {
             let svc = NotificationService::new(pool_clone.clone());
             let res = match kind {
-                NotifyKind::Approved => svc.notify_euthanasia_approved(order_id, vet_user_id).await,
+                NotifyKind::Approved => {
+                    svc.notify_euthanasia_approved(order_id, recipient_id).await
+                }
+                NotifyKind::Withdrawn => {
+                    svc.notify_euthanasia_withdrawn(order_id, recipient_id)
+                        .await
+                }
             };
             if let Err(e) = res {
                 tracing::error!("發送安樂死通知失敗: {e}");
@@ -1193,7 +1545,10 @@ impl EuthanasiaService {
 }
 
 enum NotifyKind {
+    /// PI 已同意 → 通知開單獸醫
     Approved,
+    /// 開單獸醫已撤回 → 通知 PI
+    Withdrawn,
 }
 
 /// R30-3b: 「超時自動核准」共用後置處理參數封裝。

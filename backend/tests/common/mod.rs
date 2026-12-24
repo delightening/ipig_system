@@ -352,7 +352,11 @@ C/edCMRM78P8eQTBCDUTK1ywSYaszvQZvneiW6gNtWEJndSreEcyyUdVvg==\n\
         let _ = erp_backend::startup::ensure_required_permissions(&pool).await;
         let _ = erp_backend::startup::ensure_all_role_permissions(&pool).await;
 
-        let pdf_service = erp_backend::PdfServiceClient::new("http://localhost:9210", "test-token");
+        // 預設指向一個沒有人在聽的位址：絕大多數測試不會打到 print-pdf。
+        // 需要匯出端點真的回 PDF 的測試，自己起一個替身服務並設 TEST_PDF_SERVICE_URL。
+        let pdf_service_url = std::env::var("TEST_PDF_SERVICE_URL")
+            .unwrap_or_else(|_| "http://localhost:9210".to_string());
+        let pdf_service = erp_backend::PdfServiceClient::new(&pdf_service_url, "test-token");
 
         // R28-M5：TestApp 也提供 PrometheusHandle 讓 /api/health metrics
         // 健檢回 "up"。install_recorder 是 process-global 一次性，跨多個

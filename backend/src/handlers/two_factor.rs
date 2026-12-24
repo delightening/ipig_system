@@ -183,11 +183,14 @@ pub async fn verify_2fa_login(
     .await?;
     let user_id = user.id;
 
-    SessionManager::create_session(&state.db, user_id, Some(&ip), user_agent.as_deref()).await?;
+    let session_id =
+        SessionManager::create_session(&state.db, user_id, Some(&ip), user_agent.as_deref())
+            .await?;
     SessionManager::end_excess_sessions(&state.db, user_id, state.config.max_sessions_per_user)
         .await?;
 
     let response = AuthService::issue_login_tokens(&state.db, &state.config, &user).await?;
+    SessionManager::link_login_token(&state.db, session_id, &response.refresh_token).await;
 
     // bot review #628 / R26-15：2FA 登入成功也要寫 LOGIN_SUCCESS 進 user_activity_logs
     // （與密碼登入路徑一致）。admin 強制 2FA，若漏寫則最高權限登入不在不可竄改稽核鏈。
