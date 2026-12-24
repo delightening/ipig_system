@@ -276,7 +276,7 @@ export interface UpdateProtocolRequest {
 export interface ChangeStatusRequest {
     to_status: ProtocolStatus
     remark?: string
-    /** 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填 2-3 位） */
+    /** 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填三位） */
     reviewer_ids?: string[]
     /** 獸醫師 ID（當目標狀態為 VET_REVIEW 時可選，未設定則使用預設獸醫） */
     vet_id?: string

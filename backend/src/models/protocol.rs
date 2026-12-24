@@ -416,7 +416,7 @@ pub struct ReviewAssignment {
     pub assigned_by: Uuid,
     pub assigned_at: DateTime<Utc>,
     pub completed_at: Option<DateTime<Utc>>,
-    /// 是否為正式審查委員（可撰寫意見，限 2-3 位）
+    /// 是否為正式審查委員（可撰寫意見，每份計畫三位）
     #[sqlx(default)]
     pub is_primary_reviewer: bool,
     /// 審查階段
@@ -714,7 +714,7 @@ impl UpdateProtocolRequest {
 pub struct ChangeStatusRequest {
     pub to_status: ProtocolStatus,
     pub remark: Option<String>,
-    /// 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填 2-3 位）
+    /// 審查委員 ID 列表（當目標狀態為 UNDER_REVIEW 時必填三位）
     pub reviewer_ids: Option<Vec<Uuid>>,
     /// 獸醫師 ID（當目標狀態為 VET_REVIEW 時可選，未設定則使用預設獸醫）
     pub vet_id: Option<Uuid>,

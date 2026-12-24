@@ -22,7 +22,7 @@ import { Label } from '@/components/ui/label'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import { PasswordSignatureForm } from '@/components/ui/password-signature-form'
 import type { ProtocolStatus, SignRecordRequest } from '@/lib/api'
-import { statusColors } from '../constants'
+import { REQUIRED_REVIEWERS, statusColors } from '../constants'
 
 interface ReviewerOption {
   id: string
@@ -86,7 +86,7 @@ export function StatusChangeDialog({
 
   const isDisabled = !newStatus
     || isChanging
-    || (newStatus === 'UNDER_REVIEW' && (selectedReviewerIds.length < 2 || selectedReviewerIds.length > 3))
+    || (newStatus === 'UNDER_REVIEW' && selectedReviewerIds.length !== REQUIRED_REVIEWERS)
     || (requiresReason && !statusRemark.trim())
     || needsSignature
 

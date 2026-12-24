@@ -88,7 +88,7 @@ async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
     seed_user(&app, ROLE_VET).await;
     let (pi, pi_email) = seed_user(&app, ROLE_PI).await;
     let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
-    let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
+    let (staff_id, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
     let staff = login(&app, &staff_email).await;
     let pi_token = login(&app, &pi_email).await;
 
@@ -137,7 +137,7 @@ async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
         assert_eq!(detail["resubmitted_return_stage"], expected);
 
         for wrong in [skipped, "UNDER_REVIEW"] {
-            let body = json!({"to_status": wrong, "reviewer_ids": [pi, sd]});
+            let body = json!({"to_status": wrong, "reviewer_ids": [pi, sd, staff_id]});
             let res = app.auth_post(&url, &body, &staff).await;
             assert!(
                 res.status().is_client_error(),
@@ -165,6 +165,7 @@ async fn submission_and_review_stages_cannot_be_skipped() {
     let admin = app.login_as_admin().await;
     let (pi, _) = seed_user(&app, ROLE_PI).await;
     let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
+    let (reviewer, _) = seed_user(&app, ROLE_REVIEWER).await;
 
     for (from, to) in [
         ("DRAFT", "SUBMITTED"),
@@ -176,7 +177,7 @@ async fn submission_and_review_stages_cannot_be_skipped() {
         ("UNDER_REVIEW", "DRAFT"),
     ] {
         let (id, _) = seed_protocol(&app, from, pi, Some(sd)).await;
-        let body = json!({"to_status": to, "reviewer_ids": [pi, sd], "remark": "捷徑"});
+        let body = json!({"to_status": to, "reviewer_ids": [pi, sd, reviewer], "remark": "捷徑"});
         let res = app
             .auth_post(&format!("/api/v1/protocols/{id}/status"), &body, &admin)
             .await;

@@ -14,7 +14,7 @@ import { toast } from '@/components/ui/use-toast'
 import { useAuthUser, useAuthHasPermission, useAuthIsAdmin } from '@/stores/auth'
 import { useSidebarStore } from '@/stores/sidebar'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
-import { allowedTransitions, REVIEWABLE_STATUSES } from '../constants'
+import { allowedTransitions, REQUIRED_REVIEWERS, REVIEWABLE_STATUSES } from '../constants'
 import type { ProtocolVersion } from '@/types/aup'
 import { useProtocolMutations } from './useProtocolMutations'
 
@@ -235,7 +235,7 @@ export function useProtocolDetail() {
     if (!newStatus) return
 
     if (newStatus === 'UNDER_REVIEW') {
-      if (selectedReviewerIds.length < 2 || selectedReviewerIds.length > 3) {
+      if (selectedReviewerIds.length !== REQUIRED_REVIEWERS) {
         toast({
           title: t('common.error'),
           description: t('protocols.detail.dialogs.status.selected', { count: selectedReviewerIds.length }),
