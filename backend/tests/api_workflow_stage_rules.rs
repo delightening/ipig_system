@@ -84,6 +84,8 @@ async fn protocol_status(app: &TestApp, id: Uuid) -> String {
 #[serial]
 async fn resubmitted_protocol_returns_to_the_stage_that_asked() {
     let app = TestApp::spawn().await;
+    // 進入獸醫審查會自動指派獸醫，須有一位在職獸醫，不能依賴其他測試留下的資料
+    seed_user(&app, ROLE_VET).await;
     let (pi, pi_email) = seed_user(&app, ROLE_PI).await;
     let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
     let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
