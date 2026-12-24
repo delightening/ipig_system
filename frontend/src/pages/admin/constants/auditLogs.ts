@@ -210,6 +210,10 @@ const EVENT_TYPE_CONFIG: Record<string, { labelKey: string; color: string }> = {
   EXPORT_MEDICAL: { labelKey: 'adminUsers.audit.eventType.medicalExport', color: 'bg-audit-medical' },
   EXPORT_SURGERY: { labelKey: 'adminUsers.audit.eventType.exportSurgery', color: 'bg-audit-medical' },
   EXPORT_BLOOD_TEST: { labelKey: 'adminUsers.audit.eventType.exportBloodTest', color: 'bg-audit-medical' },
+  // 計畫書匯出
+  PROTOCOL_EXPORT_AUP: { labelKey: 'adminUsers.audit.eventType.protocolExportAup', color: 'bg-audit-protocol' },
+  PROTOCOL_EXPORT_REVIEW_RESULT: { labelKey: 'adminUsers.audit.eventType.protocolExportReviewResult', color: 'bg-audit-protocol' },
+  PROTOCOL_EXPORT_REVIEW_COMMENTS: { labelKey: 'adminUsers.audit.eventType.protocolExportReviewComments', color: 'bg-audit-protocol' },
   ANIMAL_MEDICAL_WEEKLY_REPORT_READ: { labelKey: 'adminUsers.audit.eventType.animalMedicalWeeklyReportRead', color: 'bg-audit-medical' },
   // ERP — 延伸事件
   DOC_WM_APPROVE: { labelKey: 'adminUsers.audit.eventType.docWmApprove', color: 'bg-status-purple-text' },
