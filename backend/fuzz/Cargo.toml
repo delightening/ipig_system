@@ -18,13 +18,24 @@ path = ".."
 [workspace]
 members = ["."]
 
-# Fuzz 目標定義
+# Fuzz 目標定義（都只轉呼叫 backend/src/fuzzing.rs）
 [[bin]]
-name = "fuzz_ear_tag"
-path = "fuzz_targets/fuzz_ear_tag.rs"
+name = "animal_import"
+path = "fuzz_targets/animal_import.rs"
+test = false
 doc = false
+bench = false
 
 [[bin]]
-name = "fuzz_sku_parse"
-path = "fuzz_targets/fuzz_sku_parse.rs"
+name = "product_import"
+path = "fuzz_targets/product_import.rs"
+test = false
 doc = false
+bench = false
+
+[[bin]]
+name = "json_import"
+path = "fuzz_targets/json_import.rs"
+test = false
+doc = false
+bench = false

@@ -50,11 +50,13 @@ pub fn push_taiwan_date_range(
     date_to: Option<chrono::NaiveDate>,
 ) {
     if let Some(from) = date_from {
+        // SQL-SAFE: column 是 &'static str，由呼叫端寫死欄位名；日期走 push_bind
         qb.push(format!(" AND {column} >= ("));
         qb.push_bind(from);
         qb.push("::date::timestamp AT TIME ZONE 'Asia/Taipei')");
     }
     if let Some(to) = date_to {
+        // SQL-SAFE: 同上，column 是 &'static str
         qb.push(format!(" AND {column} < (("));
         qb.push_bind(to);
         qb.push("::date + 1)::timestamp AT TIME ZONE 'Asia/Taipei')");

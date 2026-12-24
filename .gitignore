@@ -214,3 +214,9 @@ AGENTS.md
 
 # de-identification map: real values, must never be committed
 scripts/migration/deid-map.local.tsv
+
+# cargo-fuzz 產物（seeds/ 要進版控，其餘不用）
+/backend/fuzz/Cargo.lock
+/backend/fuzz/corpus/
+/backend/fuzz/artifacts/
+!/backend/fuzz/seeds/**/*.csv

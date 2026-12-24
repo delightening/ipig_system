@@ -9,7 +9,7 @@
 //! - `claim_batch` (worker): PENDING/FAILED → SENDING（`FOR UPDATE SKIP LOCKED`）
 //! - `mark_done` (worker): SENDING → DONE
 //! - `mark_failed` (worker): SENDING → FAILED 或 DEAD（依 attempt_count）
-//! - `reset_stuck` (cron): SENDING (>10min) → PENDING
+//! - `reset_stuck` (cron): SENDING (>10min) → PENDING 或 DEAD（同樣計入 attempt_count）
 //!
 //! Design doc: `docs/design/r30-3-event-outbox.md`
 
@@ -30,6 +30,9 @@ pub use email_adapter::EmailAdapter;
 
 /// `last_error` 寫入長度上限（DB 端 LEFT 截斷防無界增長）。
 const MAX_LAST_ERROR_LEN: i32 = 2000;
+
+/// 累計失敗幾次進 DEAD（首次 + 5 次 retry）。`mark_failed` 與 `reset_stuck` 共用。
+const MAX_ATTEMPTS: i32 = 6;
 
 /// 一筆 outbox 事件（worker 取出後傳給 ChannelAdapter::send）。
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
@@ -131,7 +134,7 @@ impl OutboxService {
     /// Worker 用：原子 claim 一批待處理事件並標記 SENDING。
     ///
     /// CTE + `FOR UPDATE SKIP LOCKED`：多 worker 互斥；單一 round trip。
-    /// `attempt_count` 不在 claim 時遞增 — 只在 mark_failed 時遞增。
+    /// `attempt_count` 不在 claim 時遞增 — 只在 mark_failed / reset_stuck 時遞增。
     pub async fn claim_batch(pool: &PgPool, limit: i32) -> Result<Vec<OutboxEvent>> {
         let events = sqlx::query_as::<_, OutboxEvent>(
             r#"
@@ -208,31 +211,51 @@ impl OutboxService {
     }
 
     /// Cron 用：把卡 `SENDING` 超過 10 分鐘的 row 重設回 `PENDING`，讓 worker 重取。
-    /// 場景：worker process crash / OOM / kill -9 而沒走 mark_done/failed 路徑。
+    /// 場景：worker process crash / OOM / kill -9 而沒走 mark_done/failed 路徑，
+    /// 或信已寄出但 `mark_done` 寫入失敗。
+    ///
+    /// 每次重設都計入 `attempt_count`，累計 [`MAX_ATTEMPTS`] 次轉 DEAD。
+    /// 沒有這個上限的話，「寄出成功、標記失敗」的事件會每 10 分鐘重寄一次，永遠不停。
+    /// 回傳被處理的 row 數（PENDING + DEAD）。
     pub async fn reset_stuck(pool: &PgPool) -> Result<u64> {
-        let rows = sqlx::query(
+        let rows: Vec<(Uuid, String, i32)> = sqlx::query_as(
             r#"
             UPDATE event_outbox
-            SET status = $1,
+            SET status = CASE WHEN attempt_count + 1 >= $4 THEN $5 ELSE $1 END,
+                attempt_count = attempt_count + 1,
                 started_at = NULL,
                 last_error = LEFT(COALESCE(last_error, '') ||
                     CASE WHEN COALESCE(last_error,'')='' THEN '' ELSE ' | ' END ||
                     'reset from stuck SENDING at ' || TO_CHAR(NOW(), 'YYYY-MM-DD HH24:MI:SS'), $3)
             WHERE status = $2
               AND started_at < NOW() - INTERVAL '10 minutes'
+            RETURNING id, status, attempt_count
             "#,
         )
         .bind(OutboxStatus::Pending.as_str())
         .bind(OutboxStatus::Sending.as_str())
         .bind(MAX_LAST_ERROR_LEN)
-        .execute(pool)
-        .await?
-        .rows_affected();
+        .bind(MAX_ATTEMPTS)
+        .bind(OutboxStatus::Dead.as_str())
+        .fetch_all(pool)
+        .await?;
 
-        if rows > 0 {
-            tracing::warn!(rows, "outbox: reset stuck SENDING events back to PENDING");
+        for (id, status, attempt_count) in &rows {
+            if status == OutboxStatus::Dead.as_str() {
+                tracing::error!(
+                    outbox_id = %id,
+                    attempt_count,
+                    "outbox: stuck event moved to DEAD after exhausting retries"
+                );
+            } else {
+                tracing::warn!(
+                    outbox_id = %id,
+                    attempt_count,
+                    "outbox: reset stuck SENDING event back to PENDING"
+                );
+            }
         }
-        Ok(rows)
+        Ok(rows.len() as u64)
     }
 }
 
@@ -336,7 +359,7 @@ fn compute_next_attempt(new_attempt_count: i32) -> (OutboxStatus, DateTime<Utc>)
         3 => (OutboxStatus::Failed, now + Duration::minutes(10)),
         4 => (OutboxStatus::Failed, now + Duration::hours(1)),
         5 => (OutboxStatus::Failed, now + Duration::hours(6)),
-        // 6 次失敗（已包含首次 + 5 retry）→ 終態 DEAD
+        // MAX_ATTEMPTS（6）次失敗，已包含首次 + 5 retry → 終態 DEAD
         _ => (OutboxStatus::Dead, now),
     }
 }

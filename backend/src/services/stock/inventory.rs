@@ -389,6 +389,7 @@ impl StockService {
             ORDER BY w.code, sl.code, sli.expiry_date, sli.batch_no
             "#
         );
+        // SQL-SAFE: shelf_sql 只嵌入編譯期常數 THRESHOLDS_IN_BASE_SQL，品項 id 走 bind
         let shelf_rows = sqlx::query_as::<_, InventoryOnHand>(sqlx::AssertSqlSafe(shelf_sql))
             .bind(product_id)
             .fetch_all(pool)
@@ -429,6 +430,7 @@ impl StockService {
             ORDER BY w.code
             "#
         );
+        // SQL-SAFE: agg_sql 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL、THRESHOLDS_IN_BASE_SQL，品項 id 走 bind
         let agg_rows = sqlx::query_as::<_, InventoryOnHand>(sqlx::AssertSqlSafe(agg_sql))
             .bind(product_id)
             .fetch_all(pool)

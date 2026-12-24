@@ -45,8 +45,17 @@ impl ProtocolService {
                 .await?
                 .ok_or_else(|| AppError::NotFound("Protocol not found".to_string()))?;
 
-        // CSO-r2 #2: 終態 / 已核准叢集 egress 鎖 — 防止已核准計畫經泛型 change_status
-        // 被退回 review pipeline、否決或刪除（既有 per-target guard 僅管控「進入」審查狀態）。
+        if matches!(
+            req.to_status,
+            ProtocolStatus::Submitted | ProtocolStatus::Resubmitted
+        ) {
+            return Err(AppError::BusinessRule(
+                "送審與重送請由計畫負責人使用「送審」功能，不能直接變更狀態".to_string(),
+            ));
+        }
+
+        // 來源 → 目標是否合法只看這張白名單。下方各段只檢查轉移成立後的附加條件，
+        // 不要在那裡再加來源狀態判斷。
         if !protocol.status.can_change_status_to(req.to_status) {
             return Err(AppError::BusinessRule(format!(
                 "不允許將計畫狀態從「{}」變更為「{}」",
@@ -260,30 +269,18 @@ impl ProtocolService {
             }
         }
 
-        // 驗證 DELETED 狀態：僅允許草稿或需修訂狀態
-        if req.to_status == ProtocolStatus::Deleted
-            && protocol.status != ProtocolStatus::Draft
-            && protocol.status != ProtocolStatus::RevisionRequired
+        // 補件中的計畫不經申請人重送而直接改回審查，只供撤回誤退，必填理由
+        //（2026-12-24 使用者裁定）；理由寫入活動歷程。
+        if protocol.status.resubmission_stage() == Some(req.to_status)
+            && req.remark.as_deref().unwrap_or("").trim().is_empty()
         {
-            return Err(AppError::BusinessRule(
-                "Only draft or revision-required protocols can be deleted".to_string(),
+            return Err(AppError::Validation(
+                "未經申請人重送而直接改回審查，必須填寫理由".to_string(),
             ));
         }
 
         // 驗證 UNDER_REVIEW 狀態必須提供三位審查委員
         if req.to_status == ProtocolStatus::UnderReview {
-            // 檢查上一個狀態（從預審、獸醫審查、提交/重送或延後審議進入）
-            if protocol.status != ProtocolStatus::VetReview
-                && protocol.status != ProtocolStatus::Resubmitted
-                && protocol.status != ProtocolStatus::PreReview
-                && protocol.status != ProtocolStatus::Submitted
-                && protocol.status != ProtocolStatus::Deferred
-            {
-                return Err(AppError::BusinessRule(
-                    "必須從提交、預審、獸醫審查、重送或延後審議狀態進入正式審查".to_string(),
-                ));
-            }
-
             let reviewer_ids = req
                 .reviewer_ids
                 .as_ref()
@@ -316,8 +313,8 @@ impl ProtocolService {
             }
         }
 
-        // 計劃負責人（SD）是結案雙簽的其中一方，進入任何審查關卡前都要指派。只檢查
-        // 「已送審 → 行政預審」的話，從已送審直接送獸醫審查就會繞過。
+        // 計劃負責人（SD）是結案雙簽的其中一方，進入任何審查關卡前都要指派。已在
+        // 審查流程中的舊資料也適用，所以三關都檢查。
         // 未指派者隨時可由執行秘書補指派（見 `update` 的首次指派例外），不會因此卡住。
         if matches!(
             req.to_status,
@@ -329,64 +326,13 @@ impl ProtocolService {
             ));
         }
 
-        // 驗證 PRE_REVIEW 狀態必須從 SUBMITTED、RESUBMITTED 或 PRE_REVIEW_REVISION_REQUIRED 進入
-        if req.to_status == ProtocolStatus::PreReview
-            && protocol.status != ProtocolStatus::Submitted
-            && protocol.status != ProtocolStatus::Resubmitted
-            && protocol.status != ProtocolStatus::PreReviewRevisionRequired
-        {
-            return Err(AppError::BusinessRule(
-                "必須從已送審或行政補件狀態進入行政預審".to_string(),
-            ));
-        }
-
-        // 驗證 PRE_REVIEW_REVISION_REQUIRED 狀態必須從 PRE_REVIEW 進入
-        if req.to_status == ProtocolStatus::PreReviewRevisionRequired
-            && protocol.status != ProtocolStatus::PreReview
-        {
-            return Err(AppError::BusinessRule(
-                "只能從行政預審狀態要求補件".to_string(),
-            ));
-        }
-
-        // 驗證 VET_REVIEW 狀態必須從 PRE_REVIEW、SUBMITTED、RESUBMITTED 或 VET_REVISION_REQUIRED 進入
-        if req.to_status == ProtocolStatus::VetReview
-            && protocol.status != ProtocolStatus::PreReview
-            && protocol.status != ProtocolStatus::Submitted
-            && protocol.status != ProtocolStatus::Resubmitted
-            && protocol.status != ProtocolStatus::VetRevisionRequired
-        {
-            return Err(AppError::BusinessRule(
-                "必須從行政預審、已送審、重送或獸醫修訂狀態進入獸醫審查".to_string(),
-            ));
-        }
-
-        // 驗證 VET_REVISION_REQUIRED 狀態必須從 VET_REVIEW 進入
-        if req.to_status == ProtocolStatus::VetRevisionRequired
-            && protocol.status != ProtocolStatus::VetReview
-        {
-            return Err(AppError::BusinessRule(
-                "只能從獸醫審查狀態要求修訂".to_string(),
-            ));
-        }
-
         // 驗證 APPROVED / APPROVED_WITH_CONDITIONS 狀態：所有被指派的審查委員必須發表過意見
         if req.to_status == ProtocolStatus::Approved
             || req.to_status == ProtocolStatus::ApprovedWithConditions
         {
-            // 檢查是否從 UNDER_REVIEW（正式審查通過）、SUSPENDED（暫停復原）或
-            // APPROVED_WITH_CONDITIONS（附條件轉正式核准）狀態進入。三者皆沿用
-            // 原核准時留下的審查委員意見與電子簽章（暫停不會作廢簽章，作廢是
-            // admin 另呼叫 /signatures/:id/invalidate 的獨立動作），故下方
-            // 「審查委員均已表意」與「須有有效簽章」守衛仍照舊沿用同一套查詢。
-            if protocol.status != ProtocolStatus::UnderReview
-                && protocol.status != ProtocolStatus::Suspended
-                && protocol.status != ProtocolStatus::ApprovedWithConditions
-            {
-                return Err(AppError::BusinessRule(
-                    "必須從正式審查、已暫停或附條件核准狀態進入核准".to_string(),
-                ));
-            }
+            // 暫停復原與附條件轉正沿用原核准時留下的審查委員意見與電子簽章（暫停不會作廢
+            // 簽章，作廢是 admin 另呼叫 /signatures/:id/invalidate 的獨立動作），故下方
+            // 「審查委員均已表意」與「須有有效簽章」守衛沿用同一套查詢。
 
             // 查詢所有被指派的正式審查委員
             let assigned_reviewers: Vec<Uuid> = sqlx::query_scalar(
@@ -833,16 +779,12 @@ impl ProtocolService {
                 .await?
                 .ok_or_else(|| AppError::NotFound("Protocol not found".to_string()))?;
 
-        if before.status != ProtocolStatus::Draft
-            && before.status != ProtocolStatus::RevisionRequired
-            && before.status != ProtocolStatus::PreReviewRevisionRequired
-            && before.status != ProtocolStatus::VetRevisionRequired
-        {
+        let Some(new_status) = before.status.submission_target() else {
             return Err(AppError::BusinessRule(format!(
                 "Cannot submit protocol in {} status",
                 before.status.as_str()
             )));
-        }
+        };
 
         // 須知簽署門檻（PR-B）：須知為「初次送審」前的一次性簽署，故僅於 DRAFT→SUBMITTED 檢查。
         // 補件重送（*_REVISION_REQUIRED）不再要求——`acknowledge_notice` 僅允許 DRAFT 簽署、
@@ -868,12 +810,6 @@ impl ProtocolService {
         }
 
         Self::validate_protocol_content(&before.working_content)?;
-
-        let new_status = if before.status == ProtocolStatus::Draft {
-            ProtocolStatus::Submitted
-        } else {
-            ProtocolStatus::Resubmitted
-        };
 
         // 建立版本快照
         let version_no = Self::get_next_version_no_tx(&mut tx, id).await?;

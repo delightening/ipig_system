@@ -1,6 +1,8 @@
 pub mod config;
 pub mod constants;
 mod error;
+#[cfg(fuzzing)]
+pub mod fuzzing;
 pub mod handlers;
 pub mod middleware;
 pub mod models;

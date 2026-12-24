@@ -1,6 +1,6 @@
 //! R30-3a unit tests — pure logic only (DB-dependent paths covered by integration tests).
 
-use super::{compute_next_attempt, ChannelRegistry, OutboxEvent, OutboxStatus};
+use super::{compute_next_attempt, ChannelRegistry, OutboxEvent, OutboxStatus, MAX_ATTEMPTS};
 use chrono::Utc;
 use uuid::Uuid;
 
@@ -67,6 +67,16 @@ fn retry_table_attempt_5_returns_failed_with_6h_backoff() {
 fn retry_table_attempt_6_returns_dead() {
     let (status, _) = compute_next_attempt(6);
     assert_eq!(status, OutboxStatus::Dead);
+}
+
+/// `reset_stuck` 用 MAX_ATTEMPTS、`mark_failed` 用 retry 表，兩邊的 DEAD 門檻必須相同。
+#[test]
+fn max_attempts_matches_retry_table() {
+    assert_eq!(compute_next_attempt(MAX_ATTEMPTS).0, OutboxStatus::Dead);
+    assert_eq!(
+        compute_next_attempt(MAX_ATTEMPTS - 1).0,
+        OutboxStatus::Failed
+    );
 }
 
 #[test]
