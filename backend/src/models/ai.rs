@@ -32,19 +32,6 @@ impl crate::models::audit_diff::AuditRedact for AiApiKey {
     }
 }
 
-#[derive(Debug, Clone, FromRow)]
-pub struct AiQueryLog {
-    pub id: Uuid,
-    pub api_key_id: Uuid,
-    pub endpoint: String,
-    pub method: String,
-    pub query_summary: Option<serde_json::Value>,
-    pub response_status: i16,
-    pub duration_ms: i32,
-    pub source_ip: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
 // ── Request DTOs ──
 
 #[derive(Debug, Deserialize, ToSchema)]

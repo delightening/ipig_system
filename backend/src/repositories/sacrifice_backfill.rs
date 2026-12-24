@@ -49,17 +49,6 @@ impl SacrificeBackfillRepository {
         Ok(rows)
     }
 
-    /// 取動物目前的版本號（IACUC 補寫後版本會變，補登前重讀）。
-    pub async fn current_version(pool: &PgPool, animal_id: Uuid) -> Result<Option<i32>> {
-        let v = sqlx::query_scalar::<_, i32>(
-            "SELECT version FROM animals WHERE id = $1 AND deleted_at IS NULL",
-        )
-        .bind(animal_id)
-        .fetch_optional(pool)
-        .await?;
-        Ok(v)
-    }
-
     /// 重算單一欄位的 current_count（只動 `pens.current_count` 這個快取欄）。
     pub async fn recount_pen(pool: &PgPool, pen_id: Uuid) -> Result<()> {
         sqlx::query(

@@ -216,18 +216,6 @@ impl SkuService {
         Ok(after)
     }
 
-    /// 取得單一品類（含停用）
-    pub async fn get_category_by_code(pool: &PgPool, code: &str) -> Result<SkuCategory> {
-        let category: SkuCategory = sqlx::query_as(
-            "SELECT code, name, sort_order, is_active, created_at FROM sku_categories WHERE code = $1",
-        )
-        .bind(code)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Category not found".to_string()))?;
-        Ok(category)
-    }
-
     /// 更新子類（名稱、排序、啟用狀態）— Service-driven audit
     pub async fn update_subcategory(
         pool: &PgPool,
@@ -312,23 +300,6 @@ impl SkuService {
         .await?;
 
         Ok(after)
-    }
-
-    /// 取得單一子類（含停用）
-    pub async fn get_subcategory_by_codes(
-        pool: &PgPool,
-        category_code: &str,
-        code: &str,
-    ) -> Result<SkuSubcategory> {
-        let sub: SkuSubcategory = sqlx::query_as(
-            "SELECT id, category_code, code, name, sort_order, is_active, created_at FROM sku_subcategories WHERE category_code = $1 AND code = $2",
-        )
-        .bind(category_code)
-        .bind(code)
-        .fetch_optional(pool)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Subcategory not found".to_string()))?;
-        Ok(sub)
     }
 
     /// 新增子類 — Service-driven audit

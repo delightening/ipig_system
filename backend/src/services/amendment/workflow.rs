@@ -547,16 +547,6 @@ impl AmendmentService {
         Ok(amendment)
     }
 
-    /// 從原計畫複製審查委員（pool 版，向後相容）
-    pub async fn assign_reviewers_from_protocol(
-        pool: &PgPool,
-        amendment_id: Uuid,
-        protocol_id: Uuid,
-        assigned_by: Uuid,
-    ) -> Result<Vec<AmendmentReviewAssignment>> {
-        Self::assign_reviewers_inner(pool, amendment_id, protocol_id, assigned_by).await
-    }
-
     /// 從原計畫複製審查委員（tx 版，由 classify 使用以保證原子性）
     async fn assign_reviewers_from_protocol_tx(
         tx: &mut Transaction<'_, Postgres>,

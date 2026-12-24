@@ -418,24 +418,6 @@ impl AnimalService {
         ))
     }
 
-    /// 取得使用者關聯計畫的 IACUC 編號清單
-    /// 透過 user_protocols 表查詢使用者作為 PI/CO_EDITOR/CLIENT 的計畫
-    pub async fn get_user_iacuc_nos(pool: &PgPool, user_id: Uuid) -> Result<Vec<String>> {
-        let iacuc_nos: Vec<String> = sqlx::query_scalar(
-            r#"
-            SELECT DISTINCT p.iacuc_no
-            FROM protocols p
-            INNER JOIN user_protocols up ON up.protocol_id = p.id
-            WHERE up.user_id = $1 AND p.iacuc_no IS NOT NULL
-            "#,
-        )
-        .bind(user_id)
-        .fetch_all(pool)
-        .await?;
-
-        Ok(iacuc_nos)
-    }
-
     /// 依欄位分組取得動物
     pub async fn list_by_pen(pool: &PgPool) -> Result<Vec<AnimalsByPen>> {
         let mut animals = sqlx::query_as::<_, AnimalListItem>(

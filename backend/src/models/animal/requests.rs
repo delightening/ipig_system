@@ -513,19 +513,6 @@ pub struct AnimalImportBatch {
     pub completed_at: Option<DateTime<Utc>>,
 }
 
-/// 紀錄版本歷史
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct RecordVersion {
-    pub id: Uuid,
-    pub record_type: String,
-    pub record_id: Uuid,
-    pub version_no: i32,
-    pub snapshot: serde_json::Value,
-    pub diff_summary: Option<String>,
-    pub changed_by: Option<Uuid>,
-    pub changed_at: DateTime<Utc>,
-}
-
 /// 匯入錯誤詳情
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ImportErrorDetail {
@@ -945,21 +932,6 @@ pub struct DeleteRequest {
     pub reason: String,
 }
 
-/// 變更原因記錄
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct ChangeReason {
-    pub id: Uuid,
-    pub entity_type: String,
-    pub entity_id: String,
-    pub change_type: String,
-    pub reason: String,
-    pub old_values: Option<serde_json::Value>,
-    pub new_values: Option<serde_json::Value>,
-    pub changed_fields: Option<Vec<String>>,
-    pub changed_by: Uuid,
-    pub changed_at: DateTime<Utc>,
-}
-
 /// 電子簽章（Phase 2）
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct ElectronicSignature {
@@ -977,64 +949,6 @@ pub struct ElectronicSignature {
     pub invalidated_reason: Option<String>,
     pub invalidated_at: Option<DateTime<Utc>>,
     pub invalidated_by: Option<Uuid>,
-}
-
-/// 記錄附註（Phase 2）
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct RecordAnnotation {
-    pub id: Uuid,
-    pub record_type: String,
-    pub record_id: Uuid,
-    pub annotation_type: String,
-    pub content: String,
-    pub created_by: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub signature_id: Option<Uuid>,
-}
-
-/// 帶變更原因的更新動物請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdateAnimalWithReasonRequest {
-    #[serde(flatten)]
-    pub data: UpdateAnimalRequest,
-    #[validate(length(min = 1, message = "變更原因為必填"))]
-    pub change_reason: String,
-}
-
-/// 帶變更原因的更新觀察紀錄請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdateObservationWithReasonRequest {
-    #[serde(flatten)]
-    pub data: UpdateObservationRequest,
-    #[validate(length(min = 1, message = "變更原因為必填"))]
-    pub change_reason: String,
-}
-
-/// 帶變更原因的更新手術紀錄請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdateSurgeryWithReasonRequest {
-    #[serde(flatten)]
-    pub data: UpdateSurgeryRequest,
-    #[validate(length(min = 1, message = "變更原因為必填"))]
-    pub change_reason: String,
-}
-
-/// 帶變更原因的更新體重紀錄請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdateWeightWithReasonRequest {
-    #[serde(flatten)]
-    pub data: UpdateWeightRequest,
-    #[validate(length(min = 1, message = "變更原因為必填"))]
-    pub change_reason: String,
-}
-
-/// 帶變更原因的更新疫苗紀錄請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdateVaccinationWithReasonRequest {
-    #[serde(flatten)]
-    pub data: UpdateVaccinationRequest,
-    #[validate(length(min = 1, message = "變更原因為必填"))]
-    pub change_reason: String,
 }
 
 // ============================================

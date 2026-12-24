@@ -86,13 +86,6 @@ impl JwtBlacklist {
         }
     }
 
-    /// 撤銷 JWT（僅寫入記憶體，向後相容）
-    pub fn revoke_memory_only(&self, jti: String, exp: i64) {
-        if let Ok(mut map) = self.revoked.write() {
-            map.insert(jti, exp);
-        }
-    }
-
     /// 檢查 JWT 是否已撤銷
     /// HIGH-01: 使用 read() 允許並發讀取；RwLock 中毒時 fail-closed（拒絕存取）
     pub fn is_revoked(&self, jti: &str) -> bool {
@@ -101,39 +94,6 @@ impl JwtBlacklist {
             Err(_) => {
                 tracing::error!("[JwtBlacklist] RwLock 中毒，啟用 fail-closed 策略");
                 true // 中毒時拒絕存取
-            }
-        }
-    }
-
-    /// 檢查 JWT 是否已撤銷（含 DB 回查）
-    /// 記憶體 miss 時查 DB，並回填快取
-    pub async fn is_revoked_with_db(&self, jti: &str, pool: &PgPool) -> bool {
-        // 先查記憶體
-        if self.is_revoked(jti) {
-            return true;
-        }
-
-        // 記憶體 miss，查 DB（HIGH-02: 取得真實 expires_at 以正確回填快取）
-        match sqlx::query_as::<_, (i64,)>(
-            r#"SELECT EXTRACT(EPOCH FROM expires_at)::bigint
-               FROM jwt_blacklist WHERE jti = $1 AND expires_at > NOW()"#,
-        )
-        .bind(jti)
-        .fetch_optional(pool)
-        .await
-        {
-            Ok(Some((expires_at_ts,))) => {
-                tracing::debug!("[JwtBlacklist] DB 命中，回填快取 jti={}", jti);
-                // HIGH-02: 使用 DB 中的真實過期時間，而非任意 now+3600
-                if let Ok(mut map) = self.revoked.write() {
-                    map.insert(jti.to_string(), expires_at_ts);
-                }
-                true
-            }
-            Ok(None) => false,
-            Err(e) => {
-                tracing::warn!("[JwtBlacklist] 查詢 DB 失敗: {} (jti={})", e, jti);
-                false // DB 查詢失敗時，依記憶體結果
             }
         }
     }
