@@ -105,7 +105,9 @@ pub use auth::{google_oidc, AuthService};
 pub use calendar::CalendarService;
 pub use document::DocumentService;
 pub use email::{EmailService, PasswordChangeKind, RenderedEmail};
-pub use equipment::{EquipmentService, MAINTENANCE_RESIGN_SUPERSEDE_REASON};
+pub use equipment::{
+    EquipmentService, DISPOSAL_RESIGN_SUPERSEDE_REASON, MAINTENANCE_RESIGN_SUPERSEDE_REASON,
+};
 pub use euthanasia::EuthanasiaService;
 pub use facility::FacilityService;
 pub use file::{FileCategory, FileService, UploadResult};

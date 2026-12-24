@@ -459,3 +459,54 @@ async fn sign_maintenance_reviewer_supersedes_leftover_and_completes() {
             .expect("fetch record status");
     assert_eq!(rec_status, "completed", "驗收完成後紀錄應轉為 completed");
 }
+
+// ── 驗收通過只恢復「維修中」的設備 ──
+//
+// 修復前：驗收通過會無條件把設備改回啟用，已報廢或閒置的設備因此被一張舊維修單「復活」，
+// 繞過報廢恢復與閒置恢復各自的核准流程。
+#[tokio::test]
+#[serial]
+async fn approving_maintenance_only_restores_equipment_under_repair() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let creator_id = seed_internal_user(&app, "creator").await;
+
+    for (before, expected) in [
+        ("under_repair", "active"),
+        ("decommissioned", "decommissioned"),
+        ("inactive", "inactive"),
+    ] {
+        let equipment_id = seed_equipment(&app).await;
+        sqlx::query(
+            "UPDATE equipment SET status = $2::equipment_status, is_active = false WHERE id = $1",
+        )
+        .bind(equipment_id)
+        .bind(before)
+        .execute(&app.db_pool)
+        .await
+        .expect("set equipment status");
+        let record_id = seed_pending_review_record(&app, equipment_id, creator_id).await;
+
+        let res = app
+            .auth_post(
+                &format!("/api/v1/equipment-maintenance/{record_id}/review"),
+                &serde_json::json!({ "approved": true }),
+                &token,
+            )
+            .await;
+        assert!(
+            res.status().is_success(),
+            "{before} 的設備仍應可完成驗收，實得 {}",
+            res.status()
+        );
+
+        let (status, is_active): (String, bool) =
+            sqlx::query_as("SELECT status::text, is_active FROM equipment WHERE id = $1")
+                .bind(equipment_id)
+                .fetch_one(&app.db_pool)
+                .await
+                .expect("fetch equipment");
+        assert_eq!(status, expected, "驗收前為 {before}");
+        assert_eq!(is_active, expected == "active", "驗收前為 {before}");
+    }
+}

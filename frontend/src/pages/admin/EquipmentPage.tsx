@@ -22,7 +22,7 @@ import api from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
-import { useAuthHasPermission } from '@/stores/auth'
+import { useAuthHasPermission, useAuthUser } from '@/stores/auth'
 import type { PaginatedResponse } from '@/types/common'
 
 import type {
@@ -32,6 +32,7 @@ import type {
   CalibrationForm,
   MaintenanceRecordWithDetails,
   AnnualPlanWithEquipment,
+  DisposalWithDetails,
   EquipmentSupplierWithPartner,
 } from './types'
 
@@ -54,6 +55,7 @@ import { MaintenanceTabContent } from './components/MaintenanceTabContent'
 import { MaintenanceHistoryDialog } from './components/MaintenanceHistoryDialog'
 import { MaintenanceReviewDialog } from './components/MaintenanceReviewDialog'
 import { DisposalTabContent } from './components/DisposalTabContent'
+import { DisposalSignDialog, type DisposalSignMode } from './components/DisposalSignDialog'
 import AnnualPlanTabContent from './components/AnnualPlanTabContent'
 import { EquipmentStatsCards } from './components/EquipmentStatsCards'
 import { IdleTabContent } from './components/IdleTabContent'
@@ -61,6 +63,7 @@ import { IdleTabContent } from './components/IdleTabContent'
 export function EquipmentPage() {
   const { t } = useTranslation()
   const hasPermission = useAuthHasPermission()
+  const currentUserId = useAuthUser()?.id
   const canManage = hasPermission('equipment.manage')
   const canReview = hasPermission('equipment.maintenance.review') || canManage
   const canApproveDisposal = hasPermission('equipment.disposal.approve')
@@ -73,6 +76,7 @@ export function EquipmentPage() {
   const [calibEquipmentFilter, setCalibEquipmentFilter] = useState('')
   const [calibPage, setCalibPage] = useState(1)
 
+  const [disposalAction, setDisposalAction] = useState<{ record: DisposalWithDetails; mode: DisposalSignMode } | null>(null)
   const [editingEquip, setEditingEquip] = useState<Equipment | null>(null)
   const [equipForm, setEquipForm] = useState<EquipmentForm>(emptyEquipForm())
   const [selectedPartnerIds, setSelectedPartnerIds] = useState<string[]>([])
@@ -172,9 +176,11 @@ export function EquipmentPage() {
   const {
     disposalData, disposalLoading, disposalPage, setDisposalPage,
     disposalForm, setDisposalForm,
-    approveDisposalMutation, restoreEquipmentMutation, createDisposalMutation,
+    approveDisposalMutation, signApplicantMutation, restoreEquipmentMutation, createDisposalMutation,
   } = useEquipmentDisposal({
     closeDisposalCreate: () => dialogs.close('disposalCreate'),
+    onDisposalProcessed: () => setDisposalAction(null),
+    onDisposalCreated: (record) => setDisposalAction({ record, mode: 'applicant' }),
   })
 
   const {
@@ -294,15 +300,6 @@ export function EquipmentPage() {
       equipment_id: equipmentList[0]?.id ?? '',
     })
     dialogs.open('disposalCreate')
-  }
-
-  const handleApproveDisposal = (id: string, approved: boolean) => {
-    const msg = approved
-      ? t('adminOps.equipment.confirm.approveDisposal')
-      : t('adminOps.equipment.confirm.rejectDisposal')
-    if (window.confirm(msg)) {
-      approveDisposalMutation.mutate({ id, approved })
-    }
   }
 
   const handleRestoreEquipment = (id: string) => {
@@ -463,7 +460,8 @@ export function EquipmentPage() {
             page={disposalPage}
             totalPages={disposalData?.total_pages ?? 1}
             onPageChange={setDisposalPage}
-            onApprove={handleApproveDisposal}
+            currentUserId={currentUserId}
+            onAction={(record, mode) => setDisposalAction({ record, mode })}
             onRestore={handleRestoreEquipment}
             onRequestDisposal={handleRequestDisposal}
           />
@@ -597,6 +595,21 @@ export function EquipmentPage() {
         isPending={createDisposalMutation.isPending}
         equipmentList={equipmentList}
       />
+      {disposalAction && (
+        <DisposalSignDialog
+          key={`${disposalAction.record.id}-${disposalAction.mode}`}
+          record={disposalAction.record}
+          mode={disposalAction.mode}
+          isPending={approveDisposalMutation.isPending || signApplicantMutation.isPending}
+          onClose={() => setDisposalAction(null)}
+          onSign={(signature) => {
+            const { id } = disposalAction.record
+            if (disposalAction.mode === 'approve') approveDisposalMutation.mutate({ id, approved: true, signature })
+            else signApplicantMutation.mutate({ id, signature })
+          }}
+          onReject={(reason) => approveDisposalMutation.mutate({ id: disposalAction.record.id, approved: false, reason })}
+        />
+      )}
     </div>
   )
 }

@@ -30,8 +30,9 @@
 //! 既有部署上歷史授予的 `equipment.manage` 不會被收回，所以實際差集會比
 //! `startup/permissions.rs` 讀起來的更大，且各部署不同。
 //!
-//! 而 `sign_disposal_approver_tx` 有「已簽章不得覆寫」的硬擋，所以他們簽完之後
-//! 真正有權核准的人反而簽不了章，單子卡在「已簽章、仍待核准」。
+//! 當時 `sign_disposal_approver_tx` 有「已簽章不得覆寫」的硬擋，所以他們簽完之後
+//! 真正有權核准的人反而簽不了章，單子卡在「已簽章、仍待核准」。（硬擋後來改為可重簽，
+//! 但核准必須由簽章本人執行，所以簽章與核准仍須是同一種權限。）
 //!
 //! 使用者 2026-08-26 裁定選項 B：收緊簽章判準，不放寬核准權
 //! （決定設備報廢的是設備維護人員）。
@@ -136,8 +137,7 @@ async fn disposal_sign_and_approve_require_the_same_permission() {
         "require_equipment_disposal_approve 又認了 equipment.manage。\n\
          那會讓 {gap:?} 這幾個角色簽得下核准人簽章、卻按不了核准鍵\n\
          （approve_disposal 只認 equipment.disposal.approve），\n\
-         而 sign_disposal_approver_tx 的「已簽章不得覆寫」會讓真正有權核准的人\n\
-         連簽章都補不上，單子卡在「已簽章、仍待核准」。\n\
+         單子會停在「已簽章、仍待核准」。\n\
          使用者 2026-08-26 裁定：收緊簽章、不放寬核准權。"
     );
 }
