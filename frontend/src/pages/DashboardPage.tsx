@@ -30,6 +30,7 @@ import {
   packLayoutCompact,
   buildResponsiveLayouts,
 } from '@/components/dashboard'
+import { EuthanasiaTodoBanner } from '@/components/dashboard/EuthanasiaTodoBanner'
 import { useWelcomeGuidePref } from '@/hooks/useWelcomeGuidePref'
 import { useDashboardData } from './dashboard/hooks/useDashboardData'
 import {
@@ -311,6 +312,7 @@ export function DashboardPage() {
         }
       />
 
+      {!isEditMode && <EuthanasiaTodoBanner />}
       {!isEditMode && !isLayoutPending && <RoleWelcomeGuide />}
       {isEditMode && <DashboardEditHint />}
 

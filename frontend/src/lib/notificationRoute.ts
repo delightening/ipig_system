@@ -39,9 +39,13 @@ export function notificationTargetPath(notification: {
         case 'overtime':
             return kind === 'action' ? '/hr/overtime?tab=approvals' : '/hr/overtime'
         case 'euthanasia_order':
+            // id 是「單據」的 id，不是動物的：先到中繼頁查出動物再轉過去
+            // （直接拼 `/animals/${id}` 會落在不存在的動物頁）。
+            return id ? `/euthanasia/orders/${id}` : null
         case 'euthanasia_appeal':
-            // 這兩種以動物為落點，沒帶 id 就無處可去
-            return id ? `/animals/${id}` : null
+            // 舊通知才有這個型別，id 是暫緩申請的 id，沒有端點能反查到動物。
+            // 落在儀表板：輪到自己的單會列在頂端的安樂死待辦。
+            return '/dashboard'
         case 'invitation':
             return '/hr/invitations'
         case 'expiry_warning':

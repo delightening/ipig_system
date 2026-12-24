@@ -7,6 +7,8 @@ mod equipment;
 mod invitation;
 mod protocol;
 
+pub use auth::PasswordChangeKind;
+
 use lettre::{
     message::{header::ContentType, Attachment, Body, MultiPart, SinglePart},
     transport::smtp::authentication::Credentials,

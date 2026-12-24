@@ -173,6 +173,14 @@ pub const REFRESH_TOKEN_REVOKED_PASSWORD_CHANGED: &str = "password_changed";
 pub const REFRESH_TOKEN_REVOKED_ADMIN_LOGOUT: &str = "admin_logout";
 /// R41-1: refresh 時 last_used_at 超過 idle window 時的撤銷 reason
 pub const REFRESH_TOKEN_REVOKED_IDLE_TIMEOUT: &str = "idle_timeout";
+/// SEC-AUDIT-009: refresh 時 token family 自登入起算超過絕對上限時的撤銷 reason
+pub const REFRESH_TOKEN_REVOKED_ABSOLUTE_TIMEOUT: &str = "absolute_timeout";
+/// SEC-AUDIT-009: 絕對 session 上限（分鐘）。自登入起算，不因活動或 token rotation 延長。
+///
+/// 2026-05-18: 480 (8h) → 1440 (24h)。原值 8h 與 idle timeout (8h) 重疊，違反
+/// 「連續操作不被登出」需求。24h 仍能阻止被偷的 token 永久續期，又允許
+/// 「整個工作日 + 加班 + 跨日」連續使用不被打斷。
+pub const ABSOLUTE_SESSION_TIMEOUT_MINUTES: i64 = 1440;
 /// R46-1: refresh token reuse race window — `rotated_at` 距今 ≤ 此秒數視為
 /// 併發 race（多分頁同時 refresh / 行動裝置斷網重試），不觸發 family revoke。
 ///
@@ -194,6 +202,8 @@ pub const REFRESH_TOKEN_REUSE_RACE_WINDOW_SECS: i64 = 300;
 pub const REFRESH_TOKEN_REUSE_STALE_THRESHOLD_SECS: i64 = 3600;
 /// R41-1: AppError::Validation 回傳的 session idle timeout 錯誤碼（前端依此 i18n）
 pub const SESSION_ERROR_IDLE_TIMEOUT: &str = "session_idle_timeout";
+/// SEC-AUDIT-009: session 超過絕對上限時的錯誤碼（與 idle timeout 同一條 401 路徑）
+pub const SESSION_ERROR_ABSOLUTE_TIMEOUT: &str = "session_absolute_timeout";
 
 /// Role codes
 pub const ROLE_SYSTEM_ADMIN: &str = "SYSTEM_ADMIN";

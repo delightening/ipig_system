@@ -12,6 +12,7 @@ mod amendment;
 mod animal;
 mod animal_medical_report;
 mod application_notice;
+pub mod attachment;
 pub mod audit;
 pub mod audit_chain_verify;
 mod auth;
@@ -99,11 +100,12 @@ pub use animal_medical_report::{
     AnimalMedicalReportService, MedicalTimelineEvent, WeeklyMedicalReportFilter,
 };
 pub use application_notice::ApplicationNoticeService;
+pub use attachment::AttachmentService;
 pub use audit::AuditService;
 pub use auth::{google_oidc, AuthService};
 pub use calendar::CalendarService;
 pub use document::DocumentService;
-pub use email::{EmailService, RenderedEmail};
+pub use email::{EmailService, PasswordChangeKind, RenderedEmail};
 pub use equipment::{EquipmentService, MAINTENANCE_RESIGN_SUPERSEDE_REASON};
 pub use euthanasia::EuthanasiaService;
 pub use facility::FacilityService;

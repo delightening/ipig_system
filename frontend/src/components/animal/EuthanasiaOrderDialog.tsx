@@ -16,6 +16,7 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { queryKeys } from '@/lib/queryKeys'
 import { uiLocale } from '@/lib/utils'
 import { Loader2, AlertOctagon, Clock } from 'lucide-react'
 
@@ -52,9 +53,8 @@ export function EuthanasiaOrderDialog({ open, onOpenChange, animalId, earTag, ia
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['animal', animalId] })
-            // 待處理安樂死單清單用 ['euthanasia-pending']（EuthanasiaPendingPanel）；
-            // 原 ['euthanasia-orders'] 無 query 消費（死 key）→ 開單後待處理面板不刷新。
-            queryClient.invalidateQueries({ queryKey: ['euthanasia-pending'] })
+            // 動物頁的安樂死單區塊與儀表板待辦都掛在這個前綴底下
+            queryClient.invalidateQueries({ queryKey: queryKeys.euthanasia.orders })
             toast({
                 title: t('animalActions.euthanasia.order.createdTitle'),
                 description: t('animalActions.euthanasia.order.createdDescription'),

@@ -8,6 +8,7 @@
 // - my_protocols: 使用者相關計畫查詢
 // - numbering: 計畫與 IACUC 編號生成
 // - review: 審查流程
+// - review_flow: 審查流程的查詢與通知（由 handler 下沉）
 // - status: 計畫狀態管理
 
 pub mod ai_review;
@@ -22,6 +23,7 @@ mod numbering;
 mod pi_delegate;
 mod pi_provision;
 mod review;
+mod review_flow;
 mod status;
 pub mod validation;
 

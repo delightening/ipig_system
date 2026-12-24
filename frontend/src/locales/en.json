@@ -5687,6 +5687,49 @@
         "reasonHint": "Describe in detail why euthanasia is needed, including the animal's condition and clinical signs...",
         "confirmCheckbox": "I have read and understood the notes above and confirm creating this euthanasia order",
         "confirmCreate": "Confirm Creation"
+      },
+      "status": {
+        "pending_pi": "Awaiting PI response",
+        "approved": "Approved, awaiting execution",
+        "appealed": "Deferral requested, no arbitrator yet",
+        "chair_arbitration": "Under chair arbitration",
+        "executed": "Executed",
+        "cancelled": "Cancelled"
+      },
+      "card": {
+        "title": "Euthanasia order",
+        "awaitingArbitrator": "No active IACUC chair was found, so this deferral request has no arbitrator. System administrators have been notified; the order will not be approved automatically until someone decides it."
+      },
+      "sign": {
+        "passwordLabel": "Password (signature verification) *",
+        "handwritingLabel": "Handwritten signature (optional)",
+        "approveDescription": "Once you approve, the ordering veterinarian may carry out the euthanasia. Your electronic signature will be recorded."
+      },
+      "execute": {
+        "action": "Carry out euthanasia",
+        "title": "Confirm euthanasia",
+        "description": "The animal will be marked as euthanized and removed from its pen. This cannot be undone and your electronic signature will be recorded.",
+        "confirm": "Confirm",
+        "doneTitle": "Euthanasia recorded",
+        "doneDescription": "The animal status has been updated and the signature recorded."
+      },
+      "withdraw": {
+        "action": "Withdraw order",
+        "title": "Withdraw euthanasia order",
+        "description": "You can withdraw before the PI responds. The order is cancelled and the PI is notified.",
+        "reasonLabel": "Reason for withdrawal *",
+        "reasonHint": "Explain why the order is withdrawn, e.g. the animal recovered, or the order was issued in error...",
+        "confirm": "Withdraw",
+        "doneTitle": "Order withdrawn",
+        "doneDescription": "The order has been cancelled and the PI notified."
+      },
+      "todo": {
+        "title": "Euthanasia orders awaiting your action",
+        "description": "{{count}} in total. These orders have a 24-hour deadline, after which the system proceeds automatically."
+      },
+      "redirect": {
+        "notFound": "This euthanasia order was not found, or you do not have permission to view it.",
+        "backToDashboard": "Back to dashboard"
       }
     },
     "importExport": {
@@ -9565,6 +9608,9 @@
         "transferReject": "Reject Animal Transfer",
         "exportSurgery": "Export Surgery Data",
         "exportBloodTest": "Export Blood Test Data",
+        "protocolExportAup": "Export AUP Protocol",
+        "protocolExportReviewResult": "Export Review Result",
+        "protocolExportReviewComments": "Export Review Comments",
         "animalMedicalWeeklyReportRead": "Read Medical Weekly Report",
         "docWmApprove": "Warehouse Manager Approve Document",
         "docAdminApprove": "Supervisor Approve Document",

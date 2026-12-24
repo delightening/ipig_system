@@ -4,6 +4,8 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::constants::ABSOLUTE_SESSION_TIMEOUT_MINUTES;
+use crate::services::AuthService;
 use crate::Result;
 
 pub struct SessionManager;
@@ -36,53 +38,91 @@ impl SessionManager {
         Ok(session_id)
     }
 
-    /// SEC-AUDIT-009: 絕對 session 最大存活時間（分鐘）
-    /// 無論活動與否，超過此時間的 session 一律失效
+    /// 把剛建立的 session 連到這次登入發出的 refresh token。
     ///
-    /// 2026-05-18: 480 (8h) → 1440 (24h)。原值 8h 與 idle timeout (8h) 重疊，
-    /// 違反「連續操作不被登出」需求。改成 24h 上限，仍能阻止被偷的 token
-    /// 永久續期，又允許「整個工作日 + 加班 + 跨日」連續使用不被打斷。
-    const ABSOLUTE_SESSION_TIMEOUT_MINUTES: i32 = 1440; // 24 小時
+    /// 連上之後，heartbeat 才分得出「是哪一個裝置在活動」。連不上（查不到 token、
+    /// DB 錯誤）只記 warn：這是活動紀錄，不該讓登入因此失敗。
+    pub async fn link_login_token(pool: &PgPool, session_id: Uuid, refresh_token: &str) {
+        let token_hash = AuthService::hash_token(refresh_token);
+        let linked = sqlx::query(
+            r#"
+            UPDATE user_sessions s
+            SET refresh_token_id = t.id
+            FROM refresh_tokens t
+            WHERE s.id = $1
+              AND t.token_hash = $2
+              AND t.user_id = s.user_id
+            "#,
+        )
+        .bind(session_id)
+        .bind(&token_hash)
+        .execute(pool)
+        .await;
 
-    /// 更新 Session 活動時間
+        match linked {
+            Ok(result) if result.rows_affected() == 0 => {
+                tracing::warn!(%session_id, "session 未能連到登入的 refresh token（查無對應 token）");
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(%session_id, "session 連到登入的 refresh token 失敗: {e}");
+            }
+        }
+    }
+
+    /// 記錄一次 heartbeat：更新「發出這次請求的那個 session」。
     ///
-    /// SEC-AUDIT-009: 加入絕對 session timeout 檢查，
-    /// 即使持續有活動，超過 8 小時的 session 也會被強制結束。
-    pub async fn update_activity(pool: &PgPool, session_id: Uuid, ip: Option<&str>) -> Result<()> {
+    /// 有 refresh token 時，用它所屬的 token family 找出對應的 session。refresh token
+    /// 每次輪替都會換新的一顆，但 family 不變，所以 session 只需連到登入當下那顆。
+    ///
+    /// 找不到時退回舊行為，更新該使用者最近開始的 session。會走到退回的情況：
+    /// 本功能上線前就建立的 session（沒有連結）、不帶 cookie 的 API 用戶端。
+    pub async fn record_heartbeat(
+        pool: &PgPool,
+        user_id: Uuid,
+        refresh_token: Option<&str>,
+        ip: Option<&str>,
+    ) -> Result<()> {
+        if let Some(token) = refresh_token {
+            let token_hash = AuthService::hash_token(token);
+            if Self::update_activity_by_token_hash(pool, user_id, &token_hash, ip).await? {
+                return Ok(());
+            }
+        }
+        Self::update_activity_by_user(pool, user_id, ip).await
+    }
+
+    /// 更新 refresh token 所屬 family 對應的 active session。回傳是否有更新到。
+    async fn update_activity_by_token_hash(
+        pool: &PgPool,
+        user_id: Uuid,
+        token_hash: &str,
+        ip: Option<&str>,
+    ) -> Result<bool> {
         let result = sqlx::query(
             r#"
             UPDATE user_sessions
             SET last_activity_at = NOW(),
                 page_view_count = page_view_count + 1,
-                ip_address = COALESCE($2::INET, ip_address)
-            WHERE id = $1 AND is_active = true
-              AND (NOW() - started_at) < INTERVAL '1 minute' * $3
+                ip_address = COALESCE($3::INET, ip_address)
+            WHERE user_id = $1
+              AND is_active = true
+              AND refresh_token_id IN (
+                  SELECT family.id
+                  FROM refresh_tokens current
+                  JOIN refresh_tokens family ON family.family_id = current.family_id
+                  WHERE current.token_hash = $2
+                    AND current.user_id = $1
+              )
             "#,
         )
-        .bind(session_id)
+        .bind(user_id)
+        .bind(token_hash)
         .bind(ip)
-        .bind(Self::ABSOLUTE_SESSION_TIMEOUT_MINUTES)
         .execute(pool)
         .await?;
 
-        // 若沒有更新任何列，表示 session 已超過絕對 timeout
-        if result.rows_affected() == 0 {
-            // 自動關閉超時 session
-            sqlx::query(
-                r#"
-                UPDATE user_sessions
-                SET is_active = false, ended_at = NOW(), ended_reason = 'absolute_timeout'
-                WHERE id = $1 AND is_active = true
-                  AND (NOW() - started_at) >= INTERVAL '1 minute' * $2
-                "#,
-            )
-            .bind(session_id)
-            .bind(Self::ABSOLUTE_SESSION_TIMEOUT_MINUTES)
-            .execute(pool)
-            .await?;
-        }
-
-        Ok(())
+        Ok(result.rows_affected() > 0)
     }
 
     /// 透過 user_id 更新最近的 active session 活動時間與 IP
@@ -180,6 +220,30 @@ impl SessionManager {
             "#,
         )
         .bind(inactive_minutes)
+        .execute(pool)
+        .await?;
+
+        Ok(result.rows_affected() as i64)
+    }
+
+    /// SEC-AUDIT-009：結束超過絕對上限的 Sessions（排程呼叫）。
+    ///
+    /// 真正擋住續用的是 refresh 流程（`AuthService::reject_if_absolute_timeout`）。
+    /// 這裡只讓 `user_sessions` 這份活動紀錄跟上：登入滿
+    /// `ABSOLUTE_SESSION_TIMEOUT_MINUTES` 的 session 標為結束，原因 `absolute_timeout`，
+    /// 管理頁才不會把早已不能續用的 session 顯示為進行中。
+    pub async fn end_absolute_timeout(pool: &PgPool) -> Result<i64> {
+        let result = sqlx::query(
+            r#"
+            UPDATE user_sessions
+            SET is_active = false,
+                ended_at = NOW(),
+                ended_reason = 'absolute_timeout'
+            WHERE is_active = true
+              AND started_at < NOW() - INTERVAL '1 minute' * $1
+            "#,
+        )
+        .bind(ABSOLUTE_SESSION_TIMEOUT_MINUTES as i32)
         .execute(pool)
         .await?;
 

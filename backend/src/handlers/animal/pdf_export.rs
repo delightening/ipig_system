@@ -18,8 +18,9 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
+        pdf_artifact::{self, doc_type, PdfExport, PdfFingerprint},
         pdf_service_client::{DocxRenderFormat, XlsxRenderFormat},
-        AnimalBloodTestService, AnimalMedicalService, AnimalService, AuditService, FileService,
+        AnimalBloodTestService, AnimalMedicalService, AnimalService, FileService,
     },
     AppError, AppState, Result,
 };
@@ -42,6 +43,7 @@ pub async fn export_animal_medical_pdf(
 
     let data = AnimalMedicalService::get_animal_medical_data(&state.db, animal_id).await?;
 
+    let mut fingerprint = None;
     let response = match req.format {
         crate::models::ExportFormat::Pdf => {
             // R32-A8a + coderabbit PR #332：source_name 已在 service 層 JOIN
@@ -49,6 +51,7 @@ pub async fn export_animal_medical_pdf(
                 .pdf_service
                 .render_medical_record_from_animal_data(&data, DocxRenderFormat::Pdf)
                 .await?;
+            fingerprint = Some(PdfFingerprint::of(&pdf_bytes));
             let filename = format!("medical_record_{}.pdf", animal_id);
             crate::utils::http::file_response_with_renderer(
                 pdf_bytes,
@@ -83,7 +86,8 @@ pub async fn export_animal_medical_pdf(
     };
 
     let actor = ActorContext::User(current_user.clone());
-    if let Err(e) = AuditService::log_activity_oneshot(
+    let resource_id = animal_id.to_string();
+    if let Err(e) = pdf_artifact::record_export(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -93,10 +97,16 @@ pub async fn export_animal_medical_pdf(
             data_diff: None,
             request_context: None,
         },
+        fingerprint.as_ref().map(|fingerprint| PdfExport {
+            resource_type: "animal",
+            resource_id: &resource_id,
+            doc_type: doc_type::MEDICAL_RECORD,
+            fingerprint,
+        }),
     )
     .await
     {
-        tracing::error!("寫入 user_activity_logs 失敗 (MEDICAL_EXPORT): {}", e);
+        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (MEDICAL_EXPORT): {}", e);
     }
 
     Ok(response)
@@ -164,7 +174,9 @@ pub async fn export_surgery_pdf_v3(
 
     let actor = ActorContext::User(current_user.clone());
     let display = format!("手術 {} ({})", surgery_id, surgery.surgery_date);
-    if let Err(e) = AuditService::log_activity_oneshot(
+    let fingerprint = PdfFingerprint::of(&bytes);
+    let resource_id = surgery_id.to_string();
+    if let Err(e) = pdf_artifact::record_export(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -174,10 +186,16 @@ pub async fn export_surgery_pdf_v3(
             data_diff: None,
             request_context: None,
         },
+        Some(PdfExport {
+            resource_type: "animal_surgeries",
+            resource_id: &resource_id,
+            doc_type: doc_type::SURGERY,
+            fingerprint: &fingerprint,
+        }),
     )
     .await
     {
-        tracing::error!("寫入 user_activity_logs 失敗 (EXPORT_SURGERY): {e}");
+        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (EXPORT_SURGERY): {e}");
     }
 
     let filename = format!(
@@ -210,6 +228,7 @@ pub async fn export_project_medical_pdf(
 
     let data = AnimalMedicalService::get_project_medical_data(&state.db, &iacuc_no).await?;
 
+    let mut fingerprint = None;
     let response = match req.format {
         crate::models::ExportFormat::Pdf => {
             // R32-A8d + coderabbit PR #332：source_name batch JOIN 已在 service 層
@@ -217,6 +236,7 @@ pub async fn export_project_medical_pdf(
                 .pdf_service
                 .render_project_medical_from_project_data(&data)
                 .await?;
+            fingerprint = Some(PdfFingerprint::of(&pdf_bytes));
             let filename = format!("project_medical_{}.pdf", iacuc_no);
             crate::utils::http::file_response_with_renderer(
                 pdf_bytes,
@@ -243,7 +263,8 @@ pub async fn export_project_medical_pdf(
 
     // 回應產生成功才記 EXPORT_MEDICAL：渲染失敗不應在稽核留下「已匯出」
     let actor = ActorContext::User(current_user.clone());
-    if let Err(e) = AuditService::log_activity_oneshot(
+    let resource_id = protocol_id.to_string();
+    if let Err(e) = pdf_artifact::record_export(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -253,12 +274,18 @@ pub async fn export_project_medical_pdf(
             data_diff: None,
             request_context: None,
         },
+        fingerprint.as_ref().map(|fingerprint| PdfExport {
+            resource_type: "protocol",
+            resource_id: &resource_id,
+            doc_type: doc_type::PROJECT_MEDICAL,
+            fingerprint,
+        }),
     )
     .await
     {
         tracing::error!(
             protocol_id = %protocol_id,
-            "寫入 user_activity_logs 失敗 (MEDICAL_EXPORT project): {e}"
+            "寫入匯出稽核與 PDF 存證失敗 (MEDICAL_EXPORT project): {e}"
         );
     }
 
@@ -567,7 +594,8 @@ pub async fn export_blood_test_pdf(
     let iacuc = animal.iacuc_no.as_deref().unwrap_or("unassigned");
     let actor = ActorContext::User(current_user.clone());
     let export_display = format!("[{}] {}", iacuc, animal.ear_tag);
-    log_blood_test_export(&state.db, &actor, animal_id, &export_display).await;
+    let fingerprint = PdfFingerprint::of(&pdf_bytes);
+    log_blood_test_export(&state.db, &actor, animal_id, &export_display, &fingerprint).await;
 
     let filename = format!("blood_test_{}_{}.pdf", iacuc, animal.ear_tag);
     crate::utils::http::file_response_with_renderer(
@@ -586,8 +614,10 @@ async fn log_blood_test_export(
     actor: &ActorContext,
     animal_id: Uuid,
     export_display: &str,
+    fingerprint: &PdfFingerprint,
 ) {
-    if let Err(e) = AuditService::log_activity_oneshot(
+    let resource_id = animal_id.to_string();
+    if let Err(e) = pdf_artifact::record_export(
         db,
         actor,
         ActivityLogEntry {
@@ -597,10 +627,16 @@ async fn log_blood_test_export(
             data_diff: None,
             request_context: None,
         },
+        Some(PdfExport {
+            resource_type: "animal",
+            resource_id: &resource_id,
+            doc_type: doc_type::BLOOD_TEST,
+            fingerprint,
+        }),
     )
     .await
     {
-        tracing::error!("寫入 user_activity_logs 失敗 (EXPORT_BLOOD_TEST): {}", e);
+        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (EXPORT_BLOOD_TEST): {}", e);
     }
 }
 

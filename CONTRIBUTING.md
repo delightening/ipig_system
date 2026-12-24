@@ -1,7 +1,7 @@
 # 貢獻指南 (Contributing Guide)
 
 > 適用對象：所有開發者、維護者、AI agent（Claude Code）。
-> 本檔說明「怎麼做」；「做什麼」詳見 docs/TODO.md嚗?冽?隞塚?；「系統架構」詳見 docs/README.md嚗?冽?隞塚?。
+> 本檔說明「怎麼做」；「做什麼」詳見 docs/TODO.md（內部文件）；「系統架構」詳見 docs/README.md（內部文件）。
 
 ---
 
@@ -27,8 +27,8 @@
 
 | 工具 | 最低版本 | 確認指令 |
 |------|----------|----------|
-| Rust | 1.82+ | `rustc --version` |
-| Node.js | 22.x LTS | `node --version` |
+| Rust | 1.99.1（由 `rust-toolchain.toml` 鎖定，rustup 會自動安裝） | `rustc --version` |
+| Node.js | 24.x（與 CI 相同） | `node --version` |
 | pnpm | 10.33.0 | `pnpm --version` |
 | Docker | 27+ | `docker --version` |
 | PostgreSQL | 16（透過 Docker） | — |
@@ -54,7 +54,7 @@ pnpm install
 pnpm dev
 ```
 
-詳見 docs/user/QUICK_START.md嚗?冽?隞塚?。
+詳見 docs/user/QUICK_START.md（內部文件）。
 
 ### 1.3 本地 CI 模擬
 
@@ -177,7 +177,7 @@ Now returns 403 with TOTP_NOT_CONFIGURED error code.
 - [ ] 標題格式：`<type>(<scope>): <subject>`
 - [ ] `cargo clippy` + `cargo test` 本地全綠
 - [ ] 若有 DB migration，已附 `migrations/down/` 對稱 migration
-- [ ] 若影響合規功能，已更新 `docs/glp/traceability-matrix.md`嚗?冽?隞塚?
+- [ ] 若影響合規功能，已更新 `docs/glp/traceability-matrix.md`（內部文件）
 - [ ] 已自我 review 一次（`git diff main...HEAD`）
 
 ### 4.3 Reviewer 指派
@@ -221,7 +221,7 @@ pnpm test:e2e                      # 全部執行
 pnpm test:e2e --grep "動物管理"    # 篩選指定流程
 ```
 
-詳見 docs/dev/e2e/README.md嚗?冽?隞塚?。
+詳見 docs/dev/e2e/README.md（內部文件）。
 
 ---
 
@@ -241,7 +241,7 @@ Handler → Service → Repository → Model
 
 - Handler 只做 HTTP 解析 + 回應組裝，**禁止在 handler 寫 SQL 或業務邏輯**
 - 錯誤統一使用 `AppError`，禁止 `unwrap()`（測試碼除外）
-- 函式長度 ≤ 50 行，圈複雜度 ≤ 10，參數數量 ≤ 5 個
+- 函式長度 ≤ 50 行，圈複雜度 ≤ 10，參數數量 ≤ 5 個。這是 review 標準；CI 的 clippy 門檻較寬（200 行、10 個參數、認知複雜度 30，見 `backend/clippy.toml`），只擋最離譜的情況
 - 魔術字串定義為 `const` 或 `enum`（見 `constants.rs`）
 
 ### 6.3 前端 (TypeScript / React)
@@ -270,11 +270,11 @@ cd frontend && pnpm lint
 
 | 檔案 | 更新時機 | 禁止事項 |
 |------|----------|----------|
-| `docs/TODO.md`嚗?冽?隞塚? | 完成任務 → 標 `[x]`；新任務 → 對應 section 補充 | 變更日誌（放 PROGRESS.md） |
-| `docs/PROGRESS.md §9`嚗?冽?隞塚? | 每次完成有意義的工作後新增一筆 | 任務狀態追蹤 |
+| `docs/TODO.md`（內部文件） | 完成任務 → 標 `[x]`；新任務 → 對應 section 補充 | 變更日誌（放 PROGRESS.md） |
+| `docs/PROGRESS.md §9`（內部文件） | 每次完成有意義的工作後新增一筆 | 任務狀態追蹤 |
 | `DESIGN.md Decisions Log` | 設計 / 架構決策 | 任務、進度 |
-| `docs/glp/traceability-matrix.md`嚗?冽?隞塚? | 新增或修改合規功能 | — |
-| `docs/spec/`嚗?冽?隞塚? | 新增模組或修改 API contract | — |
+| `docs/glp/traceability-matrix.md`（內部文件） | 新增或修改合規功能 | — |
+| `docs/spec/`（內部文件） | 新增模組或修改 API contract | — |
 
 ### 7.2 文件撰寫原則
 
@@ -335,16 +335,16 @@ Actor 類型：
 
 ### 9.3 Traceability（追溯性）
 
-每次新增或修改合規功能後，更新 `docs/glp/traceability-matrix.md`嚗?冽?隞塚?：
+每次新增或修改合規功能後，更新 `docs/glp/traceability-matrix.md`（內部文件）：
 
 ```text
 | 條款 | 功能描述 | Migration | Service | Handler | Test |
 ```
 
 完整合規需求詳見：
-- docs/glp/traceability-matrix.md嚗?冽?隞塚?
-- docs/glp/R26_compliance_requirements.md嚗?冽?隞塚?
-- docs/spec/guides/AUDIT_LOGGING.md嚗?冽?隞塚?
+- docs/glp/traceability-matrix.md（內部文件）
+- docs/glp/R26_compliance_requirements.md（內部文件）
+- docs/spec/guides/AUDIT_LOGGING.md（內部文件）
 
 ---
 
