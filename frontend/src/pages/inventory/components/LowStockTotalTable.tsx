@@ -12,10 +12,10 @@ import {
 import { Loader2, Package, ChevronRight } from 'lucide-react'
 import { formatNumber, formatUom, cn } from '@/lib/utils'
 
-const COL_COUNT = 5
+const COL_COUNT = 6
 
-/** 低庫存狀態 Badge：缺貨 / 低於安全 */
-function StatusBadge({ status }: { status: string }) {
+/** 低庫存狀態 Badge：缺貨 / 低於安全庫存 / 低於補貨點 */
+function StatusBadge({ status }: { status: LowStockTotal['stock_status'] }) {
   const { t } = useTranslation()
   if (status === 'out_of_stock') {
     return (
@@ -26,7 +26,7 @@ function StatusBadge({ status }: { status: string }) {
   }
   return (
     <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-status-warning-bg text-status-warning-text text-xs font-medium">
-      {t('erpDocs.inventory.lowStock.belowSafety')}
+      {t(status === 'below_reorder' ? 'erpDocs.inventory.lowStock.belowReorder' : 'erpDocs.inventory.lowStock.belowSafety')}
     </span>
   )
 }
@@ -54,6 +54,7 @@ function WarehouseBreakdownRows({ item }: { item: LowStockTotal }) {
               {formatUom(item.base_uom)}
             </span>
           </TableCell>
+          <TableCell className="hidden md:table-cell" />
           <TableCell className="hidden md:table-cell" />
           <TableCell />
         </TableRow>
@@ -94,6 +95,7 @@ export function LowStockTotalTable({
               <TableHead className="text-right font-semibold">{t('erpDocs.inventory.lowStock.companyOnHand')}</TableHead>
               <TableHead className="font-semibold">{t('erpDocs.shared.unit')}</TableHead>
               <TableHead className="text-right font-semibold hidden md:table-cell">{t('erpDocs.inventory.safetyStock')}</TableHead>
+              <TableHead className="text-right font-semibold hidden md:table-cell">{t('erpDocs.inventory.reorderPoint')}</TableHead>
               <TableHead className="font-semibold">{t('erpDocs.shared.status')}</TableHead>
             </TableRow>
           </TableHeader>
@@ -150,6 +152,9 @@ export function LowStockTotalTable({
                       </TableCell>
                       <TableCell className="text-right hidden md:table-cell">
                         {item.safety_stock ? formatNumber(item.safety_stock, 0) : '-'}
+                      </TableCell>
+                      <TableCell className="text-right hidden md:table-cell">
+                        {item.reorder_point ? formatNumber(item.reorder_point, 0) : '-'}
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={item.stock_status} />

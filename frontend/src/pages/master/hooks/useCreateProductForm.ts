@@ -15,6 +15,7 @@ import type { ProductSuggestion } from '@/components/product/SmartInput'
 import type { QuickSelectItem, QuickSelectSpec } from '@/components/product/QuickSelectCard'
 import { initialFormData } from '../constants'
 import type { ProductFormData } from '../constants'
+import { outerConversion, toPackFields } from '../packaging'
 
 /**
  * R84-3：依 SKU 類別預填批號/效期追蹤旗標的「起點預設值」。
@@ -267,13 +268,15 @@ export function useCreateProductForm() {
         ? (formData.innerUnit || formData.baseUnit || 'EA')
         : (formData.baseUnit || 'EA')
 
-      const packUnit = formData.packagingLayers === 2
-        ? (formData.outerUnit || formData.innerUnit || consumptionUnit)
-        : (formData.innerUnit || formData.baseUnit || consumptionUnit)
-
-      const packQty = formData.packagingLayers === 2
-        ? (formData.outerUnit ? formData.innerQty : 1)
-        : (formData.innerQty * formData.baseQty)
+      const packaging = {
+        layers: formData.packagingLayers,
+        outerUnit: formData.outerUnit,
+        innerUnit: formData.innerUnit || formData.baseUnit || consumptionUnit,
+        baseUnit: consumptionUnit,
+        innerQty: formData.innerQty,
+        baseQty: formData.baseQty,
+      }
+      const { packUnit, packQty } = toPackFields(packaging)
 
       const subcategoryCode = hasSubcategories(formData.category)
         ? formData.subcategory
@@ -293,6 +296,7 @@ export function useCreateProductForm() {
         subcategory_code: subcategoryCode,
         pack_unit: packUnit,
         pack_qty: packQty,
+        uom_conversions: outerConversion(packaging),
       })
 
       return response.data

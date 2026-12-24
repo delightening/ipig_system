@@ -272,6 +272,14 @@ pub(crate) const ALT_UOMS_SUBQUERY: &str = "ARRAY(\
      WHERE c.product_id = p.id AND c.factor_to_base > 0 ORDER BY c.factor_to_base\
  )::text[]";
 
+/// 換算成基本單位的安全庫存與補貨點（外層 SQL 必須以 `p` 為 `products` 的別名）。
+///
+/// 庫存查詢的現有量永遠是基本單位，門檻卻可以用「盒」之類的單位設定，
+/// 直接選 `p.safety_stock` 會讓「5 盒」顯示成 5 個。與 `v_low_stock_alerts` 用同一個函式。
+pub(crate) const THRESHOLDS_IN_BASE_SQL: &str = "\
+     fn_qty_to_base(p.id, p.safety_stock, p.safety_stock_uom) AS safety_stock, \
+     fn_qty_to_base(p.id, p.reorder_point, p.reorder_point_uom) AS reorder_point";
+
 /// 依查詢條件綁定參數至 SQL query
 fn bind_list_params<'q>(
     mut q: sqlx::query::QueryAs<'q, sqlx::Postgres, Product, sqlx::postgres::PgArguments>,

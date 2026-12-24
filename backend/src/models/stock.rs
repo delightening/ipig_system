@@ -212,16 +212,12 @@ pub struct StockLedgerDetail {
     pub storage_location_name: Option<String>,
 }
 
-/// 低庫存警示（逐倉庫；`v_low_stock_alerts` view + 通知/email/排程專用）
+/// 低庫存警示（一品項一列，對應 view `v_low_stock_alerts`；通知、email、排程用）
 ///
-/// 注意：此 DTO 對應資料庫 view `v_low_stock_alerts`（每倉一列），由
-/// `services/notification/alert.rs` 以 `SELECT * → Vec<LowStockAlert>` 反序列化。
-/// 庫存查詢頁與 dashboard 低庫存計數已改用 [`LowStockTotal`]（全公司總量），
-/// 兩者刻意分流：通知保留逐倉庫早期預警，庫存查詢改全公司總量避免重複虛報。
+/// 與 [`LowStockTotal`] 讀同一個 view，差別只在後者多帶各倉分布。
+/// 門檻已換算成 `base_uom`。
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct LowStockAlert {
-    pub warehouse_id: Uuid,
-    pub warehouse_name: String,
     pub product_id: Uuid,
     pub product_sku: String,
     pub product_name: String,
@@ -244,7 +240,7 @@ pub struct LowStockWarehouseQty {
 /// 低庫存彙總（全公司總量 vs 公司預設安全庫存；一品項一筆）
 ///
 /// `safety_stock` 目前為 `products` 表的「公司預設安全庫存」（全倉庫共用一個值），
-/// 故警示以全公司總量 `total_on_hand` 判斷，避免同品項在多倉各自低於門檻而重複虛報。
+/// 故警示以全公司總量 `total_on_hand`（不含關閉低庫存警報的倉庫）判斷，避免同品項在多倉各自低於門檻而重複虛報。
 /// `warehouse_breakdown` 提供各倉分布供展開查看；未來若導入 per 倉庫安全庫存，
 /// 為加法擴充（覆寫表 + COALESCE），不需改動此結構。
 #[derive(Debug, Clone, Serialize)]

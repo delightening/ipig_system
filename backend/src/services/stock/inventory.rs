@@ -17,7 +17,10 @@ use crate::{
 };
 
 use super::StockService;
-use crate::repositories::{accounting::PRODUCT_AVG_COST_SQL, product::ALT_UOMS_SUBQUERY};
+use crate::repositories::{
+    accounting::PRODUCT_AVG_COST_SQL,
+    product::{ALT_UOMS_SUBQUERY, THRESHOLDS_IN_BASE_SQL},
+};
 
 /// `v_grn_line_unshelved` 查詢列，供分配時 FIFO 攤扣（最舊來源先扣）。
 #[derive(Debug, sqlx::FromRow)]
@@ -38,10 +41,23 @@ struct LowStockTotalRow {
     safety_stock: Option<Decimal>,
     reorder_point: Option<Decimal>,
     total_qty: Decimal,
-    warehouse_id: Uuid,
-    warehouse_code: String,
-    warehouse_name: String,
-    wh_qty: Decimal,
+    stock_status: String,
+    /// 四欄來自 LEFT JOIN：各倉都沒有庫存的品項為 NULL。
+    warehouse_id: Option<Uuid>,
+    warehouse_code: Option<String>,
+    warehouse_name: Option<String>,
+    wh_qty: Option<Decimal>,
+}
+
+impl LowStockTotalRow {
+    fn warehouse_qty(&self) -> Option<LowStockWarehouseQty> {
+        Some(LowStockWarehouseQty {
+            warehouse_id: self.warehouse_id?,
+            warehouse_code: self.warehouse_code.clone()?,
+            warehouse_name: self.warehouse_name.clone()?,
+            qty_on_hand: self.wh_qty?,
+        })
+    }
 }
 
 /// storage_location_inventory 查詢共用的動態 filter 建構器（keyword / product_id / batch_no）
@@ -217,7 +233,7 @@ impl StockService {
                 p.id as product_id, p.sku as product_sku, p.name as product_name,
                 p.base_uom, p.category_code,
                 sli.on_hand_qty as qty_on_hand, NULL::numeric as avg_cost,
-                sli.batch_no, sli.expiry_date, p.safety_stock, p.reorder_point,
+                sli.batch_no, sli.expiry_date, {THRESHOLDS_IN_BASE_SQL},
                 sli.updated_at as last_updated_at,
                 {alt} as alt_uoms
             FROM storage_location_inventory sli
@@ -257,7 +273,7 @@ impl StockService {
                 p.id as product_id, p.sku as product_sku, p.name as product_name,
                 p.base_uom, p.category_code,
                 sli.on_hand_qty as qty_on_hand, NULL::numeric as avg_cost,
-                sli.batch_no, sli.expiry_date, p.safety_stock, p.reorder_point,
+                sli.batch_no, sli.expiry_date, {THRESHOLDS_IN_BASE_SQL},
                 sli.updated_at as last_updated_at,
                 {alt} as alt_uoms
             FROM storage_location_inventory sli
@@ -282,7 +298,7 @@ impl StockService {
 
     /// 全倉庫概覽（無指定 warehouse_id）：每倉一列，僅顯示現有量 ≠ 0 的品項。
     ///
-    /// 低庫存改用 [`Self::get_low_stock_totals`]（全公司總量），不再經此路徑。
+    /// 低庫存用 [`Self::get_low_stock_totals`]（全公司總量），不經此路徑。
     async fn get_on_hand_all_warehouses(
         pool: &PgPool,
         query: &InventoryQuery,
@@ -312,7 +328,7 @@ impl StockService {
                 ), 0) as qty_on_hand,
                 pac.avg_cost,
                 NULL::varchar as batch_no, NULL::date as expiry_date,
-                p.safety_stock, p.reorder_point,
+                {THRESHOLDS_IN_BASE_SQL},
                 MAX(sl.created_at) as last_updated_at,
                 {alt} as alt_uoms
             FROM warehouses w
@@ -354,7 +370,7 @@ impl StockService {
         pool: &PgPool,
         product_id: Uuid,
     ) -> Result<Vec<InventoryOnHand>> {
-        let shelf_rows = sqlx::query_as::<_, InventoryOnHand>(
+        let shelf_sql = format!(
             r#"
             SELECT
                 sl.warehouse_id, w.code as warehouse_code, w.name as warehouse_name,
@@ -362,7 +378,7 @@ impl StockService {
                 p.id as product_id, p.sku as product_sku, p.name as product_name,
                 p.base_uom, p.category_code,
                 sli.on_hand_qty as qty_on_hand, NULL::numeric as avg_cost,
-                sli.batch_no, sli.expiry_date, p.safety_stock, p.reorder_point,
+                sli.batch_no, sli.expiry_date, {THRESHOLDS_IN_BASE_SQL},
                 sli.updated_at as last_updated_at
             FROM storage_location_inventory sli
             JOIN storage_locations sl ON sli.storage_location_id = sl.id
@@ -371,11 +387,12 @@ impl StockService {
             WHERE p.id = $1 AND sl.is_active = true AND w.is_active = true AND p.is_active = true
               AND sli.on_hand_qty > 0
             ORDER BY w.code, sl.code, sli.expiry_date, sli.batch_no
-            "#,
-        )
-        .bind(product_id)
-        .fetch_all(pool)
-        .await?;
+            "#
+        );
+        let shelf_rows = sqlx::query_as::<_, InventoryOnHand>(sqlx::AssertSqlSafe(shelf_sql))
+            .bind(product_id)
+            .fetch_all(pool)
+            .await?;
 
         let agg_sql = format!(
             r#"
@@ -394,7 +411,7 @@ impl StockService {
                 ), 0) as qty_on_hand,
                 pac.avg_cost,
                 NULL::varchar as batch_no, NULL::date as expiry_date,
-                p.safety_stock, p.reorder_point,
+                {THRESHOLDS_IN_BASE_SQL},
                 MAX(sl.created_at) as last_updated_at
             FROM warehouses w
             CROSS JOIN products p
@@ -474,7 +491,7 @@ impl StockService {
                 p.id as product_id, p.sku as product_sku, p.name as product_name,
                 p.base_uom, p.category_code,
                 sli.on_hand_qty as qty_on_hand, NULL::numeric as avg_cost,
-                sli.batch_no, sli.expiry_date, p.safety_stock, p.reorder_point,
+                sli.batch_no, sli.expiry_date, {THRESHOLDS_IN_BASE_SQL},
                 sli.updated_at as last_updated_at
             FROM storage_location_inventory sli
             JOIN storage_locations sl ON sli.storage_location_id = sl.id
@@ -501,45 +518,22 @@ impl StockService {
         Ok(q.fetch_all(pool).await?)
     }
 
-    /// 查詢低庫存彙總（全公司總量 < 公司預設安全庫存；一品項一筆 + 各倉分布）
+    /// 查詢低庫存彙總（一品項一筆 + 各倉分布）。
     ///
-    /// 與舊版逐倉庫比較不同：先加總**所有倉庫**該品項的庫存量（`stock_ledger`），再與
-    /// `products.safety_stock`（公司預設安全庫存）比較，避免同品項在多倉各自低於門檻而
-    /// 重複虛報。`warehouse_breakdown` 僅含該品項有庫存（qty ≠ 0）的倉庫，供 drill-down。
+    /// 判斷規則只寫在 `v_low_stock_alerts`（migration 032），通知與 email 讀同一個 view，
+    /// 所以三處不會各說各話。`warehouse_breakdown` 僅含有庫存（qty ≠ 0）且計入警報的倉庫，
+    /// 加總必等於 `total_on_hand`。
     pub async fn get_low_stock_totals(pool: &PgPool) -> Result<Vec<LowStockTotal>> {
         let rows: Vec<LowStockTotalRow> = sqlx::query_as(
             r#"
-            WITH wh_product AS (
-                SELECT
-                    w.id AS warehouse_id, w.code AS warehouse_code, w.name AS warehouse_name,
-                    p.id AS product_id, p.sku AS product_sku, p.name AS product_name,
-                    p.base_uom, p.safety_stock, p.reorder_point,
-                    COALESCE(SUM(
-                        CASE
-                            WHEN sl.direction IN ('in', 'transfer_in', 'adjust_in') THEN sl.qty_base
-                            WHEN sl.direction IN ('out', 'transfer_out', 'adjust_out') THEN -sl.qty_base
-                            ELSE 0
-                        END
-                    ), 0) AS wh_qty
-                FROM warehouses w
-                CROSS JOIN products p
-                LEFT JOIN stock_ledger sl ON w.id = sl.warehouse_id AND p.id = sl.product_id
-                WHERE w.is_active = true AND p.is_active = true AND p.safety_stock IS NOT NULL
-                GROUP BY w.id, w.code, w.name, p.id, p.sku, p.name, p.base_uom, p.safety_stock, p.reorder_point
-            ),
-            totals AS (
-                SELECT product_id, SUM(wh_qty) AS total_qty
-                FROM wh_product
-                GROUP BY product_id
-            )
             SELECT
-                wp.product_id, wp.product_sku, wp.product_name, wp.base_uom,
-                wp.safety_stock, wp.reorder_point, t.total_qty,
-                wp.warehouse_id, wp.warehouse_code, wp.warehouse_name, wp.wh_qty
-            FROM wh_product wp
-            JOIN totals t ON wp.product_id = t.product_id
-            WHERE t.total_qty < wp.safety_stock
-            ORDER BY wp.product_sku, wp.warehouse_code
+                a.product_id, a.product_sku, a.product_name, a.base_uom,
+                a.safety_stock, a.reorder_point, a.qty_on_hand AS total_qty, a.stock_status,
+                s.warehouse_id, s.warehouse_code, s.warehouse_name, s.qty_on_hand AS wh_qty
+            FROM v_low_stock_alerts a
+            LEFT JOIN v_alert_stock_by_warehouse s
+                   ON s.product_id = a.product_id AND s.qty_on_hand <> 0
+            ORDER BY a.product_sku, s.warehouse_code
             "#,
         )
         .fetch_all(pool)
@@ -550,39 +544,26 @@ impl StockService {
 
     /// 將扁平的「品項 × 倉庫」列彙總為一品項一筆 [`LowStockTotal`]。
     ///
-    /// rows 須已依 `product_sku` 排序（同品項相鄰）。breakdown 僅收 qty ≠ 0 的倉庫；
-    /// stock_status 依全公司總量判定（≤0 缺貨、否則低於安全）。
+    /// rows 須已依 `product_sku` 排序（同品項相鄰）。
     fn group_low_stock_rows(rows: Vec<LowStockTotalRow>) -> Vec<LowStockTotal> {
         let mut result: Vec<LowStockTotal> = Vec::new();
         for row in rows {
-            let entry = (row.wh_qty != Decimal::ZERO).then_some(LowStockWarehouseQty {
-                warehouse_id: row.warehouse_id,
-                warehouse_code: row.warehouse_code,
-                warehouse_name: row.warehouse_name,
-                qty_on_hand: row.wh_qty,
-            });
+            let entry = row.warehouse_qty();
             match result.last_mut() {
                 Some(last) if last.product_id == row.product_id => {
                     last.warehouse_breakdown.extend(entry);
                 }
-                _ => {
-                    let stock_status = if row.total_qty <= Decimal::ZERO {
-                        "out_of_stock".to_string()
-                    } else {
-                        "low".to_string()
-                    };
-                    result.push(LowStockTotal {
-                        product_id: row.product_id,
-                        product_sku: row.product_sku,
-                        product_name: row.product_name,
-                        base_uom: row.base_uom,
-                        total_on_hand: row.total_qty,
-                        safety_stock: row.safety_stock,
-                        reorder_point: row.reorder_point,
-                        stock_status,
-                        warehouse_breakdown: entry.into_iter().collect(),
-                    });
-                }
+                _ => result.push(LowStockTotal {
+                    product_id: row.product_id,
+                    product_sku: row.product_sku,
+                    product_name: row.product_name,
+                    base_uom: row.base_uom,
+                    total_on_hand: row.total_qty,
+                    safety_stock: row.safety_stock,
+                    reorder_point: row.reorder_point,
+                    stock_status: row.stock_status,
+                    warehouse_breakdown: entry.into_iter().collect(),
+                }),
             }
         }
         result

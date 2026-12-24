@@ -189,6 +189,7 @@ function BatchDetailRows({
 /** 單一庫存列（含可展開批號明細） */
 export function InventoryRow({
   item,
+  isLowStock,
   isShelfQuery,
   showBatchColumns,
   isOverviewMode,
@@ -198,6 +199,8 @@ export function InventoryRow({
   batchFilter,
 }: {
   item: InventoryOnHand
+  /** 該品項的全公司合計是否偏低（後端判斷），不看本列數量 */
+  isLowStock: boolean
   isShelfQuery: boolean
   showBatchColumns: boolean
   isOverviewMode: boolean
@@ -304,9 +307,9 @@ export function InventoryRow({
         </TableCell>
         <TableCell className="text-right hidden md:table-cell">
           {item.safety_stock ? (
-            <span className={cn(
+            <span title={isLowStock ? t('erpDocs.inventory.row.companyLowStock') : undefined} className={cn(
               "px-2 py-0.5 rounded text-xs",
-              parseFloat(item.qty_on_hand) <= parseFloat(item.safety_stock)
+              isLowStock
                 ? "bg-destructive/10 text-destructive font-bold"
                 : "text-muted-foreground"
             )}>

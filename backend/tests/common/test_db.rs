@@ -155,6 +155,40 @@ pub async fn seed_other_user(pool: &PgPool, label: &str) -> uuid::Uuid {
     id
 }
 
+/// 讓某倉某品項有 `qty`（基本單位）的現有量：建一張已核准 GRN 與一筆 'in' 流水。
+///
+/// 低庫存判斷（`v_low_stock_alerts`）的現有量取自 `stock_ledger`，多支測試共用。
+#[allow(dead_code)]
+pub async fn seed_ledger_in(pool: &PgPool, wh: uuid::Uuid, prod: uuid::Uuid, qty: i64) {
+    let doc_id = uuid::Uuid::new_v4();
+    let doc_no = format!("GRN-T-{}", &doc_id.simple().to_string()[..12]);
+    sqlx::query(
+        "INSERT INTO documents (id, doc_type, doc_no, status, warehouse_id, doc_date, created_by) \
+         VALUES ($1, 'GRN', $2, 'approved', $3, CURRENT_DATE, $4)",
+    )
+    .bind(doc_id)
+    .bind(&doc_no)
+    .bind(wh)
+    .bind(erp_backend::SYSTEM_USER_ID)
+    .execute(pool)
+    .await
+    .expect("seed GRN document");
+    sqlx::query(
+        "INSERT INTO stock_ledger \
+            (id, warehouse_id, product_id, trx_date, doc_type, doc_id, doc_no, direction, qty_base) \
+         VALUES ($1, $2, $3, NOW(), 'GRN', $4, $5, 'in', $6)",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(wh)
+    .bind(prod)
+    .bind(doc_id)
+    .bind(&doc_no)
+    .bind(rust_decimal::Decimal::from(qty))
+    .execute(pool)
+    .await
+    .expect("seed stock_ledger in");
+}
+
 /// 確認 `pool` 指向的資料庫是丟棄用測試庫；不是就 panic。
 ///
 /// 必須在 `sqlx::migrate!` 與任何寫入**之前**呼叫。**在確認之前不對目標資料庫

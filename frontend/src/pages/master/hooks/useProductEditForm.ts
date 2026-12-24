@@ -6,8 +6,8 @@ import { useTranslation } from 'react-i18next'
 import api, { Product } from '@/lib/api'
 import { useSkuCategories } from '@/hooks/useSkuCategories'
 import { toast } from '@/components/ui/use-toast'
-import { UOM_MAP } from '@/lib/utils'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { toPackFields, unitToCode } from '../packaging'
 
 export interface ExtendedProduct extends Product {
   category_code?: string
@@ -16,26 +16,13 @@ export interface ExtendedProduct extends Product {
   subcategory_name?: string
   pack_unit?: string
   pack_qty?: number
+  uom_conversions?: Array<{ uom: string; factor_to_base: string }>
   default_expiry_days?: number
-  safety_stock_uom?: string
-  reorder_point_uom?: string
   barcode?: string
   storage_condition?: string
   license_no?: string
   remark?: string
   tags?: string[]
-}
-
-/**
- * Reverse-lookup: display name or code -> unit code
- * ⚠️ 這裡比對的是 UOM_MAP 的**固定 zh-TW 名稱**（舊資料曾把中文單位名直接存進 base_uom／pack_unit），
- * 與目前 UI 語系無關，所以刻意不改走 i18n。
- */
-function unitToCode(value: string | undefined): string {
-  if (!value?.trim()) return ''
-  if (UOM_MAP[value]) return value
-  const entry = Object.entries(UOM_MAP).find(([, name]) => name === value)
-  return entry ? entry[0] : value
 }
 
 export interface ProductEditFormState {
@@ -177,9 +164,9 @@ export function useProductEditForm(id: string | undefined) {
       trackExpiry: product.track_expiry,
       defaultExpiryDays: product.default_expiry_days ?? '',
       safetyStock: product.safety_stock != null ? Number(product.safety_stock) : '',
-      safetyStockUom: product.safety_stock_uom ?? product.base_uom ?? '',
+      safetyStockUom: unitToCode(product.safety_stock_uom || product.base_uom),
       reorderPoint: product.reorder_point != null ? Number(product.reorder_point) : '',
-      reorderPointUom: product.reorder_point_uom ?? product.base_uom ?? '',
+      reorderPointUom: unitToCode(product.reorder_point_uom || product.base_uom),
       barcode: product.barcode ?? '',
       storageCondition: product.storage_condition ?? '',
       licenseNo: product.license_no ?? '',
@@ -194,24 +181,22 @@ export function useProductEditForm(id: string | undefined) {
       const subCode = hasSubcategories(form.categoryCode)
         ? form.subcategoryCode
         : form.categoryCode
-      const computedPackUnit =
-        form.packagingLayers === 2
-          ? form.outerUnitCode || form.innerUnitCode
-          : form.innerUnitCode
-      const computedPackQty =
-        form.packagingLayers === 2
-          ? form.outerUnitCode
-            ? form.innerQty
-            : 1
-          : form.innerQty * form.baseQty
+      const { packUnit, packQty } = toPackFields({
+        layers: form.packagingLayers,
+        outerUnit: form.outerUnitCode,
+        innerUnit: form.innerUnitCode,
+        baseUnit: form.baseUnitCode,
+        innerQty: form.innerQty,
+        baseQty: form.baseQty,
+      })
 
       return api.put(`/products/${id}`, {
         name: form.name.trim() || undefined,
         spec: form.spec.trim() || undefined,
         category_code: form.categoryCode || undefined,
         subcategory_code: subCode || undefined,
-        pack_unit: computedPackUnit || undefined,
-        pack_qty: computedPackQty || undefined,
+        pack_unit: packUnit || undefined,
+        pack_qty: packQty || undefined,
         track_batch: form.trackBatch,
         track_expiry: form.trackExpiry,
         default_expiry_days:
