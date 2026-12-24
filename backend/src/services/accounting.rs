@@ -130,7 +130,7 @@ fn retain_postable_lines(lines: Vec<PostingLine>) -> Vec<PostingLine> {
 ///
 /// 由 `post_balanced_entry` 在寫表頭前呼叫。零金額過濾後若仍出現方向不合法
 /// （例如負金額品項：借方被濾掉但貸方總額仍含該負值 → 不平衡）或借貸不對等，
-/// 寧可 fail fast（在 best-effort savepoint 內被攔下、不阻擋核准），也不要靜默
+/// 寧可 fail fast（整張核准回滾），也不要靜默
 /// 寫出不平衡傳票。
 fn validate_balanced(lines: &[PostingLine]) -> Result<()> {
     let mut total_debit = Decimal::ZERO;
@@ -156,10 +156,8 @@ impl AccountingService {
     /// 刻意**不**重跑 `post_document`——沖銷鏡射的是原單當初真的過了什麼帳，
     /// 而非用現在的平均成本重算（後者會因期間進貨而算出不同金額，兩張傳票就沖不平）。
     ///
-    /// ⚠️ 與一般核准的 `post_accounting_best_effort` 不同，本函式**沒有** SAVEPOINT 隔離：
-    /// 沖銷失敗必須讓整筆 tx rollback。庫存已經退回去、傳票卻沒鏡射成功的話，
-    /// 帳會永久歪掉且無從察覺——這條是合規路徑，不接受 best-effort。
-    /// （2026-07-23 使用者裁定，刻意偏離既有模式。）
+    /// 沖銷失敗必須讓整筆 tx rollback：庫存已經退回去、傳票卻沒鏡射成功的話，
+    /// 帳會永久歪掉且無從察覺。
     pub async fn reverse_document_posting(
         tx: &mut Transaction<'_, Postgres>,
         original: &Document,
@@ -239,7 +237,7 @@ impl AccountingService {
             // SO 一段式銷貨（migration 136）：核准即過帳，但**只記成本轉列**
             // （借：銷貨成本／貸：存貨），不記應收與收入——ERP 銷貨全為內部耗材領用，
             // 沒有真實對外收入可認列（見 crud.rs::validate_line_qty_price 與 ERP_SYSTEM.md §5.1）。
-            DocType::SO => Self::post_sales(tx, document, lines, approved_by).await,
+            DocType::SO => Self::post_sales(tx, document, approved_by).await,
             DocType::PR => Self::post_pr(tx, document, lines, approved_by).await,
             _ => Ok(()),
         }
@@ -264,26 +262,6 @@ impl AccountingService {
             .iter()
             .map(|l| l.qty * l.unit_price.unwrap_or(Decimal::ZERO))
             .sum()
-    }
-
-    /// 計算銷貨收入與銷貨成本（加權平均）
-    async fn calc_revenue_and_cogs(
-        tx: &mut Transaction<'_, Postgres>,
-        lines: &[DocumentLine],
-    ) -> Result<(Decimal, Decimal)> {
-        let mut revenue_total = Decimal::ZERO;
-        let mut cogs_total = Decimal::ZERO;
-
-        for line in lines {
-            let price = line.unit_price.unwrap_or(Decimal::ZERO);
-            revenue_total += line.qty * price;
-
-            let avg_cost = repo::find_avg_cost_by_product(tx, line.product_id).await?;
-            let cost = avg_cost.unwrap_or(price);
-            cogs_total += line.qty * cost;
-        }
-
-        Ok((revenue_total, cogs_total))
     }
 
     /// 建立傳票表頭 + 回傳 entry_id
@@ -397,16 +375,19 @@ impl AccountingService {
     /// R84-9（2026-07-23）：本函式原為 SO 與 DO 共用、依 doc_type 決定要不要記
     /// 應收+收入。DO 移除後 `post_document` 只會把 SO 派進來，該分支已不可達並一併清除，
     /// doc comment 同步改為 SO-only，避免後續維護者依舊契約把分支加回來。
+    ///
+    /// 金額取自庫存流水而非單據明細：明細的數量以領用單位（如「盒」）計，平均成本以
+    /// `base_uom`（如「雙」）計，直接相乘會少算一個換算率。流水在核准時已換算並記下成本，
+    /// 因此呼叫端必須先跑完 `StockService::process_document`。
     async fn post_sales(
         tx: &mut Transaction<'_, Postgres>,
         document: &Document,
-        lines: &[DocumentLine],
         approved_by: Uuid,
     ) -> Result<()> {
         let cogs_id = Self::require_account_id(tx, ACCT_COGS, "銷貨成本").await?;
         let inv_id = Self::require_account_id(tx, ACCT_INVENTORY, "存貨").await?;
 
-        let (_revenue_total, cogs_total) = Self::calc_revenue_and_cogs(tx, lines).await?;
+        let cogs_total = repo::sum_issued_cost(tx, document.id).await?;
 
         let candidates = vec![
             PostingLine::debit(cogs_id, cogs_total, "銷貨成本"),

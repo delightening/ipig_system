@@ -9,6 +9,8 @@ use crate::{
         LotReconciliation, LotReconciliationStatus, StockDirection, StockLedger, StockLedgerDetail,
         StockLedgerQuery,
     },
+    repositories::accounting as accounting_repo,
+    repositories::push_taiwan_date_range,
     services::WarehouseService,
     AppError, Result,
 };
@@ -223,7 +225,13 @@ impl StockService {
         let warehouse_id = line.warehouse_id.ok_or_else(|| {
             AppError::BusinessRule("SO 明細缺少倉庫（應於建/改單時由儲位反推回填）".to_string())
         })?;
-        Self::process_out_from_warehouse(tx, document, line, warehouse_id, drift).await
+        // 領用單不填單價，成本以核准當下的平均成本記在流水上，總帳與報表都讀這個值。
+        let avg_cost = accounting_repo::find_avg_cost_by_product(tx, line.product_id).await?;
+        let costed_line = DocumentLine {
+            unit_price: avg_cost.or(line.unit_price),
+            ..line.clone()
+        };
+        Self::process_out_from_warehouse(tx, document, &costed_line, warehouse_id, drift).await
     }
 
     /// 出庫扣帳共用 body（PR/DO 取表頭倉、SO 取逐行倉）：檢查庫存 → 寫 out 流水 → 扣儲位庫存。
@@ -491,6 +499,7 @@ impl StockService {
         warehouse_id: Uuid,
         product_id: Uuid,
     ) -> Result<()> {
+        let avg_cost = accounting_repo::find_avg_cost_by_product(tx, product_id).await?;
         sqlx::query(
             r#"
             INSERT INTO inventory_snapshots (warehouse_id, product_id, on_hand_qty_base, avg_cost, updated_at)
@@ -503,9 +512,7 @@ impl StockService {
                         ELSE 0
                     END
                 ), 0),
-                -- 平均成本只看入向：out 行的 unit_cost 是**售價**（SO/DO 認列營收用），
-                -- 混入會把快照 avg_cost 往售價方向拉高（與 find_avg_cost_by_product 同準則）。
-                AVG(unit_cost) FILTER (WHERE direction IN ('in', 'transfer_in', 'adjust_in')),
+                $3,
                 NOW()
             FROM stock_ledger
             WHERE warehouse_id = $1 AND product_id = $2
@@ -518,6 +525,7 @@ impl StockService {
         )
         .bind(warehouse_id)
         .bind(product_id)
+        .bind(avg_cost)
         .execute(&mut **tx)
         .await?;
         Ok(())
@@ -915,14 +923,7 @@ impl StockService {
             qb.push(" AND sl.batch_no = ");
             qb.push_bind(batch_no);
         }
-        if let Some(date_from) = query.date_from {
-            qb.push(" AND sl.trx_date >= ");
-            qb.push_bind(date_from);
-        }
-        if let Some(date_to) = query.date_to {
-            qb.push(" AND sl.trx_date <= ");
-            qb.push_bind(date_to);
-        }
+        push_taiwan_date_range(&mut qb, "sl.trx_date", query.date_from, query.date_to);
         if let Some(doc_type) = query.doc_type {
             qb.push(" AND sl.doc_type = ");
             qb.push_bind(doc_type);

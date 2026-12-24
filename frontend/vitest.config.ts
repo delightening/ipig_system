@@ -39,8 +39,9 @@ export default mergeConfig(resolvedViteConfig, defineConfig({
     },
     projects: [{
       extends: true,
-      name: 'unit',
       test: {
+        // project 名稱要放在 test 底下，`vitest --project unit` 才對得到
+        name: 'unit',
         // 使用 jsdom 模擬瀏覽器環境
         environment: 'jsdom',
         // 全域匯入測試工具

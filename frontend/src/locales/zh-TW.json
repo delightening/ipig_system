@@ -5676,6 +5676,49 @@
         "reasonHint": "詳細說明執行安樂死的原因，包括動物狀況、臨床症狀等...",
         "confirmCheckbox": "我已閱讀並理解上述注意事項，確認開立安樂死單據",
         "confirmCreate": "確認開立"
+      },
+      "status": {
+        "pending_pi": "等待 PI 回應",
+        "approved": "已核准，待執行",
+        "appealed": "已申請暫緩，尚無裁決者",
+        "chair_arbitration": "主席仲裁中",
+        "executed": "已執行",
+        "cancelled": "已取消"
+      },
+      "card": {
+        "title": "安樂死單",
+        "awaitingArbitrator": "系統找不到在職的 IACUC 主席，這筆暫緩申請目前沒有裁決者。已通知系統管理員；在有人裁決之前，這張單不會自動核准。"
+      },
+      "sign": {
+        "passwordLabel": "密碼（簽章驗證）*",
+        "handwritingLabel": "手寫簽名（選填）",
+        "approveDescription": "同意後，開單獸醫即可執行安樂死。此操作會留下您的電子簽章。"
+      },
+      "execute": {
+        "action": "執行安樂死",
+        "title": "確認執行安樂死",
+        "description": "執行後動物狀態會改為已安樂死並移出欄位。此操作無法復原，會留下您的電子簽章。",
+        "confirm": "確認執行",
+        "doneTitle": "已記錄執行安樂死",
+        "doneDescription": "動物狀態已更新，簽章已記錄。"
+      },
+      "withdraw": {
+        "action": "撤回安樂死單",
+        "title": "撤回安樂死單",
+        "description": "PI 尚未回應前可以撤回。撤回後這張單即取消，系統會通知 PI。",
+        "reasonLabel": "撤回理由 *",
+        "reasonHint": "請說明撤回的原因，例如：動物狀況好轉、開單資料有誤等...",
+        "confirm": "確認撤回",
+        "doneTitle": "安樂死單已撤回",
+        "doneDescription": "單據已取消，系統已通知 PI。"
+      },
+      "todo": {
+        "title": "待您處理的安樂死單",
+        "description": "共 {{count}} 筆。這類單據有 24 小時期限，逾時系統會自動放行。"
+      },
+      "redirect": {
+        "notFound": "找不到這張安樂死單，或您沒有權限檢視。",
+        "backToDashboard": "回到儀表板"
       }
     },
     "importExport": {
@@ -9553,6 +9596,9 @@
         "transferReject": "駁回動物轉移",
         "exportSurgery": "匯出手術資料",
         "exportBloodTest": "匯出血檢資料",
+        "protocolExportAup": "匯出 AUP 計畫書",
+        "protocolExportReviewResult": "匯出審核結果",
+        "protocolExportReviewComments": "匯出審查意見回覆表",
         "animalMedicalWeeklyReportRead": "讀取醫療週報",
         "docWmApprove": "倉管核准單據",
         "docAdminApprove": "主管核准單據",

@@ -64,9 +64,11 @@ impl NotificationService {
     }
 
     /// 通知 CHAIR：有新的安樂死暫緩申請需要仲裁
+    ///
+    /// 關聯實體掛在**單據**上（不是暫緩申請）：前端通知的落點要從這個 id 找回動物，
+    /// 而能查的端點是 `GET /euthanasia/orders/{id}`。
     pub async fn notify_euthanasia_appeal(
         &self,
-        appeal_id: Uuid,
         order_id: Uuid,
         chair_user_id: Uuid,
         appeal_reason: &str,
@@ -82,16 +84,71 @@ impl NotificationService {
             notification_type: NotificationType::SystemAlert,
             title,
             content: Some(content),
-            related_entity_type: Some("euthanasia_appeal".to_string()),
-            related_entity_id: Some(appeal_id),
+            related_entity_type: Some("euthanasia_order".to_string()),
+            related_entity_id: Some(order_id),
         })
         .await?;
 
         tracing::info!(
-            "[Euthanasia Appeal] Notification sent to CHAIR for order {} appeal {}",
-            order_id,
-            appeal_id
+            "[Euthanasia Appeal] Notification sent to CHAIR for order {}",
+            order_id
         );
+
+        Ok(())
+    }
+
+    /// 通知系統管理員：有暫緩申請找不到裁決者。
+    ///
+    /// 申請暫緩當下沒有任何在職的 IACUC_CHAIR。這張單不會逾時自動放行，
+    /// 要等有人持仲裁權接手裁決，所以必須有人知道它卡住了。
+    pub async fn notify_euthanasia_appeal_unassigned(
+        &self,
+        order_id: Uuid,
+    ) -> Result<(), AppError> {
+        let title = "[需處理] 安樂死暫緩申請沒有裁決者".to_string();
+        let content = "PI 已申請暫緩安樂死，但系統找不到在職的 IACUC 主席，這筆申請目前沒有人可以裁決。\n\n\
+                       請確認 IACUC_CHAIR 角色的指派。指派完成後，持仲裁權的使用者可在該動物的頁面接手裁決。\n\n\
+                       在有人裁決之前，這張安樂死單不會自動核准，也不能執行。"
+            .to_string();
+
+        for (admin_id, _email, _name) in self.get_admin_users().await? {
+            self.create_notification(CreateNotificationRequest {
+                user_id: admin_id,
+                notification_type: NotificationType::SystemAlert,
+                title: title.clone(),
+                content: Some(content.clone()),
+                related_entity_type: Some("euthanasia_order".to_string()),
+                related_entity_id: Some(order_id),
+            })
+            .await?;
+        }
+
+        tracing::warn!(
+            "[Euthanasia Appeal] No active IACUC_CHAIR; admins notified for order {}",
+            order_id
+        );
+
+        Ok(())
+    }
+
+    /// 通知 PI：開單獸醫已撤回安樂死單
+    pub async fn notify_euthanasia_withdrawn(
+        &self,
+        order_id: Uuid,
+        pi_user_id: Uuid,
+    ) -> Result<(), AppError> {
+        let title = "[已撤回] 獸醫已撤回安樂死單".to_string();
+        let content = "開單獸醫已撤回這張安樂死單，您不需要再回應。".to_string();
+
+        self.create_notification(CreateNotificationRequest {
+            user_id: pi_user_id,
+            notification_type: NotificationType::SystemAlert,
+            title,
+            content: Some(content),
+            related_entity_type: Some("euthanasia_order".to_string()),
+            related_entity_id: Some(order_id),
+        })
+        .await?;
 
         Ok(())
     }
