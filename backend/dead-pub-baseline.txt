@@ -10,15 +10,12 @@ src/models/euthanasia.rs::struct::MeetingRequest
 src/models/euthanasia.rs::struct::MeetingRequestResponse
 src/models/euthanasia.rs::struct::ReviewerDecision
 src/models/euthanasia.rs::struct::ReviewerDecisionResponse
-src/models/pdf_artifact.rs::struct::CreatePdfArtifact
 src/models/pdf_artifact.rs::struct::PdfArtifact
-src/services/email/auth.rs::function::send_password_changed_email
 src/services/google_calendar.rs::function::get_event
 src/services/google_calendar.rs::function::get_event_internal
 src/services/notification/euthanasia.rs::function::notify_euthanasia_timeout_approved
 src/services/pdf_artifact.rs::function::find_artifact_by_id
 src/services/pdf_artifact.rs::function::list_artifacts_by_resource
-src/services/session_manager.rs::constant::ABSOLUTE_SESSION_TIMEOUT_MINUTES
 src/services/session_manager.rs::function::end_session
 src/services/session_manager.rs::function::get_active_session_count
 src/services/session_manager.rs::function::is_session_valid
