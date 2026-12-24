@@ -262,6 +262,14 @@ pub(crate) const THRESHOLDS_IN_BASE_SQL: &str = "\
      fn_qty_to_base(p.id, p.safety_stock, p.safety_stock_uom) AS safety_stock, \
      fn_qty_to_base(p.id, p.reorder_point, p.reorder_point_uom) AS reorder_point";
 
+/// 品項的類別名稱（外層 SQL 必須以 `p` 為 `products` 的別名；沒有類別時為 NULL）。
+///
+/// 品項的類別存在 `category_code`（SKU 類別），新增與編輯都只寫這一欄。`category_id` 是更早的
+/// 分類方式，系統已不再寫入，只看它會讓所有新品項都變成「未分類」，所以只當舊資料的後備。
+pub(crate) const CATEGORY_NAME_SQL: &str = "COALESCE(\
+     (SELECT sc.name FROM sku_categories sc WHERE sc.code = p.category_code), \
+     (SELECT pc.name FROM product_categories pc WHERE pc.id = p.category_id))";
+
 /// 依查詢條件綁定參數至 SQL query
 fn bind_list_params<'q>(
     mut q: sqlx::query::QueryAs<'q, sqlx::Postgres, Product, sqlx::postgres::PgArguments>,
