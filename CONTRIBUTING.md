@@ -176,7 +176,7 @@ Now returns 403 with TOTP_NOT_CONFIGURED error code.
 - [ ] 已填寫 PR template 所有必填欄位
 - [ ] 標題格式：`<type>(<scope>): <subject>`
 - [ ] `cargo clippy` + `cargo test` 本地全綠
-- [ ] 若有 DB migration，已附 `migrations/down/` 對稱 migration
+- [ ] 若有 DB migration，已附同名的 `backend/migrations/down/` 退回檔
 - [ ] 若影響合規功能，已更新 `docs/glp/traceability-matrix.md`（內部文件）
 - [ ] 已自我 review 一次（`git diff main...HEAD`）
 
