@@ -203,7 +203,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<StockOnHandReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL 與 CATEGORY_NAME_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             WITH inventory AS (
@@ -484,7 +484,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<ProtocolConsumptionReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL 與 CATEGORY_NAME_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
@@ -569,7 +569,7 @@ impl ReportService {
         pool: &PgPool,
         _query: &ReportQuery,
     ) -> Result<Vec<CostSummaryReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，本查詢沒有使用者輸入
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL 與 CATEGORY_NAME_SQL，本查詢沒有使用者輸入
         let results = sqlx::query_as::<_, CostSummaryReport>(sqlx::AssertSqlSafe(format!(
             r#"
             WITH inventory AS (
@@ -916,6 +916,7 @@ impl ReportService {
                 LEFT JOIN documents od ON od.id = d.reverses_doc_id
                 LEFT JOIN ("#,
         );
+        // SQL-SAFE: PRODUCT_AVG_COST_SQL 是編譯期常數，不含使用者輸入
         qb.push(PRODUCT_AVG_COST_SQL);
         qb.push(
             r#") pac ON pac.product_id = sl.product_id
