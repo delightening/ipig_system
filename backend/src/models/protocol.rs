@@ -79,6 +79,16 @@ impl ProtocolStatus {
         )
     }
 
+    /// 補件狀態重送後應回到的審查關卡；非補件狀態為 `None`。
+    pub fn resubmission_stage(&self) -> Option<ProtocolStatus> {
+        match self {
+            ProtocolStatus::PreReviewRevisionRequired => Some(ProtocolStatus::PreReview),
+            ProtocolStatus::VetRevisionRequired => Some(ProtocolStatus::VetReview),
+            ProtocolStatus::RevisionRequired => Some(ProtocolStatus::UnderReview),
+            _ => None,
+        }
+    }
+
     /// 泛型 `change_status` 端點允許的狀態轉移（CSO-r2 #2）。
     ///
     /// 原本對 Rejected / Suspended / Closed / Deferred / RevisionRequired / Draft /
@@ -650,6 +660,29 @@ pub struct UpdateProtocolRequest {
     pub source_form_version: Option<String>,
 }
 
+impl UpdateProtocolRequest {
+    /// 是否變更計畫內容（標題／表單／日期／表單版本）；單純指派 SD 不算。
+    ///
+    /// 窮舉解構：未來新增欄位時，編譯器強制在此分類為內容相關 / 非內容相關，
+    /// 避免漏分類造成授權旁路。
+    pub fn touches_content(&self) -> bool {
+        let Self {
+            title,
+            working_content,
+            start_date,
+            end_date,
+            study_director_user_id: _,
+            version: _,
+            source_form_version,
+        } = self;
+        title.is_some()
+            || working_content.is_some()
+            || start_date.is_some()
+            || end_date.is_some()
+            || source_form_version.is_some()
+    }
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ChangeStatusRequest {
     pub to_status: ProtocolStatus,
@@ -743,6 +776,9 @@ pub struct ProtocolResponse {
     pub created_by_name: Option<String>,
     pub status_display: String,
     pub vet_review: Option<VetReviewAssignment>,
+    /// 狀態為「已重送」時，應回到哪一關複審；其他狀態或查不到來源時為 `None`。
+    #[serde(default)]
+    pub resubmitted_return_stage: Option<ProtocolStatus>,
     /// 當前 viewer 是否可編輯此計畫（admin / PI / SD / 補登管理者）。
     /// 由 `get_protocol` handler 以 `access::can_edit_protocol` 計算後覆寫，供前端按鈕 gating
     /// 對齊後端授權契約；service 預設 false。

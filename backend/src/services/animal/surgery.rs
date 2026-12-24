@@ -474,7 +474,7 @@ impl AnimalSurgeryService {
                 reflex_recovery, respiration_rate, post_surgery_medication,
                 remark, no_medication_needed, created_by, created_at, updated_at
             )
-            VALUES ($1, false, CURRENT_DATE, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+            VALUES ($1, false, $15, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
             RETURNING *
             "#
         )
@@ -492,6 +492,7 @@ impl AnimalSurgeryService {
         .bind(&source.remark)
         .bind(source.no_medication_needed)
         .bind(created_by)
+        .bind(crate::time::today_taiwan_naive())
         .fetch_one(pool)
         .await?;
 

@@ -820,12 +820,13 @@ impl EuthanasiaService {
                 method_electrocution, method_bloodletting,
                 confirmed_sacrifice, created_by, created_at, updated_at
             )
-            VALUES ($1, CURRENT_DATE, NULL, false, false, false, $2, NOW(), NOW())
+            VALUES ($1, $3, NULL, false, false, false, $2, NOW(), NOW())
             ON CONFLICT (animal_id) DO NOTHING
             "#,
         )
         .bind(before.animal_id)
         .bind(executor_id)
+        .bind(crate::time::today_taiwan_naive())
         .execute(&mut *tx)
         .await?;
 

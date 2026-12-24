@@ -53,7 +53,7 @@ export function useProtocolDetail() {
 
   const {
     protocol, pi_name, pi_email, pi_organization, sd_name, created_by_name, vet_review,
-    is_pi_delegate,
+    is_pi_delegate, resubmitted_return_stage,
   } = protocolResponse || {}
 
   const { data: allUsers } = useQuery({
@@ -99,6 +99,10 @@ export function useProtocolDetail() {
 
   const availableTransitions = useMemo(() => {
     if (!protocol) return []
+    // 補件重送後只能回到要求補件的那一關
+    if (protocol.status === 'RESUBMITTED' && resubmitted_return_stage) {
+      return [resubmitted_return_stage]
+    }
     // 已核准／暫停的計畫靠雙簽結案（見 ProtocolClosureCard）；從這裡直接結案是管理員
     // 專用的例外路徑。延後審議從未核准，不需雙簽，有狀態變更權限者皆可結案。
     const base = (allowedTransitions[protocol.status] || []).filter(
@@ -113,7 +117,7 @@ export function useProtocolDetail() {
       return [...base, 'REJECTED'] as typeof base
     }
     return base
-  }, [protocol, isAdmin])
+  }, [protocol, isAdmin, resubmitted_return_stage])
 
   // 軟刪除按鈕：限系統管理員、且計畫為「已否決」終態
   const canSoftDelete = isAdmin && protocol?.status === 'REJECTED'

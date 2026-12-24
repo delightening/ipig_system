@@ -951,6 +951,14 @@
       "sign": "Sign Closure",
       "signed": "Signed. The protocol closes once the other party signs.",
       "closed": "Both parties have signed. The protocol is closed."
+    },
+    "assignSd": {
+      "title": "Assign a study director",
+      "description": "This protocol has no study director yet. One is required before review can start, and must also sign the closure.",
+      "placeholder": "Select an experiment staff member",
+      "assign": "Assign",
+      "success": "Study director assigned",
+      "failed": "Failed to assign"
     }
   },
   "language": {
@@ -1966,7 +1974,7 @@
       },
       "completed": {
         "def": "Survived through the full experiment ('survived completion'); still in the facility and weight can still be recorded.",
-        "next": "Can be transferred (the status stays 'Completed' while the transfer is under review; the list shows a 'Transfer pending' chip); or sacrificed/euthanized → Euthanized.",
+        "next": "Can be transferred (the status stays 'Completed' while the transfer is under review; the list shows a 'Transfer pending' chip); or sacrificed/euthanized → Euthanized; or register a sudden death if the animal dies unexpectedly.",
         "warn": "'Completed' means the experiment is done — it does NOT mean the animal has died; it still needs transfer or euthanasia handling."
       },
       "euthanized": {
@@ -2152,7 +2160,8 @@
         "remarkPlaceholder": "Enter the reason (required for Reject)",
         "confirm": "Confirm change",
         "success": "Status changed",
-        "failed": "Failed to change status"
+        "failed": "Failed to change status",
+        "committeeFirst": "The system approves or rejects automatically once every reviewer has decided. Decide here only when no reviewer is left to do so."
       }
     }
   },
@@ -5891,6 +5900,8 @@
         "fitLabel": "Fit for Transfer",
         "fit": "Fit",
         "notFit": "Not Fit",
+        "fitHint": "Select",
+        "notFitNotice": "Marking the animal as unfit ends this transfer. A new transfer with a new evaluation can be started later.",
         "conditionsLabel": "Conditions",
         "conditionsHint": "Describe any conditions, if applicable",
         "submit": "Submit Evaluation"

@@ -13,6 +13,7 @@ import { ProtocolTabContent } from './components/ProtocolTabContent'
 import { StatusChangeDialog } from './components/StatusChangeDialog'
 import { NoticeAcknowledgementCard } from './components/application-notices/NoticeAcknowledgementCard'
 import { PiDelegateCard } from './components/PiDelegateCard'
+import { AssignStudyDirectorCard } from './components/AssignStudyDirectorCard'
 import { ProtocolClosureCard } from './components/ProtocolClosureCard'
 import { StaffReviewAssistPanel } from '@/components/protocol/StaffReviewAssistPanel'
 
@@ -143,6 +144,8 @@ export function ProtocolDetailPage() {
         {protocol.status === 'DRAFT' && <NoticeAcknowledgementCard protocolId={id} />}
 
         <PiDelegateCard protocolId={id} />
+
+        <AssignStudyDirectorCard protocol={protocol} />
 
         <ProtocolClosureCard protocol={protocol} />
 

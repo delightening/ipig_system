@@ -121,6 +121,8 @@ pub(super) struct TerminalDecisionContext<'a> {
     pub signer_id: Uuid,
     pub is_approve: bool,
     pub decision_summary: &'a str,
+    /// 狀態歷程的說明；`None` 時使用「審查委員」決議的預設文字。
+    pub history_remark: Option<&'a str>,
 }
 
 /// C2 helper：將終態（APPROVED 或 REJECTED）的決定流程收斂為單一函式，
@@ -174,6 +176,11 @@ async fn apply_terminal_decision_tx(
             AmendmentStatus::Rejected,
             format!("審查委員否決（簽章 {sig_id}）"),
         )
+    };
+
+    let history_remark = match ctx.history_remark {
+        Some(reason) => format!("{reason}（簽章 {sig_id}）"),
+        None => history_remark,
     };
 
     AmendmentService::record_status_change(
@@ -825,6 +832,7 @@ impl AmendmentService {
                     signer_id: tipping_reviewer_id,
                     is_approve: false,
                     decision_summary: &summary,
+                    history_remark: None,
                 },
                 current_status,
                 amendment_no,
@@ -839,6 +847,7 @@ impl AmendmentService {
                     signer_id: tipping_reviewer_id,
                     is_approve: true,
                     decision_summary: &summary,
+                    history_remark: None,
                 },
                 current_status,
                 amendment_no,
@@ -850,18 +859,30 @@ impl AmendmentService {
     }
 
     /// 變更狀態
+    ///
+    /// 核准／否決不得繞過審查委員：`UNDER_REVIEW` 的結論由 [`Self::record_decision`] 在委員
+    /// 全部決定後自動產生。這裡只在「已沒有委員可決定」（例如匯入的計畫沒有委員、或委員
+    /// 已停用）時放行，並與委員決議一樣留下簽章與稽核。
     pub async fn change_status(
         pool: &PgPool,
+        actor: &ActorContext,
         id: Uuid,
         req: &ChangeAmendmentStatusRequest,
-        changed_by: Uuid,
     ) -> Result<Amendment> {
+        let changed_by = actor.require_user()?.id;
         // R30-25a：EFFECTIVE 終態必須由專屬 service 寫入（同步 effective_from 與簽章），
         // 避免泛型 change_status 端點建出 status='EFFECTIVE' AND effective_from=NULL
         // 的不變式破洞。R30-25b/c 完成前一律拒絕。
         if req.to_status == AmendmentStatus::Effective {
             return Err(AppError::BadRequest(
                 "EFFECTIVE 狀態僅能由生效流程寫入（R30-25b/c 待實作），不接受手動變更".into(),
+            ));
+        }
+
+        // 行政核准只能由「分類為次要變更」產生，那條路徑會同時留下行政核准簽章。
+        if req.to_status == AmendmentStatus::AdminApproved {
+            return Err(AppError::BusinessRule(
+                "行政核准請使用「分類」並選擇次要變更".into(),
             ));
         }
 
@@ -890,6 +911,41 @@ impl AmendmentService {
                 current_status.display_name(),
                 req.to_status.display_name()
             )));
+        }
+
+        if matches!(
+            req.to_status,
+            AmendmentStatus::Approved | AmendmentStatus::Rejected
+        ) {
+            let is_approve = req.to_status == AmendmentStatus::Approved;
+            let remark = req.remark.as_deref().unwrap_or("").trim();
+            if remark.is_empty() {
+                return Err(AppError::Validation(
+                    "直接核准或否決變更申請必須填寫理由".into(),
+                ));
+            }
+            if current_status == AmendmentStatus::UnderReview {
+                ensure_reviewers_cannot_decide_tx(&mut tx, id, is_approve).await?;
+            }
+            let before = select_amendment_for_update_tx(&mut tx, id).await?;
+            let summary = format!("direct|by={changed_by}|reason={remark}");
+            apply_terminal_decision_tx(
+                &mut tx,
+                actor,
+                id,
+                TerminalDecisionContext {
+                    signer_id: changed_by,
+                    is_approve,
+                    decision_summary: &summary,
+                    history_remark: Some(remark),
+                },
+                current_status,
+                &before.amendment_no,
+            )
+            .await?;
+            let after = select_amendment_for_update_tx(&mut tx, id).await?;
+            tx.commit().await?;
+            return Ok(after);
         }
 
         let amendment = sqlx::query_as!(
@@ -924,6 +980,23 @@ impl AmendmentService {
             req.to_status,
             changed_by,
             req.remark.clone(),
+        )
+        .await?;
+
+        AuditService::log_activity_tx(
+            &mut tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "AUP",
+                event_type: "AMENDMENT_STATUS_CHANGE",
+                entity: Some(AuditEntity::new(
+                    AMENDMENT_ENTITY_TYPE,
+                    id,
+                    &amendment.amendment_no,
+                )),
+                data_diff: None,
+                request_context: None,
+            },
         )
         .await?;
 
@@ -1005,6 +1078,38 @@ pub(super) fn ensure_amendment_scope(
 ) -> Result<()> {
     if amendment.protocol_id != scope.id() {
         return Err(AppError::Forbidden("變更申請不屬於已授權的計畫".into()));
+    }
+    Ok(())
+}
+
+/// 只要還有在職委員未決定，就不得由行政直接下結論；已有委員否決或要求修訂時也不得直接核准。
+async fn ensure_reviewers_cannot_decide_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    amendment_id: Uuid,
+    is_approve: bool,
+) -> Result<()> {
+    let (undecided, objected): (i64, i64) = sqlx::query_as(
+        r#"SELECT
+             COUNT(*) FILTER (WHERE a.decision IS NULL AND u.is_active),
+             COUNT(*) FILTER (WHERE a.decision IN ($2, $3))
+           FROM amendment_review_assignments a
+           JOIN users u ON u.id = a.reviewer_id
+           WHERE a.amendment_id = $1"#,
+    )
+    .bind(amendment_id)
+    .bind(DECISION_REJECT)
+    .bind(DECISION_REVISION)
+    .fetch_one(&mut **tx)
+    .await?;
+    if undecided > 0 {
+        return Err(AppError::BusinessRule(format!(
+            "還有 {undecided} 位審查委員未決定；委員全部決定後系統會自動核准或否決"
+        )));
+    }
+    if is_approve && objected > 0 {
+        return Err(AppError::BusinessRule(
+            "已有審查委員否決或要求修訂，不可直接核准".into(),
+        ));
     }
     Ok(())
 }

@@ -224,7 +224,7 @@ async fn apply_one(
             version: Some(version),
             ..Default::default()
         };
-        AnimalService::update(pool, actor, animal_id, &req).await?;
+        AnimalService::update_from_history(pool, actor, animal_id, &req).await?;
     }
     AnimalMedicalService::upsert_sacrifice(pool, actor, scope, &sacrifice_request(row)).await?;
     if let Some(pid) = pen_id {

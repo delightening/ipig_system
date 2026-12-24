@@ -18,15 +18,7 @@ export type {
 } from './byproductSample'
 export { animalFieldCorrectionApi } from './animalFieldCorrection'
 export { signatureApi } from './signature'
-export type {
-  ClosureSide,
-  ClosureSignature,
-  ProtocolClosureStatus,
-  SignRecordRequest,
-  SignRecordResponse,
-  SignatureInfo,
-  SignatureStatusResponse,
-} from './signature'
+export type { SignRecordRequest, SignRecordResponse, SignatureInfo, SignatureStatusResponse } from './signature'
 export { treatmentDrugApi } from './treatmentDrug'
 export { facilityApi } from './facility'
 export { accountingApi, accountingKeys } from './accounting'
@@ -83,3 +75,4 @@ export {
   transferStatusNames,
   transferTypeNames,
 } from '@/types/animal'
+export type { ClosureSide, ClosureSignature, ProtocolClosureStatus } from './signature'

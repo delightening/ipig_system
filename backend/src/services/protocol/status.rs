@@ -288,26 +288,46 @@ impl ProtocolService {
             }
         }
 
-        // 驗證 PRE_REVIEW 狀態必須從 SUBMITTED、RESUBMITTED 或 PRE_REVIEW_REVISION_REQUIRED 進入
-        if req.to_status == ProtocolStatus::PreReview {
-            if protocol.status != ProtocolStatus::Submitted
-                && protocol.status != ProtocolStatus::Resubmitted
-                && protocol.status != ProtocolStatus::PreReviewRevisionRequired
-            {
-                return Err(AppError::BusinessRule(
-                    "必須從已送審或行政補件狀態進入行政預審".to_string(),
-                ));
+        // 補件重送後回到要求補件的那一關（2026-12-24 使用者裁定）：行政要求的補件由行政複核、
+        // 獸醫要求的由獸醫複核，不得略過。查不到來源的舊資料不限制。
+        if protocol.status == ProtocolStatus::Resubmitted
+            && matches!(
+                req.to_status,
+                ProtocolStatus::PreReview | ProtocolStatus::VetReview | ProtocolStatus::UnderReview
+            )
+        {
+            if let Some(stage) = Self::resubmitted_return_stage(&mut **tx, id).await? {
+                if req.to_status != stage {
+                    return Err(AppError::BusinessRule(format!(
+                        "此計畫是依「{0}」階段的要求補件，須先回到「{0}」",
+                        stage.display_name()
+                    )));
+                }
             }
+        }
 
-            // 只有從 SUBMITTED 進入時才需檢查已指派 SD（計劃負責人，內部試驗工作人員）。
-            // 取代原「須有 ≥1 CO_EDITOR」規則（CO_EDITOR 角色已拆除，SD 為其內部負責人後繼）。
-            if protocol.status == ProtocolStatus::Submitted
-                && protocol.study_director_user_id.is_none()
-            {
-                return Err(AppError::BusinessRule(
-                    "進入行政預審前必須指派計劃負責人（Study Director）".to_string(),
-                ));
-            }
+        // 計劃負責人（SD）是結案雙簽的其中一方，進入任何審查關卡前都要指派。只檢查
+        // 「已送審 → 行政預審」的話，從已送審直接送獸醫審查就會繞過。
+        // 未指派者隨時可由執行秘書補指派（見 `update` 的首次指派例外），不會因此卡住。
+        if matches!(
+            req.to_status,
+            ProtocolStatus::PreReview | ProtocolStatus::VetReview | ProtocolStatus::UnderReview
+        ) && protocol.study_director_user_id.is_none()
+        {
+            return Err(AppError::BusinessRule(
+                "進入審查前必須指派計劃負責人（Study Director）".to_string(),
+            ));
+        }
+
+        // 驗證 PRE_REVIEW 狀態必須從 SUBMITTED、RESUBMITTED 或 PRE_REVIEW_REVISION_REQUIRED 進入
+        if req.to_status == ProtocolStatus::PreReview
+            && protocol.status != ProtocolStatus::Submitted
+            && protocol.status != ProtocolStatus::Resubmitted
+            && protocol.status != ProtocolStatus::PreReviewRevisionRequired
+        {
+            return Err(AppError::BusinessRule(
+                "必須從已送審或行政補件狀態進入行政預審".to_string(),
+            ));
         }
 
         // 驗證 PRE_REVIEW_REVISION_REQUIRED 狀態必須從 PRE_REVIEW 進入
@@ -903,6 +923,36 @@ impl ProtocolService {
         tx.commit().await?;
 
         Ok(after)
+    }
+
+    /// 已重送的計畫應回到哪一關：由最近一次重送時的來源狀態推得。
+    /// 查不到來源（例如匯入的舊資料）時為 `None`，呼叫端不應限制。
+    pub(super) async fn resubmitted_return_stage<'e, E>(
+        executor: E,
+        id: Uuid,
+    ) -> Result<Option<ProtocolStatus>>
+    where
+        E: sqlx::Executor<'e, Database = Postgres>,
+    {
+        let from: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT from_value FROM protocol_activities \
+             WHERE protocol_id = $1 AND to_value = $2 \
+             ORDER BY created_at DESC LIMIT 1",
+        )
+        .bind(id)
+        .bind(ProtocolStatus::Resubmitted.as_str())
+        .fetch_optional(executor)
+        .await?;
+        Ok(from.flatten().and_then(|from| {
+            [
+                ProtocolStatus::PreReviewRevisionRequired,
+                ProtocolStatus::VetRevisionRequired,
+                ProtocolStatus::RevisionRequired,
+            ]
+            .into_iter()
+            .find(|s| s.as_str() == from)
+            .and_then(|s| s.resubmission_stage())
+        }))
     }
 
     /// 變更狀態

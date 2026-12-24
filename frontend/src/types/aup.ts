@@ -148,6 +148,8 @@ export interface ProtocolResponse {
     created_by_name?: string
     status_display: string
     vet_review?: VetReviewAssignment
+    /** 狀態為「已重送」時應回到哪一關複審；其他狀態或查不到來源時為 null */
+    resubmitted_return_stage?: ProtocolStatus | null
     /** 後端權威：當前使用者是否可編輯此計畫（admin / PI / SD / 補登管理者） */
     can_edit?: boolean
     /** 後端權威：當前使用者是否可建立/更新/提交此計畫的變更申請（admin / PI，不含 SD） */

@@ -39,6 +39,9 @@ async fn create_animal(app: &TestApp, token: &str) -> Uuid {
 }
 
 async fn put_animal(app: &TestApp, token: &str, id: Uuid, body: Value) {
+    if let Some(iacuc_no) = body["iacuc_no"].as_str() {
+        common::ensure_approved_protocol(app, iacuc_no).await;
+    }
     let res = app
         .auth_put(&format!("/api/v1/animals/{id}"), &body, token)
         .await;

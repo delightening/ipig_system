@@ -358,7 +358,8 @@ pub async fn change_amendment_status(
         return Err(AppError::Forbidden("無權變更狀態".into()));
     }
 
-    let amendment = AmendmentService::change_status(&state.db, id, &req, current_user.id).await?;
+    let actor = ActorContext::User(current_user.clone());
+    let amendment = AmendmentService::change_status(&state.db, &actor, id, &req).await?;
 
     // 非同步通知
     let db = state.db.clone();
