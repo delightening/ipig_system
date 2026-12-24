@@ -8,22 +8,6 @@ use uuid::Uuid;
 
 use crate::{error::AppError, middleware::CurrentUser, Result};
 
-/// 檢查使用者是否有權存取資源
-/// - 資源擁有者（resource_owner_id == current_user.id）可存取
-/// - 具備 admin_permission 權限者可存取（如 hr.leave.view_all）
-/// - 否則回傳 403 Forbidden
-pub fn check_resource_access(
-    current_user: &CurrentUser,
-    resource_owner_id: Uuid,
-    admin_permission: &str,
-) -> Result<()> {
-    if current_user.id == resource_owner_id || current_user.has_permission(admin_permission) {
-        Ok(())
-    } else {
-        Err(AppError::Forbidden("無權存取此資源".into()))
-    }
-}
-
 /// SEC-SoD 職權分離守衛：申請 / 登錄 / 建立者不得核准自己送出的紀錄。
 ///
 /// 原本只存在於 `services/equipment/mod.rs`（設備報廢 / 閒置 / 維護驗收三處），
@@ -71,21 +55,6 @@ pub async fn is_pi_sd_or_client_member(
             UNION
             SELECT 1 FROM protocols
             WHERE id = $1 AND study_director_user_id = $2
-        )"#,
-    )
-    .bind(protocol_id)
-    .bind(user_id)
-    .fetch_one(pool)
-    .await?;
-    Ok(exists)
-}
-
-/// 使用者是否為計畫的指派審查委員
-pub async fn is_assigned_reviewer(pool: &PgPool, protocol_id: Uuid, user_id: Uuid) -> Result<bool> {
-    let (exists,): (bool,) = sqlx::query_as(
-        r#"SELECT EXISTS(
-            SELECT 1 FROM review_assignments
-            WHERE protocol_id = $1 AND reviewer_id = $2
         )"#,
     )
     .bind(protocol_id)
@@ -1039,20 +1008,6 @@ pub async fn get_care_record_animal_id(pool: &PgPool, care_record_id: Uuid) -> R
     .flatten();
 
     animal_id.ok_or_else(|| AppError::NotFound("Care record not found".into()))
-}
-
-/// 透過獸醫建議紀錄 ID 取得 animal_id（R26-11 service-layer authz 必備）
-pub async fn get_vet_advice_record_animal_id(
-    pool: &PgPool,
-    vet_advice_record_id: Uuid,
-) -> Result<Uuid> {
-    sqlx::query_scalar(
-        "SELECT animal_id FROM animal_vet_advice_records WHERE id = $1 AND deleted_at IS NULL",
-    )
-    .bind(vet_advice_record_id)
-    .fetch_optional(pool)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Vet advice record not found".into()))
 }
 
 /// 透過手術紀錄 ID 取得 animal_id（service-layer IDOR 守衛用）

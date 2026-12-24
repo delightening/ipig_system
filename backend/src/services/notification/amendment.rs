@@ -7,42 +7,9 @@ use crate::{
     models::{CreateNotificationRequest, NotificationType},
 };
 
-use super::{EventContext, NotificationPayload, NotificationService};
+use super::NotificationService;
 
 impl NotificationService {
-    /// 通知修正案提交（依 notification_routing 表判斷收件角色）
-    pub async fn notify_amendment_submitted(
-        &self,
-        amendment_id: Uuid,
-        protocol_no: &str,
-        amendment_title: &str,
-        _pi_name: &str,
-    ) -> Result<i32, AppError> {
-        let title = format!("[iPig] 新修正案 - {} / {}", protocol_no, amendment_title);
-        let content = format!(
-            "有新的修正案提交，請進行審查。\n\n所屬計畫：{}\n修正案名稱：{}\n提交者：{}",
-            protocol_no, amendment_title, _pi_name
-        );
-
-        // 統一派送：收件人與管道由 notification_routing 決定（amendment_submitted → 角色型）。
-        let count = self
-            .dispatch_event(
-                "amendment_submitted",
-                &EventContext::default(),
-                NotificationPayload {
-                    notification_type: NotificationType::ProtocolStatus,
-                    title,
-                    content: Some(content),
-                    related_entity_type: Some("amendment".to_string()),
-                    related_entity_id: Some(amendment_id),
-                },
-            )
-            .await?;
-
-        tracing::info!("[Notification] 修正案提交通知已發送給 {} 人", count);
-        Ok(count)
-    }
-
     /// 修正案狀態變更通知 — 角色驅動走路由表，PI/Coeditor 維持程式碼邏輯
     /// 函數名稱保留為 notify_amendment_progress 以維持與現有 caller 的相容性
     pub async fn notify_amendment_progress(

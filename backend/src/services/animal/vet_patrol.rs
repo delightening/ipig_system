@@ -285,42 +285,6 @@ pub struct VetPatrolPhotoDownloadInfo {
 pub struct VetPatrolReportService;
 
 impl VetPatrolReportService {
-    /// R40-17：上傳前驗報告存在且未軟刪（避免照片寫到孤兒紀錄）
-    pub async fn ensure_report_exists(pool: &PgPool, report_id: Uuid) -> Result<()> {
-        let exists: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM vet_patrol_reports WHERE id = $1 AND deleted_at IS NULL)",
-        )
-        .bind(report_id)
-        .fetch_one(pool)
-        .await?;
-        if !exists {
-            return Err(AppError::NotFound("找不到巡場報告".to_string()));
-        }
-        Ok(())
-    }
-
-    /// R40-17：上傳前驗 entry 存在且其 report 未軟刪。
-    /// #363：並驗父報告未鎖定（status=completed 為 GLP 不可變醫療紀錄）——否則
-    /// vet 可對已完成報告新增照片證據，繞過 update() 的 completed lock。
-    pub async fn ensure_entry_exists(pool: &PgPool, entry_id: Uuid) -> Result<()> {
-        let report_status: Option<String> = sqlx::query_scalar(
-            r#"SELECT r.status::text FROM vet_patrol_entries e
-                   JOIN vet_patrol_reports r ON r.id = e.report_id
-                   WHERE e.id = $1 AND r.deleted_at IS NULL"#,
-        )
-        .bind(entry_id)
-        .fetch_optional(pool)
-        .await?;
-        let report_status =
-            report_status.ok_or_else(|| AppError::NotFound("找不到觀察條目或報告".to_string()))?;
-        if report_status == status::COMPLETED {
-            return Err(AppError::BusinessRule(
-                "報告已完成（鎖定），不可再異動照片".to_string(),
-            ));
-        }
-        Ok(())
-    }
-
     /// R75-12 核心：巡場照片異動授權——報告未鎖定（status != completed）**且**操作者為
     /// 報告建立者（或 admin）。巡場為全場內部福利文件，限建立者異動其照片，避免任一
     /// vet.recommend 持有者污染/刪除他人報告的照片證據（GLP 完整性）。

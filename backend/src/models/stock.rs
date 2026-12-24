@@ -79,16 +79,6 @@ pub struct InventoryOnHand {
     pub alt_uoms: Vec<String>,
 }
 
-/// 庫存快照（可選快取表）
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct InventorySnapshot {
-    pub warehouse_id: Uuid,
-    pub product_id: Uuid,
-    pub on_hand_qty_base: Decimal,
-    pub avg_cost: Option<Decimal>,
-    pub updated_at: DateTime<Utc>,
-}
-
 /// 庫存流水查詢
 #[derive(Debug, Deserialize)]
 pub struct StockLedgerQuery {

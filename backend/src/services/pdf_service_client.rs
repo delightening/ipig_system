@@ -370,15 +370,6 @@ impl PdfServiceClient {
         Ok((bytes.to_vec(), renderer))
     }
 
-    /// 健康檢查：確認 PDF service 可用
-    pub async fn health_check(&self) -> Result<bool> {
-        let url = format!("{}/health", self.base_url);
-        match self.client.get(&url).send().await {
-            Ok(resp) => Ok(resp.status().is_success()),
-            Err(_) => Ok(false),
-        }
-    }
-
     /// 探測 print-pdf 服務存活（`/pdf-service-health`），回傳原始 JSON + 是否就緒。
     /// frontend 用來判斷能否允許 GLP 匯出。
     pub async fn liveness(&self) -> Result<(serde_json::Value, bool)> {

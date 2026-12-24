@@ -1,5 +1,5 @@
 ﻿// 擴展的審計相關 Models
-// 包含：UserActivityLog, LoginEvent, UserSession, SecurityAlert
+// 包含：UserActivityLog, SecurityAlert 與稽核查詢／回應用的 DTO
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -68,48 +68,6 @@ pub struct UserActivityLog {
     pub partition_date: NaiveDate,
 }
 
-/// 登入事件
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct LoginEvent {
-    pub id: Uuid,
-    pub user_id: Option<Uuid>,
-    pub email: String,
-    pub event_type: String,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-    pub device_type: Option<String>,
-    pub browser: Option<String>,
-    pub os: Option<String>,
-    pub geo_country: Option<String>,
-    pub geo_city: Option<String>,
-    pub geo_timezone: Option<String>,
-    pub is_unusual_time: bool,
-    pub is_unusual_location: bool,
-    pub is_new_device: bool,
-    pub is_mass_login: bool,
-    pub device_fingerprint: Option<String>,
-    pub failure_reason: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
-/// 使用者 Session
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct UserSession {
-    pub id: Uuid,
-    pub user_id: Uuid,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: Option<DateTime<Utc>>,
-    pub last_activity_at: DateTime<Utc>,
-    pub refresh_token_id: Option<Uuid>,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-    pub device_fingerprint: Option<String>,
-    pub page_view_count: i32,
-    pub action_count: i32,
-    pub is_active: bool,
-    pub ended_reason: Option<String>,
-}
-
 /// 安全警報
 #[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
 pub struct SecurityAlert {
@@ -126,27 +84,6 @@ pub struct SecurityAlert {
     pub resolved_by: Option<Uuid>,
     pub resolved_at: Option<DateTime<Utc>>,
     pub resolution_notes: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-/// 使用者活動聚合（每日統計）
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct UserActivityAggregate {
-    pub id: Uuid,
-    pub user_id: Option<Uuid>,
-    pub aggregate_date: NaiveDate,
-    pub login_count: i32,
-    pub failed_login_count: i32,
-    pub session_count: i32,
-    pub total_session_minutes: i32,
-    pub page_view_count: i32,
-    pub action_count: i32,
-    pub actions_by_category: Option<serde_json::Value>,
-    pub pages_visited: Option<serde_json::Value>,
-    pub entities_modified: Option<serde_json::Value>,
-    pub unique_ip_count: i32,
-    pub unusual_activity_count: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

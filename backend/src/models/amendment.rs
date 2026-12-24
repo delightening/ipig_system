@@ -329,19 +329,6 @@ pub struct AmendmentQuery {
     pub amendment_type: Option<AmendmentType>,
 }
 
-/// 變更申請回應（含關聯資訊）
-#[derive(Debug, Serialize)]
-pub struct AmendmentResponse {
-    #[serde(flatten)]
-    pub amendment: Amendment,
-    pub protocol_iacuc_no: Option<String>,
-    pub protocol_title: Option<String>,
-    pub submitted_by_name: Option<String>,
-    pub classified_by_name: Option<String>,
-    pub status_display: String,
-    pub type_display: String,
-}
-
 /// 變更申請列表項目
 #[derive(Debug, Serialize, FromRow)]
 pub struct AmendmentListItem {

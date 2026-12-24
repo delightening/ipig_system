@@ -190,45 +190,10 @@ impl PartitionMaintenanceJob {
         warn!("Manual partition maintenance triggered");
         Self::ensure_partitions(db).await
     }
-
-    /// 檢查是否需要建立分區（用於健康檢查）
-    pub async fn check_status(
-        db: &PgPool,
-    ) -> Result<PartitionStatus, Box<dyn std::error::Error + Send + Sync>> {
-        let current_year = Utc::now().year();
-        let existing = Self::get_existing_partitions(db).await?;
-
-        // 檢查明年的分區是否存在
-        let next_year = current_year + 1;
-        let next_year_partitions: Vec<_> = existing
-            .iter()
-            .filter(|name| name.contains(&format!("_{}_", next_year)))
-            .collect();
-
-        let needs_maintenance = next_year_partitions.len() < 4;
-
-        Ok(PartitionStatus {
-            total_partitions: existing.len(),
-            next_year_ready: !needs_maintenance,
-            next_year_partitions: next_year_partitions.len(),
-        })
-    }
-}
-
-/// 分區狀態檢查結果
-#[derive(Debug)]
-pub struct PartitionStatus {
-    /// 現有分區總數
-    pub total_partitions: usize,
-    /// 明年的分區是否已就緒
-    pub next_year_ready: bool,
-    /// 明年已建立的分區數量
-    pub next_year_partitions: usize,
 }
 
 #[cfg(test)]
 mod tests {
-
     #[test]
     fn test_quarter_dates() {
         // 驗證季度日期計算邏輯

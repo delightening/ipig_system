@@ -92,35 +92,6 @@ pub struct User {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct UserWithRoles {
-    pub id: Uuid,
-    pub email: String,
-    pub display_name: String,
-    pub phone: Option<String>,
-    pub phone_ext: Option<String>,
-    pub organization: Option<String>,
-    pub is_internal: bool,
-    pub is_active: bool,
-    pub must_change_password: bool,
-    pub login_attempts: i32,
-    pub locked_until: Option<DateTime<Utc>>,
-    pub theme_preference: String,
-    pub language_preference: String,
-    pub last_login_at: Option<DateTime<Utc>>,
-    // AUP 第 8 節人員資料
-    pub entry_date: Option<chrono::NaiveDate>,
-    pub position: Option<String>,
-    pub aup_roles: Vec<String>,
-    pub years_experience: i32,
-    pub trainings: sqlx::types::Json<Vec<UserTraining>>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub roles: Vec<String>,
-    pub permissions: Vec<String>,
-}
-
 #[derive(Debug, Deserialize, Validate, ToSchema)]
 pub struct CreateUserRequest {
     #[validate(email(message = "Invalid email format"))]
@@ -306,21 +277,6 @@ impl UserResponse {
             expires_at: user.expires_at,
         }
     }
-}
-
-/// 使用者偏好設定請求
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdatePreferencesRequest {
-    pub theme_preference: Option<String>,
-    pub language_preference: Option<String>,
-}
-
-/// 帳號鎖定狀態
-#[derive(Debug, Serialize)]
-pub struct AccountLockStatus {
-    pub is_locked: bool,
-    pub locked_until: Option<DateTime<Utc>>,
-    pub remaining_attempts: i32,
 }
 
 /// 登入失敗常數

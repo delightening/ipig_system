@@ -72,18 +72,6 @@ impl AnimalWeightService {
         Ok(weights)
     }
 
-    /// 取得最新體重
-    pub async fn get_latest(pool: &PgPool, animal_id: Uuid) -> Result<Option<AnimalWeight>> {
-        let weight = sqlx::query_as::<_, AnimalWeight>(
-            "SELECT * FROM animal_weights WHERE animal_id = $1 ORDER BY measure_date DESC LIMIT 1",
-        )
-        .bind(animal_id)
-        .fetch_optional(pool)
-        .await?;
-
-        Ok(weight)
-    }
-
     /// 建立體重紀錄 — Service-driven audit
     ///
     /// Actor 政策：接受 User（一般建立）與 System（animal create 初始體重 /

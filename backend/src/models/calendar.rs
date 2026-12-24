@@ -64,25 +64,6 @@ pub struct ConnectCalendarRequest {
 // Event Sync (事件同步狀態)
 // ============================================
 
-#[derive(Debug, Clone, Serialize, Deserialize, FromRow)]
-pub struct CalendarEventSync {
-    pub id: Uuid,
-    pub leave_request_id: Uuid,
-    pub google_event_id: Option<String>,
-    pub google_event_etag: Option<String>,
-    pub google_event_link: Option<String>,
-    pub sync_version: i32,
-    pub local_updated_at: DateTime<Utc>,
-    pub google_updated_at: Option<DateTime<Utc>>,
-    pub last_synced_data: Option<serde_json::Value>,
-    pub sync_status: String,
-    pub last_error: Option<String>,
-    pub error_count: i32,
-    pub last_error_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
 #[derive(Debug, Serialize, FromRow)]
 pub struct EventSyncWithLeave {
     pub id: Uuid,
