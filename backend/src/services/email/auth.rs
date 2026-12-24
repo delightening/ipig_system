@@ -1,8 +1,44 @@
 // Email - 認證相關（歡迎信、密碼重設、密碼變更）
 
-use super::EmailService;
+use chrono::{DateTime, FixedOffset};
+
+use super::{EmailService, RenderedEmail};
 use crate::config::Config;
 use crate::utils::html_escape::html_escape_minimal;
+
+/// 密碼是經由哪一條路徑變更的。
+///
+/// 決定「密碼變更成功通知」裡「變更方式」那一行的文字。收信人靠這一行判斷
+/// 這次變更是不是自己做的，所以三條路徑分開標示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasswordChangeKind {
+    /// 使用者登入後自行變更（`PUT /me/password`）
+    SelfChange,
+    /// 透過忘記密碼信件中的重設連結（`POST /auth/reset-password`）
+    TokenReset,
+    /// 系統管理員代為重設（`PUT /users/{id}/password`）
+    AdminReset,
+}
+
+impl PasswordChangeKind {
+    /// 通知信上顯示的「變更方式」。
+    fn label(self) -> &'static str {
+        match self {
+            Self::SelfChange => "登入後自行變更",
+            Self::TokenReset => "透過「忘記密碼」信件中的重設連結",
+            Self::AdminReset => "由系統管理員代為重設",
+        }
+    }
+
+    /// 只有特定路徑才需要的補充說明（沒有就回空字串）。
+    fn follow_up(self) -> &'static str {
+        match self {
+            // 管理員重設會把 `must_change_password` 設為 true。
+            Self::AdminReset => "下次登入時，系統會要求您設定一組新密碼。",
+            Self::SelfChange | Self::TokenReset => "",
+        }
+    }
+}
 
 impl EmailService {
     /// 寄送歡迎信給新用戶（含密碼重設連結，不含明文密碼）
@@ -208,23 +244,28 @@ impl EmailService {
         Ok(())
     }
 
-    /// 寄送密碼變更成功通知
-    pub async fn send_password_changed_email(
-        config: &Config,
-        to_email: &str,
+    /// Render 密碼變更成功通知（純函式，不碰 SMTP）。
+    ///
+    /// `display_name` 來自使用者可編輯的個人資料，插入 HTML 前一律 escape；
+    /// 純文字版不需要。`changed_at` 由呼叫端傳入（台灣時間），讓輸出可測。
+    pub fn render_password_changed_email(
         display_name: &str,
-    ) -> anyhow::Result<()> {
-        if !config.is_email_enabled() {
-            tracing::info!(
-                "Email disabled, skipping password changed email to {}",
-                to_email
-            );
-            return Ok(());
-        }
-        let smtp_host = config
-            .smtp_host
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("SMTP_HOST not configured"))?;
+        kind: PasswordChangeKind,
+        changed_at: DateTime<FixedOffset>,
+    ) -> RenderedEmail {
+        let changed_at = changed_at.format("%Y-%m-%d %H:%M").to_string();
+        let follow_up = kind.follow_up();
+        let follow_up_html = if follow_up.is_empty() {
+            String::new()
+        } else {
+            format!("\n            <p>{follow_up}</p>")
+        };
+        let follow_up_plain = if follow_up.is_empty() {
+            String::new()
+        } else {
+            format!("\n\n{follow_up}")
+        };
+
         let html_body = format!(
             r#"<!DOCTYPE html>
 <html>
@@ -236,6 +277,7 @@ impl EmailService {
         .header {{ background: #16a34a; color: white; padding: 20px; text-align: center; border-radius: 8px 8px 0 0; }}
         .content {{ background: #f8fafc; padding: 30px; border: 1px solid #e2e8f0; }}
         .footer {{ text-align: center; padding: 20px; color: #64748b; font-size: 12px; }}
+        .detail {{ background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px 16px; }}
         .warning {{ color: #dc2626; font-weight: bold; }}
     </style>
 </head>
@@ -250,6 +292,7 @@ impl EmailService {
         <div class="content">
             <p>親愛的 <strong>{display_name}</strong>，您好！</p>
             <p>您的豬博士 iPig 系統密碼已成功變更。</p>
+            <p class="detail">變更時間：{changed_at}（台灣時間）<br>變更方式：{kind_label}</p>{follow_up_html}
             <p class="warning">⚠️ 如果這不是您本人的操作，請立即聯繫系統管理員。</p>
             <p>如有任何問題，請聯繫工作人員（電話：037-433789）。</p>
         </div>
@@ -260,7 +303,10 @@ impl EmailService {
     </div>
 </body>
 </html>"#,
-            display_name = display_name,
+            display_name = html_escape_minimal(display_name),
+            changed_at = changed_at,
+            kind_label = kind.label(),
+            follow_up_html = follow_up_html,
         );
 
         let plain_body = format!(
@@ -270,6 +316,9 @@ impl EmailService {
 
 您的豬博士 iPig 系統密碼已成功變更。
 
+變更時間：{changed_at}（台灣時間）
+變更方式：{kind_label}{follow_up_plain}
+
 ⚠️ 如果這不是您本人的操作，請立即聯繫系統管理員。
 
 如有任何問題，請聯繫工作人員（電話：037-433789）。
@@ -277,20 +326,133 @@ impl EmailService {
 此信件由系統自動發送，請勿直接回覆。
 © 2026 豬博士動物科技有限公司"#,
             display_name = display_name,
+            changed_at = changed_at,
+            kind_label = kind.label(),
+            follow_up_plain = follow_up_plain,
         );
+
+        RenderedEmail {
+            subject: "✅ 豬博士 iPig 系統 - 密碼變更成功".to_string(),
+            plain_body,
+            html_body,
+        }
+    }
+
+    /// 寄送密碼變更成功通知
+    ///
+    /// 三條密碼變更路徑（自行變更／重設連結／管理員重設）在變更 commit 之後呼叫。
+    /// 這封信是帳號被盜用時使用者唯一的被動警訊，所以不提供關閉選項。
+    pub async fn send_password_changed_email(
+        config: &Config,
+        to_email: &str,
+        display_name: &str,
+        kind: PasswordChangeKind,
+    ) -> anyhow::Result<()> {
+        if !config.is_email_enabled() {
+            tracing::info!(
+                "Email disabled, skipping password changed email to {}",
+                to_email
+            );
+            return Ok(());
+        }
+        let smtp_host = config
+            .smtp_host
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("SMTP_HOST not configured"))?;
+        let rendered =
+            Self::render_password_changed_email(display_name, kind, crate::time::now_taiwan());
 
         Self::send_email(
             config,
             smtp_host,
             to_email,
             display_name,
-            "✅ 豬博士 iPig 系統 - 密碼變更成功",
-            &plain_body,
-            &html_body,
+            &rendered.subject,
+            &rendered.plain_body,
+            &rendered.html_body,
         )
         .await?;
 
         tracing::info!("Password changed email sent to {}", to_email);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn fixed_time() -> DateTime<FixedOffset> {
+        crate::time::taiwan_offset()
+            .with_ymd_and_hms(2026, 12, 24, 9, 5, 0)
+            .single()
+            .expect("valid fixed time")
+    }
+
+    #[test]
+    fn password_changed_email_escapes_display_name_in_html_only() {
+        let rendered = EmailService::render_password_changed_email(
+            "<img src=x onerror=alert(1)>",
+            PasswordChangeKind::SelfChange,
+            fixed_time(),
+        );
+
+        assert!(
+            !rendered.html_body.contains("<img src=x"),
+            "display_name 必須 escape 後才進 HTML"
+        );
+        assert!(rendered
+            .html_body
+            .contains("&lt;img src=x onerror=alert(1)&gt;"));
+        // 純文字版不是 HTML，原樣呈現
+        assert!(rendered.plain_body.contains("<img src=x onerror=alert(1)>"));
+    }
+
+    #[test]
+    fn password_changed_email_states_time_and_method() {
+        let cases = [
+            (PasswordChangeKind::SelfChange, "登入後自行變更"),
+            (
+                PasswordChangeKind::TokenReset,
+                "透過「忘記密碼」信件中的重設連結",
+            ),
+            (PasswordChangeKind::AdminReset, "由系統管理員代為重設"),
+        ];
+        for (kind, label) in cases {
+            let rendered =
+                EmailService::render_password_changed_email("測試使用者", kind, fixed_time());
+            for body in [&rendered.html_body, &rendered.plain_body] {
+                assert!(
+                    body.contains("2026-12-24 09:05（台灣時間）"),
+                    "{kind:?} 應標示變更時間"
+                );
+                assert!(body.contains(label), "{kind:?} 應標示變更方式");
+                assert!(body.contains("如果這不是您本人的操作"));
+            }
+        }
+    }
+
+    #[test]
+    fn password_changed_email_tells_admin_reset_users_about_forced_change() {
+        let follow_up = "下次登入時，系統會要求您設定一組新密碼。";
+
+        let admin = EmailService::render_password_changed_email(
+            "測試使用者",
+            PasswordChangeKind::AdminReset,
+            fixed_time(),
+        );
+        assert!(admin.html_body.contains(follow_up));
+        assert!(admin.plain_body.contains(follow_up));
+
+        for kind in [
+            PasswordChangeKind::SelfChange,
+            PasswordChangeKind::TokenReset,
+        ] {
+            let other =
+                EmailService::render_password_changed_email("測試使用者", kind, fixed_time());
+            assert!(!other.html_body.contains(follow_up));
+            assert!(!other.plain_body.contains(follow_up));
+        }
     }
 }

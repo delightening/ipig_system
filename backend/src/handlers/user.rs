@@ -18,7 +18,7 @@ use crate::{
     require_permission,
     services::{
         audit::{ActivityLogEntry, AuditEntity, RequestContext},
-        AuditService, AuthService, EmailService, SessionManager, UserService,
+        AuditService, AuthService, EmailService, PasswordChangeKind, SessionManager, UserService,
     },
     AppError, AppState, Result,
 };
@@ -350,6 +350,9 @@ pub async fn reset_user_password(
         })),
     )
     .await?;
+
+    // 被重設的人不在場：這封通知是他得知「密碼被管理員改過」的唯一管道。
+    super::auth::notify_password_changed(&state, id, PasswordChangeKind::AdminReset).await;
 
     Ok(Json(
         serde_json::json!({ "message": "Password reset successfully" }),
