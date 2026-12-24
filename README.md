@@ -3,7 +3,7 @@
 > 實驗動物 CRO（Contract Research Organisation）管理系統
 >
 > **狀態：** 功能開發完成，GLP / 21 CFR Part 11 合規補強中（R81 完成、R82 立案）
-> **最後更新：** 2026-07-10
+> **最後更新：** 2026-12-24
 > **授權：** MIT License © 2026 iPig System Contributors
 
 > ### 📖 關於這個 repo
@@ -88,7 +88,7 @@ graph TB
             Graf[Grafana]
         end
         subgraph "database network"
-            DB[(PostgreSQL 16<br/>127 migrations)]
+            DB[(PostgreSQL 16<br/>29 migrations)]
             Backup[pg_dump + GPG<br/>cron]
         end
     end
@@ -106,7 +106,7 @@ graph TB
     Backup --> DB
 ```
 
-子系統互動與請求生命週期（middleware → handler → service → repository → DB + audit-in-tx）詳見 docs/spec/architecture/ARCHITECTURE.md嚗?冽?隞塚?。
+子系統互動與請求生命週期（middleware → handler → service → repository → DB + audit-in-tx）詳見 docs/spec/architecture/ARCHITECTURE.md（內部文件）。
 
 ---
 
@@ -122,13 +122,13 @@ graph TB
 **所有 mutation 必須在 service 層、與業務 SQL 同 transaction 內**呼叫 `AuditService::log_activity_tx`，寫入 `user_activity_logs`：
 - 每筆 audit 計算 `record_hmac = HMAC-SHA256(secret, prev_hmac || current_canonical)`，形成 hash chain
 - Canonical 編碼為 **HMAC chain v2 length-prefix**，避免欄位邊界歧義
-- BEFORE UPDATE/DELETE triggers (migration 041) 在 DB 層阻止改 / 刪 audit log
+- BEFORE UPDATE/DELETE triggers（定義在 `002_schema.sql`）在 DB 層阻止改 / 刪 audit log；`013_no_truncate_audit_tables.sql` 另擋 TRUNCATE
 - 排程 job 每日驗證 chain 連續性，斷鏈時依內部 on-call 程序處理
 
 ### Electronic Signature
 - 簽章前需密碼 + （admin）TOTP 雙因素驗證（21 CFR §11.200）
 - 簽章寫入 `electronic_signatures` 表，欄位含 `meaning`（authorship / review / approval / responsibility）對齊 §11.50
-- 簽章後紀錄走 **record lock**（migration 038）：`signature_service::lock_record` 寫 `glp_record_locks`，5 個關鍵表（amendment_decision、euthanasia_order、protocol_approval、…）的 trigger 拒絕後續 UPDATE
+- 簽章後紀錄走 **record lock**：`SignatureService::lock_record` 把該筆紀錄的 `is_locked`／`locked_at`／`locked_by` 設起來。5 張表（`animal_observations`、`animal_surgeries`、`animal_blood_tests`、`care_medication_records`、`animal_sacrifices`）的 `check_*_locked_immutable_trigger`（`012_locked_record_write_guards.sql`）在 DB 層拒絕鎖定後的 UPDATE / DELETE，只放行獸醫已讀這類旁側欄位
 
 ### GLP Record Retention
 `data_retention_policies` + `RetentionEnforcer` 排程 job：所有 GLP 表預設 20 年保留期，到期前發告警，到期後依政策歸檔。對齊 OECD §10。
@@ -141,9 +141,9 @@ graph TB
 | 元件 | 版本 | 用途 |
 |---|---|---|
 | Rust | edition 2021 | 系統語言 |
-| Axum | 0.7 | HTTP server |
+| Axum | 0.8 | HTTP server |
 | sqlx | 0.9 | PostgreSQL 客戶端，compile-time SQL check（offline mode） |
-| PostgreSQL | 16 | 主資料庫，127 migrations |
+| PostgreSQL | 16 | 主資料庫，29 migrations（squash 後自 001 重新編號） |
 | Argon2 | — | 密碼雜湊 |
 | jsonwebtoken | — | JWT (HttpOnly Cookie) + refresh + access |
 | totp-rs | — | TOTP 2FA（admin 強制） |
@@ -180,7 +180,7 @@ graph TB
 
 ## Compliance Posture
 
-雙向追溯（條款 → migration / service / test）詳見 docs/glp/traceability-matrix.md嚗?冽?隞塚?。下表為摘要（截至 R30 進行中）：
+雙向追溯（條款 → migration / service / test）詳見 docs/glp/traceability-matrix.md（內部文件）。下表為摘要（截至 R30 進行中）：
 
 | 條款 | 主題 | 狀態 |
 |---|---|---|
@@ -202,7 +202,7 @@ graph TB
 | **GLP (OECD §1–10)** | | |
 | §1 Test facility organisation | 設施階層（building / area / pen） | ✅ |
 | §6 Test system | 動物模組 + IACUC binding | ✅ |
-| §7 SOPs | `docs/glp/*-sop.md`嚗?冽?隞塚? 系列 | 🟡 |
+| §7 SOPs | `docs/glp/*-sop.md`（內部文件） 系列 | 🟡 |
 | §8 Performance of study | protocol workflow + amendment | ✅ |
 | §10 Storage and retention | `data_retention_policies` + RetentionEnforcer（20 年） | ✅ |
 
@@ -216,8 +216,8 @@ graph TB
 ipig_system/
 ├── README.md                  ← 本檔（GitHub 入口）
 ├── DESIGN.md                  ← 視覺與設計系統（不可硬編色彩）
-├── CLAUDE.md                  ← 給 AI agent / contributor 的工作指引
-├── docs/                      ← 所有文件 → 參見 docs/README.md
+├── CLAUDE.md                  ← 給 AI agent / contributor 的工作指引（不在本 repo）
+├── docs/                      ← 內部文件，不在本 repo（以下為私有 repo 內的結構）
 │   ├── PROGRESS.md            ← 系統完成度 + §9 變更日誌
 │   ├── TODO.md                ← 任務追蹤（R 系列）
 │   ├── audit/                 ← 系統審查報告
@@ -238,7 +238,7 @@ ipig_system/
 │   │   ├── utils/             ← 純函式工具
 │   │   ├── startup/           ← migration / seed
 │   │   └── bin/               ← CLI 維運工具
-│   ├── migrations/            ← 127 個 SQL（含 down/）
+│   ├── migrations/            ← 29 個 SQL（squash 後自 001 重新編號）
 │   └── tests/                 ← 整合測試
 ├── frontend/                  ← React + TypeScript
 │   ├── src/
@@ -253,6 +253,8 @@ ipig_system/
 ├── deploy/                    ← Grafana / Prometheus / cloudflared / WAF
 ├── monitoring/                ← Prometheus / Alertmanager / Promtail
 ├── scripts/                   ← 啟動 / 備份 / 驗證 / k6
+├── services/print-pdf/        ← PDF 產生服務（Python FastAPI + Playwright）
+├── geoip/                     ← GeoLite2 資料庫放置處
 ├── tests/                     ← Python 整合測試
 └── .github/workflows/         ← CI
 ```
@@ -309,7 +311,7 @@ pnpm install --frozen-lockfile
 pnpm run dev
 ```
 
-詳見 docs/user/QUICK_START.md嚗?冽?隞塚?。
+詳見 docs/user/QUICK_START.md（內部文件）。
 
 ---
 
@@ -329,12 +331,12 @@ pnpm run dev
 - `cargo audit`（CVE）+ `cargo deny`
 - `pnpm exec eslint` / `pnpm exec vitest run` / `pnpm run test:e2e`
 - `Trivy` 容器掃描
-- `down.sql guard`：每個 migration 必有對稱 `down/<id>.sql`
+- `down.sql guard`：新增的 migration（編號 ≥ 041）必須附對稱的 `down/<id>.sql`
 
 ### Service-driven Audit Pattern（新功能必遵守）
 寫任何 mutation handler 前，先讀：
-- docs/glp/R26_compliance_requirements.md嚗?冽?隞塚? — pattern 形成背景
-- docs/glp/amendment-sop.md嚗?冽?隞塚? — 完整範本
+- docs/glp/R26_compliance_requirements.md（內部文件） — pattern 形成背景
+- docs/glp/amendment-sop.md（內部文件） — 完整範本
 
 要點：
 1. Handler 只解析 HTTP，不寫 SQL
@@ -345,7 +347,7 @@ pnpm run dev
 ### 程式碼規範
 - Backend：handler 不寫 SQL；handler / service / repository / model 嚴格分層；`unwrap()` 禁止（測試碼用 `expect("描述")`，斷言 Err 用 `expect_err("描述")`）；魔術字串改 `const`
 - Frontend：API 走 TanStack Query；驗證走 React Hook Form `register` 規則 + hand-rolled type guards（R58 起禁 Zod）；custom hook 回傳物件**不可整包**放 `useEffect` deps
-- 詳見 RULES_BACKEND.md嚗?冽?隞塚? §4 與 RULES_FRONTEND.md嚗?冽?隞塚? §7（命名慣例）
+- 詳見 RULES_BACKEND.md（內部文件） §4 與 RULES_FRONTEND.md（內部文件） §7（命名慣例）
 
 ---
 
@@ -354,11 +356,11 @@ pnpm run dev
 新人 / 訪客建議閱讀順序：
 
 1. **本 README**（你在這）
-2. docs/README.md嚗?冽?隞塚? — docs hub，依角色分流
-3. docs/spec/architecture/ARCHITECTURE.md嚗?冽?隞塚? — 部署圖、資料流、middleware → handler 完整 sequence
-4. docs/PROGRESS.md嚗?冽?隞塚? — 各模組完成度 + §9 變更日誌
-5. docs/glp/traceability-matrix.md嚗?冽?隞塚? — 稽核員雙向追溯入口
-6. docs/reviews/codeReviewFindings.md嚗?冽?隞塚? — 三軸 code review 報告
+2. docs/README.md（內部文件） — docs hub，依角色分流
+3. docs/spec/architecture/ARCHITECTURE.md（內部文件） — 部署圖、資料流、middleware → handler 完整 sequence
+4. docs/PROGRESS.md（內部文件） — 各模組完成度 + §9 變更日誌
+5. docs/glp/traceability-matrix.md（內部文件） — 稽核員雙向追溯入口
+6. docs/reviews/codeReviewFindings.md（內部文件） — 三軸 code review 報告
 7. [DESIGN.md](DESIGN.md) — 視覺 / token / RWD 規範
 8. [CLAUDE.md](CLAUDE.md) — contributor / AI agent 工作守則
 
