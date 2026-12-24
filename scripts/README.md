@@ -14,7 +14,9 @@ scripts/
 │   ├── Dockerfile.backup     # 備份容器映像
 │   ├── entrypoint.sh         # 備份容器 entrypoint（cron 排程）
 │   ├── pg_backup.sh          # 手動/排程 pg_dump 備份（含驗證、SHA256）
-│   └── pg_restore.sh         # 從備份還原
+│   ├── pg_restore.sh         # 從備份還原
+│   ├── uploads_backup.sh     # 附件增量備份（由 pg_backup.sh 呼叫）
+│   └── uploads_restore.sh    # 依清單還原附件
 ├── ci/                       # CI 共用腳本
 │   ├── resolve-diff-base.sh       # 解析「這次變更該跟誰比」的 git 基準
 │   └── test-resolve-diff-base.sh  # 上一支的回歸測試
@@ -99,6 +101,9 @@ scripts/
 |------|------|------|
 | `backup/pg_backup.sh` | 備份（gzip + 驗證 + SHA256 + 保留天數） | 容器內 cron 或手動執行 |
 | `backup/pg_restore.sh` | 從 `.sql.gz` 或 `.sql.gz.gpg` 還原（失敗時全部回滾） | `./scripts/backup/pg_restore.sh /path/to/ipig_YYYYMMDD_HHMMSS.sql.gz` |
+| `backup/uploads_backup.sh` | 附件增量備份（逐檔加密、異地上傳） | 由 `pg_backup.sh` 呼叫 |
+| `backup/uploads_restore.sh` | 依某一天的清單還原附件到新目錄 | `./scripts/backup/uploads_restore.sh <清單檔> <目的目錄>` |
+| `backup/test_uploads_backup.sh` | 附件備份與還原的測試（需 gpg） | `bash scripts/backup/test_uploads_backup.sh` |
 | `backup/test_pg_restore.sh` | 還原腳本的測試（需 PostgreSQL 16 與 gpg） | `PGHOST=localhost PGUSER=postgres bash scripts/backup/test_pg_restore.sh` |
 
 ### 部署

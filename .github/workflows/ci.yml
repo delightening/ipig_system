@@ -1408,6 +1408,22 @@ jobs:
       - name: Build backup image
         run: docker build --no-cache --progress=plain -t ipig-db-backup:ci -f ./scripts/backup/Dockerfile.backup ./scripts/backup
 
+      # 在實際部署的映像裡跑：Alpine 的 busybox 工具與開發機的 GNU 版行為不同。
+      - name: 備份與還原腳本測試
+        run: |
+          set -euo pipefail
+          docker run -d --name backup-test -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -v "$PWD/scripts/backup:/t:ro" --entrypoint docker-entrypoint.sh ipig-db-backup:ci postgres
+          docker exec backup-test sh -c 'test -x /usr/local/bin/uploads_backup.sh && test -x /usr/local/bin/uploads_restore.sh && test -x /usr/local/bin/pg_restore.sh'
+          docker exec backup-test bash /t/test_uploads_backup.sh
+          # -h 127.0.0.1：初始化期間的暫時伺服器只聽 socket，等得到 TCP 才是正式就緒
+          for _ in $(seq 1 60); do
+            docker exec backup-test pg_isready -q -h 127.0.0.1 && break
+            sleep 1
+          done
+          docker exec -e PGHOST=127.0.0.1 -e PGUSER=postgres backup-test bash /t/test_pg_restore.sh
+          docker rm -f backup-test
+
       # exit-code 刻意為 "0"（non-blocking，理由見上方區塊註解）。
       # ⚠️ 收緊時改的是這一行，不是刪掉整個 job。
       - name: Trivy 掃描備份映像
