@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use crate::{
     error::AppError,
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     require_permission,
-    services::{access, AttachmentService, FileCategory, FileService, UploadResult},
+    services::{access, AttachmentService, FileCategory, FileService, QaPlanService, UploadResult},
     AppState, Result,
 };
 
@@ -665,28 +665,19 @@ pub async fn upload_sop_document(
     )
     .await?;
 
-    // H3 (GLP)：UPDATE qa_sop_documents 失敗 OR rows_affected=0（sop_id 在檢查
-    // 後被刪除）→ unlink 上傳檔避免孤兒。Gemini review #207：rows_affected=0
-    // 是「Ok 但無更新」的隱性洞，必須與 Err 同等處理。
-    let update_result =
-        AttachmentService::set_sop_document_file_path(&state.db, sop_id, &upload_result.file_path)
-            .await;
-
-    let (rollback_reason, return_err) = match update_result {
-        Err(e) => ("update_error", AppError::Database(e)),
-        Ok(0) => (
-            "sop_not_found",
-            AppError::NotFound("SOP document not found".to_string()),
-        ),
-        Ok(_) => return Ok(Json(UploadResponse::from(upload_result))),
-    };
-
-    cleanup_orphan_upload(
+    // H3 (GLP)：寫入檔案路徑失敗，或 SOP 在檢查後被刪除（回 NotFound）→ unlink 上傳檔避免孤兒。
+    let update_result = QaPlanService::set_sop_file_path(
+        &state.db,
+        &ActorContext::User(current_user),
+        sop_id,
         &upload_result.file_path,
-        &format!("sop upload reason={rollback_reason}"),
     )
     .await;
-    Err(return_err)
+    if let Err(err) = update_result {
+        cleanup_orphan_upload(&upload_result.file_path, "sop upload").await;
+        return Err(err);
+    }
+    Ok(Json(UploadResponse::from(upload_result)))
 }
 
 /// 下載 SOP 文件

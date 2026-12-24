@@ -151,23 +151,6 @@ impl AttachmentService {
         Ok(exists)
     }
 
-    /// 更新 SOP 文件的檔案路徑，回傳受影響的列數。
-    ///
-    /// 刻意回傳原始的 `sqlx::Error`：呼叫端要分辨「更新出錯」與「0 列受影響」
-    /// （檢查之後 SOP 被刪掉），兩者都必須回滾剛上傳的檔案。
-    pub async fn set_sop_document_file_path(
-        pool: &PgPool,
-        sop_id: Uuid,
-        file_path: &str,
-    ) -> std::result::Result<u64, sqlx::Error> {
-        sqlx::query("UPDATE qa_sop_documents SET file_path = $1, updated_at = NOW() WHERE id = $2")
-            .bind(file_path)
-            .bind(sop_id)
-            .execute(pool)
-            .await
-            .map(|result| result.rows_affected())
-    }
-
     /// SOP 文件的 `(file_path, title)`；記錄不存在時回 `None`。
     pub async fn find_sop_document_file(
         pool: &PgPool,

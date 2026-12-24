@@ -209,6 +209,38 @@ pub struct QaInspectionDetail {
     pub items: Vec<QaInspectionItem>,
 }
 
+/// 稽查報告的操作紀錄快照。
+///
+/// 更新時查核項目是整批刪除重建，`id` 與 `created_at` 每次都會變；只留內容欄位，
+/// 沒有改過的項目才不會被標成有變更。
+#[derive(Debug, Serialize)]
+pub struct QaInspectionAudit {
+    #[serde(flatten)]
+    pub inspection: QaInspection,
+    pub items: Vec<QaInspectionItemAudit>,
+}
+
+impl super::audit_diff::AuditRedact for QaInspectionAudit {}
+
+#[derive(Debug, Serialize)]
+pub struct QaInspectionItemAudit {
+    pub item_order: i32,
+    pub description: String,
+    pub result: QaItemResult,
+    pub remarks: Option<String>,
+}
+
+impl From<QaInspectionItem> for QaInspectionItemAudit {
+    fn from(item: QaInspectionItem) -> Self {
+        Self {
+            item_order: item.item_order,
+            description: item.description,
+            result: item.result,
+            remarks: item.remarks,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, Validate)]
 pub struct CreateInspectionRequest {
     #[validate(length(min = 1, max = 255))]
@@ -251,7 +283,9 @@ pub struct InspectionQuery {
 
 // ========== 不符合事項 ==========
 
-#[derive(Debug, Serialize, FromRow)]
+impl super::audit_diff::AuditRedact for QaNonConformance {}
+
+#[derive(Debug, Clone, Serialize, FromRow)]
 pub struct QaNonConformance {
     pub id: Uuid,
     pub nc_number: String,
@@ -292,6 +326,8 @@ pub struct QaNonConformanceWithDetails {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
+
+impl super::audit_diff::AuditRedact for QaCapa {}
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct QaCapa {
@@ -363,6 +399,8 @@ pub struct NcQuery {
 }
 
 // ========== SOP 文件 ==========
+
+impl super::audit_diff::AuditRedact for QaSopDocument {}
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct QaSopDocument {
@@ -436,6 +474,8 @@ pub struct SopQuery {
 
 // ========== 稽查排程 ==========
 
+impl super::audit_diff::AuditRedact for QaAuditSchedule {}
+
 #[derive(Debug, Serialize, FromRow)]
 pub struct QaAuditSchedule {
     pub id: Uuid,
@@ -448,6 +488,8 @@ pub struct QaAuditSchedule {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
+
+impl super::audit_diff::AuditRedact for QaScheduleItem {}
 
 #[derive(Debug, Serialize, FromRow)]
 pub struct QaScheduleItem {
@@ -465,6 +507,8 @@ pub struct QaScheduleItem {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
+
+impl super::audit_diff::AuditRedact for QaScheduleDetail {}
 
 #[derive(Debug, Serialize)]
 pub struct QaScheduleDetail {

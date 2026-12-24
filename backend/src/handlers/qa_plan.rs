@@ -8,7 +8,7 @@ use axum::{
 use uuid::Uuid;
 
 use crate::{
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     models::{
         CreateCapaRequest, CreateInspectionRequest, CreateNcRequest, CreateScheduleRequest,
         CreateSopRequest, InspectionQuery, NcQuery, ScheduleQuery, SopQuery, UpdateCapaRequest,
@@ -53,7 +53,9 @@ pub async fn create_inspection(
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     require_permission!(current_user, "qau.inspection.manage");
 
-    let detail = QaPlanService::create_inspection(&state.db, &payload, current_user.id).await?;
+    let detail =
+        QaPlanService::create_inspection(&state.db, &ActorContext::User(current_user), &payload)
+            .await?;
 
     Ok((StatusCode::CREATED, Json(serde_json::json!(detail))))
 }
@@ -66,7 +68,13 @@ pub async fn update_inspection(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.inspection.manage");
 
-    let detail = QaPlanService::update_inspection(&state.db, id, &payload).await?;
+    let detail = QaPlanService::update_inspection(
+        &state.db,
+        &ActorContext::User(current_user),
+        id,
+        &payload,
+    )
+    .await?;
     Ok(Json(serde_json::json!(detail)))
 }
 
@@ -103,8 +111,12 @@ pub async fn create_non_conformance(
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     require_permission!(current_user, "qau.nc.manage");
 
-    let detail =
-        QaPlanService::create_non_conformance(&state.db, &payload, current_user.id).await?;
+    let detail = QaPlanService::create_non_conformance(
+        &state.db,
+        &ActorContext::User(current_user),
+        &payload,
+    )
+    .await?;
 
     Ok((StatusCode::CREATED, Json(serde_json::json!(detail))))
 }
@@ -117,7 +129,13 @@ pub async fn update_non_conformance(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.nc.manage");
 
-    let detail = QaPlanService::update_non_conformance(&state.db, id, &payload).await?;
+    let detail = QaPlanService::update_non_conformance(
+        &state.db,
+        &ActorContext::User(current_user),
+        id,
+        &payload,
+    )
+    .await?;
     Ok(Json(serde_json::json!(detail)))
 }
 
@@ -129,7 +147,13 @@ pub async fn create_capa(
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     require_permission!(current_user, "qau.nc.manage");
 
-    let capa = QaPlanService::create_capa(&state.db, nc_id, &payload).await?;
+    let capa = QaPlanService::create_capa(
+        &state.db,
+        &ActorContext::User(current_user),
+        nc_id,
+        &payload,
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!(capa))))
 }
 
@@ -141,7 +165,14 @@ pub async fn update_capa(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.nc.manage");
 
-    let capa = QaPlanService::update_capa(&state.db, nc_id, capa_id, &payload).await?;
+    let capa = QaPlanService::update_capa(
+        &state.db,
+        &ActorContext::User(current_user),
+        nc_id,
+        capa_id,
+        &payload,
+    )
+    .await?;
     Ok(Json(serde_json::json!(capa)))
 }
 
@@ -179,7 +210,8 @@ pub async fn create_sop_document(
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     require_permission!(current_user, "qau.sop.manage");
 
-    let doc = QaPlanService::create_sop(&state.db, &payload, current_user.id).await?;
+    let doc =
+        QaPlanService::create_sop(&state.db, &ActorContext::User(current_user), &payload).await?;
     Ok((StatusCode::CREATED, Json(serde_json::json!(doc))))
 }
 
@@ -191,7 +223,8 @@ pub async fn update_sop_document(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.sop.manage");
 
-    let doc = QaPlanService::update_sop(&state.db, id, &payload, current_user.id).await?;
+    let doc = QaPlanService::update_sop(&state.db, &ActorContext::User(current_user), id, &payload)
+        .await?;
     Ok(Json(serde_json::json!(doc)))
 }
 
@@ -202,7 +235,8 @@ pub async fn acknowledge_sop(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.sop.view");
 
-    let doc = QaPlanService::acknowledge_sop(&state.db, id, current_user.id).await?;
+    let doc =
+        QaPlanService::acknowledge_sop(&state.db, &ActorContext::User(current_user), id).await?;
     Ok(Json(serde_json::json!(doc)))
 }
 
@@ -240,7 +274,9 @@ pub async fn update_schedule(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.schedule.manage");
 
-    let detail = QaPlanService::update_schedule(&state.db, id, &payload).await?;
+    let detail =
+        QaPlanService::update_schedule(&state.db, &ActorContext::User(current_user), id, &payload)
+            .await?;
     Ok(Json(serde_json::json!(detail)))
 }
 
@@ -251,7 +287,9 @@ pub async fn create_schedule(
 ) -> Result<(StatusCode, Json<serde_json::Value>)> {
     require_permission!(current_user, "qau.schedule.manage");
 
-    let detail = QaPlanService::create_schedule(&state.db, &payload, current_user.id).await?;
+    let detail =
+        QaPlanService::create_schedule(&state.db, &ActorContext::User(current_user), &payload)
+            .await?;
 
     Ok((StatusCode::CREATED, Json(serde_json::json!(detail))))
 }
@@ -264,8 +302,14 @@ pub async fn update_schedule_item(
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "qau.schedule.manage");
 
-    let detail =
-        QaPlanService::update_schedule_item(&state.db, schedule_id, item_id, &payload).await?;
+    let detail = QaPlanService::update_schedule_item(
+        &state.db,
+        &ActorContext::User(current_user),
+        schedule_id,
+        item_id,
+        &payload,
+    )
+    .await?;
 
     Ok(Json(serde_json::json!(detail)))
 }

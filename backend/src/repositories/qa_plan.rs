@@ -1,6 +1,6 @@
 // QA 計畫管理 Repository（稽查報告、不符合事項、SOP 文件、稽查排程）
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgExecutor, PgPool};
 use uuid::Uuid;
 
 use crate::{
@@ -70,21 +70,35 @@ pub async fn find_inspection_by_id(
 }
 
 pub async fn find_inspection_items(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     inspection_id: Uuid,
 ) -> Result<Vec<QaInspectionItem>> {
     let rows = sqlx::query_as::<_, QaInspectionItem>(
         "SELECT * FROM qa_inspection_items WHERE inspection_id = $1 ORDER BY item_order",
     )
     .bind(inspection_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
 
     Ok(rows)
 }
 
+/// 鎖定並讀取更新前的內容，供操作紀錄比對。
+pub async fn lock_inspection(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Option<QaInspection>> {
+    let row =
+        sqlx::query_as::<_, QaInspection>("SELECT * FROM qa_inspections WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(executor)
+            .await?;
+
+    Ok(row)
+}
+
 pub async fn insert_inspection(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     number: &str,
     title: &str,
     inspection_type: &str,
@@ -113,14 +127,14 @@ pub async fn insert_inspection(
     .bind(related_entity_id)
     .bind(findings)
     .bind(conclusion)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
 pub async fn insert_inspection_items(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     inspection_id: Uuid,
     items: &[CreateInspectionItemRequest],
 ) -> Result<()> {
@@ -137,7 +151,7 @@ pub async fn insert_inspection_items(
         .bind(&item.description)
         .bind(&item.result)
         .bind(&item.remarks)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     }
 
@@ -145,7 +159,7 @@ pub async fn insert_inspection_items(
 }
 
 pub async fn update_inspection(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     id: Uuid,
     payload: &UpdateInspectionRequest,
 ) -> Result<QaInspection> {
@@ -173,16 +187,19 @@ pub async fn update_inspection(
             .as_ref()
             .map(|s| format!("{s:?}").to_lowercase()),
     )
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
-pub async fn delete_inspection_items(pool: &PgPool, inspection_id: Uuid) -> Result<()> {
+pub async fn delete_inspection_items(
+    executor: impl PgExecutor<'_>,
+    inspection_id: Uuid,
+) -> Result<()> {
     sqlx::query("DELETE FROM qa_inspection_items WHERE inspection_id = $1")
         .bind(inspection_id)
-        .execute(pool)
+        .execute(executor)
         .await?;
 
     Ok(())
@@ -253,8 +270,23 @@ pub async fn find_capa_by_nc(pool: &PgPool, nc_id: Uuid) -> Result<Vec<QaCapa>> 
     Ok(rows)
 }
 
+/// 鎖定並讀取更新前的內容，供操作紀錄比對。
+pub async fn lock_non_conformance(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Option<QaNonConformance>> {
+    let row = sqlx::query_as::<_, QaNonConformance>(
+        "SELECT * FROM qa_non_conformances WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(executor)
+    .await?;
+
+    Ok(row)
+}
+
 pub async fn insert_non_conformance(
-    pool: &PgPool,
+    executor: impl sqlx::PgExecutor<'_>,
     number: &str,
     payload: &CreateNcRequest,
     created_by: Uuid,
@@ -282,14 +314,14 @@ pub async fn insert_non_conformance(
     .bind(payload.assignee_id)
     .bind(payload.due_date)
     .bind(created_by)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
 pub async fn update_non_conformance(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     id: Uuid,
     payload: &UpdateNcRequest,
 ) -> Result<QaNonConformance> {
@@ -328,14 +360,31 @@ pub async fn update_non_conformance(
     .bind(&payload.root_cause)
     .bind(&payload.closure_notes)
     .bind(closed_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
+    .await?;
+
+    Ok(row)
+}
+
+/// 鎖定並讀取更新前的內容，供操作紀錄比對。不屬於該不符合事項時視為不存在。
+pub async fn lock_capa(
+    executor: impl PgExecutor<'_>,
+    nc_id: Uuid,
+    id: Uuid,
+) -> Result<Option<QaCapa>> {
+    let row = sqlx::query_as::<_, QaCapa>(
+        "SELECT * FROM qa_capa WHERE id = $1 AND nc_id = $2 FOR UPDATE",
+    )
+    .bind(id)
+    .bind(nc_id)
+    .fetch_optional(executor)
     .await?;
 
     Ok(row)
 }
 
 pub async fn insert_capa(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     nc_id: Uuid,
     payload: &CreateCapaRequest,
 ) -> Result<QaCapa> {
@@ -351,13 +400,17 @@ pub async fn insert_capa(
     .bind(&payload.description)
     .bind(payload.assignee_id)
     .bind(payload.due_date)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
-pub async fn update_capa(pool: &PgPool, id: Uuid, payload: &UpdateCapaRequest) -> Result<QaCapa> {
+pub async fn update_capa(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+    payload: &UpdateCapaRequest,
+) -> Result<QaCapa> {
     let completed_at = payload.status.as_ref().and_then(|s| {
         matches!(
             s,
@@ -389,7 +442,7 @@ pub async fn update_capa(pool: &PgPool, id: Uuid, payload: &UpdateCapaRequest) -
             .replace("inprogress", "in_progress")
     }))
     .bind(completed_at)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
@@ -463,8 +516,20 @@ pub async fn find_sop_by_id(
     Ok(row)
 }
 
+/// 鎖定並讀取更新前的內容，供操作紀錄比對。
+pub async fn lock_sop(executor: impl PgExecutor<'_>, id: Uuid) -> Result<Option<QaSopDocument>> {
+    let row = sqlx::query_as::<_, QaSopDocument>(
+        "SELECT * FROM qa_sop_documents WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(executor)
+    .await?;
+
+    Ok(row)
+}
+
 pub async fn insert_sop(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     number: &str,
     title: &str,
     version: &str,
@@ -493,14 +558,14 @@ pub async fn insert_sop(
     .bind(review_date)
     .bind(description)
     .bind(created_by)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
 pub async fn update_sop(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     id: Uuid,
     payload: &UpdateSopRequest,
 ) -> Result<QaSopDocument> {
@@ -534,13 +599,17 @@ pub async fn update_sop(
             .map(|s| format!("{s:?}").to_lowercase()),
     )
     .bind(&payload.description)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
-pub async fn upsert_sop_acknowledgment(pool: &PgPool, sop_id: Uuid, user_id: Uuid) -> Result<()> {
+pub async fn upsert_sop_acknowledgment(
+    executor: impl PgExecutor<'_>,
+    sop_id: Uuid,
+    user_id: Uuid,
+) -> Result<()> {
     sqlx::query(
         r#"
         INSERT INTO qa_sop_acknowledgments (sop_id, user_id)
@@ -550,7 +619,7 @@ pub async fn upsert_sop_acknowledgment(pool: &PgPool, sop_id: Uuid, user_id: Uui
     )
     .bind(sop_id)
     .bind(user_id)
-    .execute(pool)
+    .execute(executor)
     .await?;
 
     Ok(())
@@ -587,7 +656,10 @@ pub async fn find_schedule_by_id(pool: &PgPool, id: Uuid) -> Result<Option<QaAud
     Ok(row)
 }
 
-pub async fn find_schedule_items(pool: &PgPool, schedule_id: Uuid) -> Result<Vec<QaScheduleItem>> {
+pub async fn find_schedule_items(
+    executor: impl PgExecutor<'_>,
+    schedule_id: Uuid,
+) -> Result<Vec<QaScheduleItem>> {
     let rows = sqlx::query_as::<_, QaScheduleItem>(
         r#"
         SELECT si.*,
@@ -599,14 +671,29 @@ pub async fn find_schedule_items(pool: &PgPool, schedule_id: Uuid) -> Result<Vec
         "#,
     )
     .bind(schedule_id)
-    .fetch_all(pool)
+    .fetch_all(executor)
     .await?;
 
     Ok(rows)
 }
 
+/// 鎖定並讀取更新前的內容，供操作紀錄比對。
+pub async fn lock_schedule(
+    executor: impl PgExecutor<'_>,
+    id: Uuid,
+) -> Result<Option<QaAuditSchedule>> {
+    let row = sqlx::query_as::<_, QaAuditSchedule>(
+        "SELECT * FROM qa_audit_schedules WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(executor)
+    .await?;
+
+    Ok(row)
+}
+
 pub async fn insert_schedule(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     year: i32,
     title: &str,
     schedule_type: &str,
@@ -625,14 +712,14 @@ pub async fn insert_schedule(
     .bind(schedule_type)
     .bind(description)
     .bind(created_by)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
 }
 
 pub async fn insert_schedule_items(
-    pool: &PgPool,
+    conn: &mut PgConnection,
     schedule_id: Uuid,
     items: &[CreateScheduleItemRequest],
 ) -> Result<()> {
@@ -650,7 +737,7 @@ pub async fn insert_schedule_items(
         .bind(item.planned_date)
         .bind(item.responsible_person_id)
         .bind(&item.notes)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
     }
 
@@ -658,7 +745,7 @@ pub async fn insert_schedule_items(
 }
 
 pub async fn update_schedule(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     id: Uuid,
     payload: &UpdateScheduleRequest,
 ) -> Result<QaAuditSchedule> {
@@ -677,14 +764,38 @@ pub async fn update_schedule(
     .bind(&payload.title)
     .bind(&payload.description)
     .bind(payload.status.as_ref())
-    .fetch_one(pool)
+    .fetch_one(executor)
+    .await?;
+
+    Ok(row)
+}
+
+/// 鎖定並讀取更新前的內容，供操作紀錄比對。不屬於該排程時視為不存在。
+pub async fn lock_schedule_item(
+    executor: impl PgExecutor<'_>,
+    schedule_id: Uuid,
+    id: Uuid,
+) -> Result<Option<QaScheduleItem>> {
+    let row = sqlx::query_as::<_, QaScheduleItem>(
+        r#"
+        SELECT si.*,
+               u.display_name AS responsible_name
+        FROM qa_schedule_items si
+        LEFT JOIN users u ON u.id = si.responsible_person_id
+        WHERE si.id = $1 AND si.schedule_id = $2
+        FOR UPDATE OF si
+        "#,
+    )
+    .bind(id)
+    .bind(schedule_id)
+    .fetch_optional(executor)
     .await?;
 
     Ok(row)
 }
 
 pub async fn update_schedule_item(
-    pool: &PgPool,
+    executor: impl PgExecutor<'_>,
     id: Uuid,
     payload: &UpdateScheduleItemRequest,
 ) -> Result<QaScheduleItem> {
@@ -708,7 +819,7 @@ pub async fn update_schedule_item(
     .bind(payload.related_inspection_id)
     .bind(payload.status.as_ref())
     .bind(&payload.notes)
-    .fetch_one(pool)
+    .fetch_one(executor)
     .await?;
 
     Ok(row)
