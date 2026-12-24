@@ -11,9 +11,15 @@ use base64::Engine;
 use uuid::Uuid;
 
 use crate::{
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     require_permission,
-    services::{access, pdf_service_client::DocxRenderFormat, FileService, ProtocolService},
+    services::{
+        access,
+        audit::{ActivityLogEntry, AuditEntity},
+        pdf_artifact::{self, doc_type, PdfExport, PdfFingerprint},
+        pdf_service_client::DocxRenderFormat,
+        FileService, ProtocolService,
+    },
     AppError, AppState, Result,
 };
 
@@ -27,6 +33,58 @@ fn pdf_response(pdf_bytes: Vec<u8>, filename: &str, renderer: Option<String>) ->
         renderer,
     )
     .map_err(AppError::Internal)
+}
+
+/// 一次計畫書相關的 PDF 匯出：稽核事件與存證要用到的欄位。
+struct ProtocolPdfExport<'a> {
+    protocol_id: Uuid,
+    /// 稽核紀錄上顯示的名稱（IACUC 編號、申請編號或計畫名稱）
+    display: &'a str,
+    event_type: &'static str,
+    doc_type: &'static str,
+}
+
+/// 寫入匯出稽核事件與 PDF 存證（同一個 tx，見 `pdf_artifact::record_export`）。
+///
+/// 失敗只記 log、不擋下載，與動物病歷匯出的既有作法一致。
+async fn record_protocol_pdf_export(
+    db: &sqlx::PgPool,
+    current_user: &CurrentUser,
+    export: ProtocolPdfExport<'_>,
+    pdf_bytes: &[u8],
+) {
+    let actor = ActorContext::User(current_user.clone());
+    let fingerprint = PdfFingerprint::of(pdf_bytes);
+    let resource_id = export.protocol_id.to_string();
+    if let Err(e) = pdf_artifact::record_export(
+        db,
+        &actor,
+        ActivityLogEntry {
+            event_category: "AUP",
+            event_type: export.event_type,
+            entity: Some(AuditEntity::new(
+                "protocol",
+                export.protocol_id,
+                export.display,
+            )),
+            data_diff: None,
+            request_context: None,
+        },
+        Some(PdfExport {
+            resource_type: "protocol",
+            resource_id: &resource_id,
+            doc_type: export.doc_type,
+            fingerprint: &fingerprint,
+        }),
+    )
+    .await
+    {
+        tracing::error!(
+            protocol_id = %export.protocol_id,
+            "寫入匯出稽核與 PDF 存證失敗 ({}): {e}",
+            export.event_type
+        );
+    }
 }
 
 /// 驗證使用者對指定計畫的物件層存取權，通過則回傳已授權的 `Scoped<ProtocolId>` 證明。
@@ -74,6 +132,18 @@ pub async fn export_review_result(
                 .and_then(|v| v.as_str())
         })
         .unwrap_or("draft");
+    record_protocol_pdf_export(
+        &state.db,
+        &current_user,
+        ProtocolPdfExport {
+            protocol_id: id,
+            display: iacuc,
+            event_type: "PROTOCOL_EXPORT_REVIEW_RESULT",
+            doc_type: doc_type::REVIEW_RESULT,
+        },
+        &pdf_bytes,
+    )
+    .await;
     let filename = format!("{}_審核結果.pdf", iacuc);
     pdf_response(pdf_bytes, &filename, renderer)
 }
@@ -107,6 +177,18 @@ pub async fn export_review_comments(
         .get("application_no")
         .and_then(|v| v.as_str())
         .unwrap_or("draft");
+    record_protocol_pdf_export(
+        &state.db,
+        &current_user,
+        ProtocolPdfExport {
+            protocol_id: id,
+            display: no,
+            event_type: "PROTOCOL_EXPORT_REVIEW_COMMENTS",
+            doc_type: doc_type::REVIEW_REPLY,
+        },
+        &pdf_bytes,
+    )
+    .await;
     let filename = format!("{}_審查意見回覆表.pdf", no);
     pdf_response(pdf_bytes, &filename, renderer)
 }
@@ -269,6 +351,24 @@ pub async fn export_aup_v3(
         .render_aup_from_working_content(&working_content, DocxRenderFormat::Pdf)
         .await?;
 
+    // 顯示名稱用編號而不是計畫名稱：title 最長 500 字，超過稽核欄位的 255 字上限
+    let export_display = protocol
+        .protocol
+        .iacuc_no
+        .as_deref()
+        .unwrap_or(&protocol.protocol.protocol_no);
+    record_protocol_pdf_export(
+        &state.db,
+        &current_user,
+        ProtocolPdfExport {
+            protocol_id: id,
+            display: export_display,
+            event_type: "PROTOCOL_EXPORT_AUP",
+            doc_type: doc_type::AUP,
+        },
+        &bytes,
+    )
+    .await;
     let filename = format!("{}_AUP計畫書.pdf", protocol.protocol.title);
     crate::utils::http::file_response_with_renderer(
         bytes,

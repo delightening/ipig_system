@@ -1,0 +1,27 @@
+# OSV 依賴漏洞掃描豁免清單（對應 CI job「🔒 Security: Python 依賴掃描」的
+# services/print-pdf/requirements.txt 那一步）
+#
+# 政策與 frontend/osv-scanner.toml 相同：預設「任一已知漏洞即 fail」。僅在漏洞經評估
+# 確定不適用本服務、且無法用升版解決時才列入，並須寫明適用範圍、原因、殘餘風險、
+# 解除條件，以及 ignoreUntil 到期日（不設等於永久遺忘）。
+#
+# ⚠️ Pillow 的「影像解碼」類 advisory 不得列在這裡：本服務會對 backend 帶入的照片
+# 呼叫 Image.open（adapters/vet_patrol_report.py 的 _compress_data_url），那條路徑
+# 吃的是外來內容。見 requirements.txt 在 Pillow 那一行上方的說明。
+
+# GHSA-rr9w-vmjp-9cg9（CVE-2026-137940）Pillow：ImageMath 的整數除法與取餘數只擋
+# 除數為零，INT32_MIN 除以 -1 會溢位並觸發 SIGFPE，行程直接崩潰。CVSS 4.0 為 5.7，
+# 只影響可用性。影響到 13.0.0 為止的所有版本，2026-12-24 查詢時上游尚無修正版，
+# 所以無法用升版解決。
+#
+# 適用範圍：services/print-pdf/requirements.txt 的 Pillow 13.0.0。
+# 為何不適用：觸發條件是應用程式對不受信任的 mode I 影像執行 ImageMath 的除法或
+#   取餘數。本服務完全沒有使用 ImageMath（全 repo 搜尋 `ImageMath` 為 0 筆）。用到
+#   Pillow 的只有兩處：floor_plan.py 用 Image.new、ImageDraw、ImageFont 自己畫圖；
+#   adapters/vet_patrol_report.py 用 Image.open、resize、save 壓縮照片。
+# 殘餘風險：日後若有人在本服務引入 ImageMath，這條豁免就不再成立。
+# 解除條件：Pillow 釋出修正版。屆時升版並刪除本條。
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-03-01
+reason = "本服務未使用 ImageMath，弱點所在的除法與取餘數路徑不會被執行；上游尚無修正版"

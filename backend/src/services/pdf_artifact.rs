@@ -9,13 +9,105 @@
 //!   後直接算（caller 對 binary lifecycle 最清楚）
 
 use sha2::{Digest, Sha256};
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
+    middleware::ActorContext,
     models::pdf_artifact::{CreatePdfArtifact, PdfArtifact, PdfStorageStrategy},
+    services::{audit::ActivityLogEntry, AuditService},
     AppError, Result,
 };
+
+/// `pdf_artifacts.doc_type` 的值：對應 print-pdf 的 render 路由名稱。
+pub mod doc_type {
+    pub const MEDICAL_RECORD: &str = "medical_record";
+    pub const PROJECT_MEDICAL: &str = "project_medical";
+    pub const SURGERY: &str = "surgery";
+    pub const BLOOD_TEST: &str = "blood_test";
+    pub const AUP: &str = "aup";
+    pub const REVIEW_RESULT: &str = "review_result";
+    pub const REVIEW_REPLY: &str = "review_reply";
+}
+
+/// 一份已產出 PDF 的指紋（SHA-256 與大小）。
+///
+/// PDF bytes 交給 HTTP 回應之後就被 move 走了，所以要在那之前先算好。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PdfFingerprint {
+    pub sha256_hex: String,
+    pub size_bytes: i64,
+}
+
+impl PdfFingerprint {
+    pub fn of(pdf_bytes: &[u8]) -> Self {
+        Self {
+            sha256_hex: compute_pdf_hash(pdf_bytes),
+            size_bytes: i64::try_from(pdf_bytes.len()).unwrap_or(i64::MAX),
+        }
+    }
+}
+
+/// 一次 PDF 匯出要存證的內容。`resource_type` / `resource_id` 與同一筆稽核事件的
+/// entity 相同，日後可以用任一邊查到另一邊。
+#[derive(Debug, Clone, Copy)]
+pub struct PdfExport<'a> {
+    pub resource_type: &'a str,
+    pub resource_id: &'a str,
+    pub doc_type: &'a str,
+    pub fingerprint: &'a PdfFingerprint,
+}
+
+/// 記錄一次匯出：寫入稽核事件；`pdf` 為 `Some` 時在**同一個 tx** 內再寫一筆
+/// `pdf_artifacts`，其 `hmac_chain_link` 指向剛寫入的那筆稽核。
+///
+/// 兩者同進退：存證寫不進去時稽核事件也會 rollback，不會留下「有匯出紀錄、
+/// 卻沒有檔案指紋」的半套狀態。`pdf` 為 `None`（例如 JSON 格式的匯出）時只寫稽核。
+///
+/// PDF 沒有另外存檔，`storage_strategy` 一律是 `transient`：留下的是「誰在何時
+/// 拿到雜湊為何的檔案」，日後有人拿出一份 PDF 時可以比對是否為系統所出。
+///
+/// 回傳稽核事件的 id。
+pub async fn record_export(
+    pool: &PgPool,
+    actor: &ActorContext,
+    entry: ActivityLogEntry<'_>,
+    pdf: Option<PdfExport<'_>>,
+) -> Result<Uuid> {
+    let request_ip = entry.request_context.as_ref().and_then(|c| c.ip_address);
+    let user_agent = entry.request_context.as_ref().and_then(|c| c.user_agent);
+
+    let mut tx = pool.begin().await?;
+    let log_id = AuditService::log_activity_tx(&mut tx, actor, entry).await?;
+
+    if let Some(pdf) = pdf {
+        let generated_by = actor.actor_user_id().ok_or_else(|| {
+            AppError::Internal("PDF 存證需要使用者身分，但 actor 沒有 user id".into())
+        })?;
+        let link = log_id.to_string();
+        insert_artifact_tx(
+            &mut tx,
+            CreatePdfArtifact {
+                resource_type: pdf.resource_type,
+                resource_id: pdf.resource_id,
+                pdf_blob_hash: &pdf.fingerprint.sha256_hex,
+                pdf_size_bytes: pdf.fingerprint.size_bytes,
+                doc_type: pdf.doc_type,
+                generated_by,
+                request_ip,
+                user_agent,
+                electronic_signature_id: None,
+                hmac_chain_link: Some(&link),
+                attachment_id: None,
+                storage_strategy: PdfStorageStrategy::Transient,
+            },
+        )
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(log_id)
+}
 
 /// 在給定 tx 內 INSERT 一筆 pdf_artifact，回傳新 row 的 id。
 ///
@@ -173,6 +265,21 @@ mod tests {
         let hash = compute_pdf_hash(b"verify case");
         assert!(hash.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(hash, hash.to_lowercase(), "compute_pdf_hash 應產 lowercase");
+    }
+
+    #[test]
+    fn fingerprint_matches_hash_and_length() {
+        let bytes = b"%PDF-1.7 fingerprint";
+        let fp = PdfFingerprint::of(bytes);
+        assert_eq!(fp.sha256_hex, compute_pdf_hash(bytes));
+        assert_eq!(fp.size_bytes, bytes.len() as i64);
+    }
+
+    #[test]
+    fn fingerprint_of_empty_input_is_well_formed() {
+        let fp = PdfFingerprint::of(b"");
+        assert_eq!(fp.size_bytes, 0);
+        assert!(is_valid_lowercase_sha256_hex(&fp.sha256_hex));
     }
 
     #[test]
