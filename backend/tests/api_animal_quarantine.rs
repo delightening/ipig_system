@@ -1,7 +1,7 @@
 //! 新進豬隻隔離期（SOP TU-03-07 §6.3）。
 //!
-//! - 進場未滿 14 天不得分配到試驗計畫，單隻、批次、內部轉讓三條路徑一致。
-//! - 飼養計畫（000）不受限制。
+//! - 進場未滿 14 天不得分配到任何計畫，單隻、批次、內部轉讓三條路徑一致。
+//! - 飼養計畫（000）同樣受限：先隔離，再進入飼養或試驗計畫。
 //! - 只有獸醫師（與管理員）可調整隔離結束日，須填原因並留下稽核。
 
 mod common;
@@ -159,7 +159,7 @@ async fn batch_is_rejected_as_a_whole_and_lists_blocked_ear_tags() {
 
 #[tokio::test]
 #[serial]
-async fn breeding_plan_is_exempt() {
+async fn breeding_plan_also_waits_for_quarantine() {
     let app = TestApp::spawn().await;
     let admin = app.login_as_admin().await;
     let plan = new_plan(&app).await;
@@ -179,7 +179,18 @@ async fn breeding_plan_is_exempt() {
     let id = seed_animal(&app, "unassigned", days_ago(0)).await;
     let body = json!({"status": "in_experiment", "iacuc_no": plan});
     let (status, text) = assign(&app, &admin, id, body).await;
-    assert_eq!(status, 200, "飼養計畫不受隔離期限制：{text}");
+    assert_eq!(status, 400, "未滿隔離期也不得進入飼養計畫：{text}");
+    assert!(text.contains("隔離期"), "{text}");
+
+    // 只填計畫編號、不改狀態，同樣算進入計畫
+    let (status, text) = assign(&app, &admin, id, json!({"iacuc_no": plan})).await;
+    assert_eq!(status, 400, "只填計畫編號不得繞過隔離期：{text}");
+    assert!(text.contains("隔離期"), "{text}");
+
+    let ready = seed_animal(&app, "unassigned", days_ago(14)).await;
+    let body = json!({"status": "in_experiment", "iacuc_no": plan});
+    let (status, text) = assign(&app, &admin, ready, body).await;
+    assert_eq!(status, 200, "滿隔離期後可進入飼養計畫：{text}");
 }
 
 #[tokio::test]

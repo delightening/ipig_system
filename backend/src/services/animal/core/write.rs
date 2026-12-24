@@ -440,7 +440,7 @@ impl AnimalService {
 
         // 動物列已在本交易鎖住；任一隻未滿隔離期就整批回滾，一次列出全部未滿的耳號
         let ids: Vec<Uuid> = updated_animals.iter().map(|a| a.id).collect();
-        Self::ensure_quarantine_done(&mut tx, &ids, &req.iacuc_no, today).await?;
+        Self::ensure_quarantine_done(&mut tx, &ids, today).await?;
 
         // summary audit
         let summary = format!("批次分配 {} 隻至 {}", updated_animals.len(), req.iacuc_no);

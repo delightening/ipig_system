@@ -3,7 +3,8 @@
 //! - 隔離結束日預設為「進場日 + 14 天」，當天起可分配。
 //! - 獸醫師可提前或延後；調整後的日期存在 `animals.quarantine_end_date`（NULL＝用預設值），
 //!   原因寫入稽核。
-//! - 飼養計畫（`protocol_no = '000'`）只是飼養、不是試驗，不受隔離期限制。
+//! - 所有進場豬隻、所有計畫都適用，包含飼養計畫（`protocol_no = '000'`）：先隔離，
+//!   再進入飼養或試驗計畫（2026-12-24 使用者裁定）。
 
 use chrono::{Duration, NaiveDate};
 use sqlx::{PgConnection, PgPool};
@@ -14,7 +15,7 @@ use crate::{
     middleware::ActorContext,
     models::{
         audit_diff::{AuditRedact, DataDiff},
-        AnimalStatus, BREEDING_PROTOCOL_NO,
+        AnimalStatus,
     },
     services::{
         access,
@@ -33,7 +34,7 @@ const REASON_MAX_CHARS: usize = 500;
 /// 調整隔離結束日的請求
 #[derive(Debug, serde::Deserialize, utoipa::ToSchema)]
 pub struct SetQuarantineEndRequest {
-    /// 隔離結束日，當天起可分配到試驗計畫
+    /// 隔離結束日，當天起可分配到計畫
     pub end_date: NaiveDate,
     /// 調整原因（必填，最多 500 字）
     pub reason: String,
@@ -56,31 +57,25 @@ struct QuarantineSnapshot {
 impl AuditRedact for QuarantineSnapshot {}
 
 impl AnimalService {
-    /// 動物分配到 `iacuc_no` 前，確認 `on` 這天隔離期都已結束；任一隻未滿就整批拒絕。
+    /// 動物分配到計畫前，確認 `on` 這天隔離期都已結束；任一隻未滿就整批拒絕。
     /// 呼叫端須已鎖住動物列。
     pub(in crate::services::animal) async fn ensure_quarantine_done(
         conn: &mut PgConnection,
         animal_ids: &[Uuid],
-        iacuc_no: &str,
         on: NaiveDate,
     ) -> Result<()> {
         let blocked: Vec<(String, NaiveDate)> = sqlx::query_as(
             r#"
-            SELECT a.ear_tag, COALESCE(a.quarantine_end_date, a.entry_date + $4::int)
+            SELECT a.ear_tag, COALESCE(a.quarantine_end_date, a.entry_date + $3::int)
             FROM animals a
             WHERE a.id = ANY($1)
-              AND COALESCE(a.quarantine_end_date, a.entry_date + $4::int) > $3
-              AND NOT EXISTS (
-                  SELECT 1 FROM protocols p WHERE p.iacuc_no = $2 AND p.protocol_no = $5
-              )
+              AND COALESCE(a.quarantine_end_date, a.entry_date + $3::int) > $2
             ORDER BY a.ear_tag
             "#,
         )
         .bind(animal_ids)
-        .bind(iacuc_no)
         .bind(on)
         .bind(QUARANTINE_DAYS)
-        .bind(BREEDING_PROTOCOL_NO)
         .fetch_all(conn)
         .await?;
 
@@ -93,7 +88,7 @@ impl AnimalService {
             .collect::<Vec<_>>()
             .join("、");
         Err(AppError::BadRequest(format!(
-            "以下動物在 {on} 仍在隔離期內，不可分配到試驗計畫：{list}。如需提前，請獸醫師調整隔離結束日"
+            "以下動物在 {on} 仍在隔離期內，不可分配到計畫：{list}。如需提前，請獸醫師調整隔離結束日"
         )))
     }
 

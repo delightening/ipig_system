@@ -566,7 +566,6 @@ impl AnimalTransferService {
             super::AnimalService::ensure_quarantine_done(
                 &mut tx,
                 &[before.animal_id],
-                &to_iacuc,
                 crate::time::today_taiwan_naive(),
             )
             .await?;

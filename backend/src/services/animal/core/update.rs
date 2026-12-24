@@ -204,17 +204,16 @@ impl AnimalService {
         }
 
         // 隔離期以「實際分配日」判斷，補登過去的分配也適用（TU-03-07 §6.3）。
+        // 未分配的動物只填計畫編號、不改狀態，也算進入計畫，同樣要檢查。
         if require_assignable_protocol
-            && is_assigning_to_experiment
             && current_status != AnimalStatus::InExperiment
+            && (is_assigning_to_experiment || iacuc_change.is_some())
         {
-            let iacuc_no = req.iacuc_no.as_deref().or(existing_iacuc.as_deref());
             let assigned_on = req
                 .experiment_date
                 .or(before.experiment_date)
                 .unwrap_or_else(crate::time::today_taiwan_naive);
-            Self::ensure_quarantine_done(&mut tx, &[id], iacuc_no.unwrap_or_default(), assigned_on)
-                .await?;
+            Self::ensure_quarantine_done(&mut tx, &[id], assigned_on).await?;
         }
 
         // 本次更新後的有效狀態（SQL COALESCE($2, status) 的 Rust 對應）。
