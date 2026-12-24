@@ -1,6 +1,7 @@
 // GLP 合規模組 API
 
 import api from './client'
+import type { SignRecordRequest } from './signature'
 
 // ============================================================
 // Reference Standards (參考標準器)
@@ -114,8 +115,8 @@ export const updateControlledDocument = async (id: string, payload: Partial<Cont
   return res.data
 }
 
-export const approveControlledDocument = async (id: string) => {
-  const res = await api.post<ControlledDocument>(`/admin/documents/${id}/approve`)
+export const approveControlledDocument = async (id: string, payload: SignRecordRequest) => {
+  const res = await api.post<ControlledDocument>(`/admin/documents/${id}/approve`, payload)
   return res.data
 }
 
@@ -279,8 +280,8 @@ export const updateChangeRequest = async (id: string, payload: Partial<ChangeReq
   return res.data
 }
 
-export const approveChangeRequest = async (id: string) => {
-  const res = await api.post<ChangeRequest>(`/admin/change-requests/${id}/approve`)
+export const approveChangeRequest = async (id: string, payload: SignRecordRequest) => {
+  const res = await api.post<ChangeRequest>(`/admin/change-requests/${id}/approve`, payload)
   return res.data
 }
 

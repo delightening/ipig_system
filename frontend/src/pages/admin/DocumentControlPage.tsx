@@ -8,6 +8,8 @@ import {
   createControlledDocument,
   approveControlledDocument,
   acknowledgeDocument,
+  updateControlledDocument,
+  type ControlledDocument,
 } from '@/lib/api/glpCompliance'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -24,9 +26,11 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TableEmptyRow } from '@/components/ui/empty-state'
-import { Plus, FileCheck, CheckCircle, Inbox } from 'lucide-react'
+import { Plus, FileCheck, CheckCircle, Inbox, Send } from 'lucide-react'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+
+import { PasswordSignDialog } from './components/PasswordSignDialog'
 
 // labelKey 是 i18n 鍵（渲染時才 t()），避免 module 級常數凍結語言。
 const DOC_TYPES = [
@@ -64,6 +68,7 @@ export function DocumentControlPage() {
   const [filterType, setFilterType] = useState<string>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [showCreate, setShowCreate] = useState(false)
+  const [approveTarget, setApproveTarget] = useState<ControlledDocument | null>(null)
   const [form, setForm] = useState({ title: '', doc_type: 'sop', category: '', retention_years: '' })
 
   const { data: documents = [], isLoading } = useQuery({
@@ -92,9 +97,20 @@ export function DocumentControlPage() {
     onError: (err: unknown) => toast({ title: t('adminGlp.shared.createFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
-  const approveMutation = useMutation({
-    mutationFn: (id: string) => approveControlledDocument(id),
+  const submitMutation = useMutation({
+    mutationFn: (id: string) => updateControlledDocument(id, { status: 'under_review' }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['controlled-documents'] })
+      toast({ title: t('adminGlp.shared.submitted') })
+    },
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.submitFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
+  })
+
+  const approveMutation = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      approveControlledDocument(id, { password }),
+    onSuccess: () => {
+      setApproveTarget(null)
       queryClient.invalidateQueries({ queryKey: ['controlled-documents'] })
       toast({ title: t('adminGlp.documentControl.toast.approved') })
     },
@@ -186,8 +202,13 @@ export function DocumentControlPage() {
                       <TableCell>{doc.owner_name ?? '-'}</TableCell>
                       <TableCell>
                         <div className="flex gap-1">
-                          {canApprove && (doc.status === 'draft' || doc.status === 'under_review') && (
-                            <Button variant="outline" size="sm" onClick={() => approveMutation.mutate(doc.id)}>
+                          {canManage && doc.status === 'draft' && (
+                            <Button variant="outline" size="sm" onClick={() => submitMutation.mutate(doc.id)} disabled={submitMutation.isPending}>
+                              <Send className="h-3 w-3 mr-1" />{t('adminGlp.shared.submitForReview')}
+                            </Button>
+                          )}
+                          {canApprove && doc.status === 'under_review' && (
+                            <Button variant="outline" size="sm" onClick={() => setApproveTarget(doc)}>
                               <FileCheck className="h-3 w-3 mr-1" />{t('adminGlp.shared.approve')}
                             </Button>
                           )}
@@ -241,6 +262,15 @@ export function DocumentControlPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <PasswordSignDialog
+        open={approveTarget !== null}
+        onClose={() => setApproveTarget(null)}
+        title={t('adminGlp.documentControl.sign.title')}
+        description={t('adminGlp.documentControl.sign.description', { name: approveTarget?.title ?? '' })}
+        isPending={approveMutation.isPending}
+        onSign={(password) => approveTarget && approveMutation.mutate({ id: approveTarget.id, password })}
+      />
     </div>
   )
 }

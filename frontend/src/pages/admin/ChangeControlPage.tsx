@@ -3,12 +3,12 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { useAuthHasPermission } from '@/stores/auth'
-import { useConfirmDialog } from '@/hooks/useConfirmDialog'
-import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   listChangeRequests,
   createChangeRequest,
   approveChangeRequest,
+  updateChangeRequest,
+  type ChangeRequest,
 } from '@/lib/api/glpCompliance'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -23,12 +23,14 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
-import { Plus, CheckCircle, RefreshCw, Loader2 } from 'lucide-react'
+import { Plus, CheckCircle, RefreshCw, Send } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TableEmptyRow } from '@/components/ui/empty-state'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { uiLocale } from '@/lib/utils'
+
+import { PasswordSignDialog } from './components/PasswordSignDialog'
 
 // labelKey 是 i18n 鍵（渲染時才 t()），避免 module 級常數凍結語言。
 const CHANGE_TYPES = [
@@ -71,21 +73,12 @@ export function ChangeControlPage() {
   const hasPermission = useAuthHasPermission()
   const canManage = hasPermission('change.request.manage')
   const canApprove = hasPermission('change.request.approve')
-  const { dialogState, confirm } = useConfirmDialog()
-
-  // R71-10：核准變更請求送出前加二次確認。
-  const handleApprove = async (id: string) => {
-    const ok = await confirm({
-      title: t('adminGlp.changeControl.confirm.title'),
-      description: t('adminGlp.changeControl.confirm.description'),
-      confirmLabel: t('adminGlp.changeControl.confirm.label'),
-    })
-    if (ok) approveMutation.mutate(id)
-  }
 
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [filterType, setFilterType] = useState<string>('')
   const [showCreate, setShowCreate] = useState(false)
+  // R71-10：核准前的二次確認，由密碼簽章對話框兼任。
+  const [approveTarget, setApproveTarget] = useState<ChangeRequest | null>(null)
   const [form, setForm] = useState(INITIAL_FORM)
 
   const { data: requests = [], isLoading } = useQuery({
@@ -113,9 +106,20 @@ export function ChangeControlPage() {
     onError: (err: unknown) => toast({ title: t('adminGlp.shared.createFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
-  const approveMutation = useMutation({
-    mutationFn: (id: string) => approveChangeRequest(id),
+  const submitMutation = useMutation({
+    mutationFn: (id: string) => updateChangeRequest(id, { status: 'submitted' }),
     onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['change-requests'] })
+      toast({ title: t('adminGlp.shared.submitted') })
+    },
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.submitFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
+  })
+
+  const approveMutation = useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) =>
+      approveChangeRequest(id, { password }),
+    onSuccess: () => {
+      setApproveTarget(null)
       queryClient.invalidateQueries({ queryKey: ['change-requests'] })
       toast({ title: t('adminGlp.changeControl.toast.approved') })
     },
@@ -199,13 +203,15 @@ export function ChangeControlPage() {
                       <TableCell>{cr.requester_name ?? '-'}</TableCell>
                       <TableCell>{new Date(cr.created_at).toLocaleDateString(uiLocale())}</TableCell>
                       <TableCell>
+                        {canManage && cr.status === 'draft' && (
+                          <Button variant="outline" size="sm" onClick={() => submitMutation.mutate(cr.id)} disabled={submitMutation.isPending}>
+                            <Send className="h-3 w-3 mr-1" />
+                            {t('adminGlp.shared.submitForReview')}
+                          </Button>
+                        )}
                         {canApprove && (cr.status === 'submitted' || cr.status === 'under_review') && (
-                          <Button variant="outline" size="sm" onClick={() => handleApprove(cr.id)} disabled={approveMutation.isPending}>
-                            {approveMutation.isPending && approveMutation.variables === cr.id ? (
-                              <Loader2 className="h-3 w-3 mr-1 animate-spin" />
-                            ) : (
-                              <CheckCircle className="h-3 w-3 mr-1" />
-                            )}
+                          <Button variant="outline" size="sm" onClick={() => setApproveTarget(cr)}>
+                            <CheckCircle className="h-3 w-3 mr-1" />
                             {t('adminGlp.shared.approve')}
                           </Button>
                         )}
@@ -263,7 +269,15 @@ export function ChangeControlPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <ConfirmDialog state={dialogState} />
+
+      <PasswordSignDialog
+        open={approveTarget !== null}
+        onClose={() => setApproveTarget(null)}
+        title={t('adminGlp.changeControl.confirm.title')}
+        description={t('adminGlp.changeControl.confirm.description', { name: approveTarget?.title ?? '' })}
+        isPending={approveMutation.isPending}
+        onSign={(password) => approveTarget && approveMutation.mutate({ id: approveTarget.id, password })}
+      />
     </div>
   )
 }

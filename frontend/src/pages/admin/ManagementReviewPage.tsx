@@ -6,6 +6,7 @@ import { useAuthHasPermission } from '@/stores/auth'
 import {
   listManagementReviews,
   createManagementReview,
+  type ManagementReview,
 } from '@/lib/api/glpCompliance'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,6 +27,8 @@ import { TableEmptyRow } from '@/components/ui/empty-state'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 
+import { ManagementReviewEditDialog } from './components/ManagementReviewEditDialog'
+
 // labelKey 是 i18n 鍵（渲染時才 t()），避免 module 級常數凍結語言。
 const STATUS_OPTIONS = [
   { value: 'planned', labelKey: 'adminGlp.managementReview.status.planned' },
@@ -41,6 +44,9 @@ const STATUS_VARIANTS: Record<string, 'default' | 'secondary' | 'destructive' | 
   closed: 'secondary',
 }
 
+// 結案類狀態，後端要求 glp.management_review.approve 才能設定或再修改。
+const RELEASED_STATUSES = ['completed', 'closed']
+
 const INITIAL_FORM = { title: '', review_date: '', agenda: '' }
 
 export function ManagementReviewPage() {
@@ -48,9 +54,11 @@ export function ManagementReviewPage() {
   const queryClient = useQueryClient()
   const hasPermission = useAuthHasPermission()
   const canManage = hasPermission('glp.management_review.manage')
+  const canRelease = hasPermission('glp.management_review.approve')
 
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [showCreate, setShowCreate] = useState(false)
+  const [editing, setEditing] = useState<ManagementReview | null>(null)
   const [form, setForm] = useState(INITIAL_FORM)
 
   const { data: reviews = [], isLoading } = useQuery({
@@ -114,13 +122,14 @@ export function ManagementReviewPage() {
                 <TableHead>{t('adminGlp.managementReview.col.reviewDate')}</TableHead>
                 <TableHead>{t('adminGlp.shared.status')}</TableHead>
                 <TableHead>{t('adminGlp.managementReview.col.chair')}</TableHead>
+                {canManage && <TableHead>{t('common.actions')}</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {isLoading ? (
-                <TableRow><TableCell colSpan={5} className="p-0"><TableSkeleton rows={5} cols={5} /></TableCell></TableRow>
+                <TableRow><TableCell colSpan={6} className="p-0"><TableSkeleton rows={5} cols={6} /></TableCell></TableRow>
               ) : reviews.length === 0 ? (
-                <TableEmptyRow colSpan={5} icon={ClipboardList} title={t('adminGlp.managementReview.empty')} />
+                <TableEmptyRow colSpan={6} icon={ClipboardList} title={t('adminGlp.managementReview.empty')} />
               ) : (
                 reviews.map((r) => {
                   const statusOption = STATUS_OPTIONS.find((s) => s.value === r.status)
@@ -135,6 +144,13 @@ export function ManagementReviewPage() {
                         </Badge>
                       </TableCell>
                       <TableCell>{r.chaired_by ?? '-'}</TableCell>
+                      {canManage && (
+                        <TableCell>
+                          {(canRelease || !RELEASED_STATUSES.includes(r.status)) && (
+                            <Button variant="ghost" size="sm" onClick={() => setEditing(r)}>{t('common.edit')}</Button>
+                          )}
+                        </TableCell>
+                      )}
                     </TableRow>
                   )
                 })
@@ -173,6 +189,15 @@ export function ManagementReviewPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {editing && (
+        <ManagementReviewEditDialog
+          key={editing.id}
+          review={editing}
+          statusOptions={STATUS_OPTIONS.filter((s) => canRelease || !RELEASED_STATUSES.includes(s.value))}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   )
 }
