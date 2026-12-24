@@ -2,6 +2,7 @@
 //!
 //! - 補件重送只能回到要求補件的那一關；送審與重送只能走送審端點。
 //! - 已提交只能進行政預審，不得跳關。
+//! - 補件中的計畫未經重送直接改回審查，必填理由。
 //! - 沒有計劃負責人（SD）不得進入審查；送審後仍可由執行秘書補指派。
 //! - 變更申請的核准／否決不得繞過還沒決定的委員；無委員可決定時留下簽章與稽核。
 //! - 動物不得直接改成死亡狀態、只能分配到已核准的計畫、分配後清掉預約。
@@ -187,6 +188,52 @@ async fn submission_and_review_stages_cannot_be_skipped() {
             res.status()
         );
         assert_eq!(protocol_status(&app, id).await, from);
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn withdrawing_a_revision_request_requires_a_reason() {
+    let app = TestApp::spawn().await;
+    seed_user(&app, ROLE_VET).await;
+    let (pi, _) = seed_user(&app, ROLE_PI).await;
+    let (sd, _) = seed_user(&app, ROLE_EXPERIMENT_STAFF).await;
+    let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
+    let staff = login(&app, &staff_email).await;
+
+    for (from, to) in [
+        ("PRE_REVIEW_REVISION_REQUIRED", "PRE_REVIEW"),
+        ("VET_REVISION_REQUIRED", "VET_REVIEW"),
+    ] {
+        let (id, _) = seed_protocol(&app, from, pi, Some(sd)).await;
+        let url = format!("/api/v1/protocols/{id}/status");
+        for body in [
+            json!({"to_status": to}),
+            json!({"to_status": to, "remark": "  "}),
+        ] {
+            let res = app.auth_post(&url, &body, &staff).await;
+            assert!(res.status().is_client_error(), "{from} 未填理由不得改回");
+            assert_eq!(protocol_status(&app, id).await, from);
+        }
+
+        let body = json!({"to_status": to, "remark": "誤按退件"});
+        let res = app.auth_post(&url, &body, &staff).await;
+        assert!(
+            res.status().is_success(),
+            "{from} 填理由後應可改回，實得 {}",
+            res.status()
+        );
+        let remark: Option<String> = sqlx::query_scalar(
+            "SELECT remark FROM protocol_activities \
+             WHERE protocol_id = $1 AND from_value = $2 AND to_value = $3",
+        )
+        .bind(id)
+        .bind(from)
+        .bind(to)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("query activity");
+        assert_eq!(remark.as_deref(), Some("誤按退件"), "理由須留在活動歷程");
     }
 }
 

@@ -269,6 +269,16 @@ impl ProtocolService {
             }
         }
 
+        // 補件中的計畫不經申請人重送而直接改回審查，只供撤回誤退，必填理由
+        //（2026-12-24 使用者裁定）；理由寫入活動歷程。
+        if protocol.status.resubmission_stage() == Some(req.to_status)
+            && req.remark.as_deref().unwrap_or("").trim().is_empty()
+        {
+            return Err(AppError::Validation(
+                "未經申請人重送而直接改回審查，必須填寫理由".to_string(),
+            ));
+        }
+
         // 驗證 UNDER_REVIEW 狀態必須提供三位審查委員
         if req.to_status == ProtocolStatus::UnderReview {
             let reviewer_ids = req
