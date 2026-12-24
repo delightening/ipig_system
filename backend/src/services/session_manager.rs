@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::constants::ABSOLUTE_SESSION_TIMEOUT_MINUTES;
+use crate::services::AuthService;
 use crate::Result;
 
 pub struct SessionManager;
@@ -35,6 +36,93 @@ impl SessionManager {
         .await?;
 
         Ok(session_id)
+    }
+
+    /// 把剛建立的 session 連到這次登入發出的 refresh token。
+    ///
+    /// 連上之後，heartbeat 才分得出「是哪一個裝置在活動」。連不上（查不到 token、
+    /// DB 錯誤）只記 warn：這是活動紀錄，不該讓登入因此失敗。
+    pub async fn link_login_token(pool: &PgPool, session_id: Uuid, refresh_token: &str) {
+        let token_hash = AuthService::hash_token(refresh_token);
+        let linked = sqlx::query(
+            r#"
+            UPDATE user_sessions s
+            SET refresh_token_id = t.id
+            FROM refresh_tokens t
+            WHERE s.id = $1
+              AND t.token_hash = $2
+              AND t.user_id = s.user_id
+            "#,
+        )
+        .bind(session_id)
+        .bind(&token_hash)
+        .execute(pool)
+        .await;
+
+        match linked {
+            Ok(result) if result.rows_affected() == 0 => {
+                tracing::warn!(%session_id, "session 未能連到登入的 refresh token（查無對應 token）");
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(%session_id, "session 連到登入的 refresh token 失敗: {e}");
+            }
+        }
+    }
+
+    /// 記錄一次 heartbeat：更新「發出這次請求的那個 session」。
+    ///
+    /// 有 refresh token 時，用它所屬的 token family 找出對應的 session。refresh token
+    /// 每次輪替都會換新的一顆，但 family 不變，所以 session 只需連到登入當下那顆。
+    ///
+    /// 找不到時退回舊行為，更新該使用者最近開始的 session。會走到退回的情況：
+    /// 本功能上線前就建立的 session（沒有連結）、不帶 cookie 的 API 用戶端。
+    pub async fn record_heartbeat(
+        pool: &PgPool,
+        user_id: Uuid,
+        refresh_token: Option<&str>,
+        ip: Option<&str>,
+    ) -> Result<()> {
+        if let Some(token) = refresh_token {
+            let token_hash = AuthService::hash_token(token);
+            if Self::update_activity_by_token_hash(pool, user_id, &token_hash, ip).await? {
+                return Ok(());
+            }
+        }
+        Self::update_activity_by_user(pool, user_id, ip).await
+    }
+
+    /// 更新 refresh token 所屬 family 對應的 active session。回傳是否有更新到。
+    async fn update_activity_by_token_hash(
+        pool: &PgPool,
+        user_id: Uuid,
+        token_hash: &str,
+        ip: Option<&str>,
+    ) -> Result<bool> {
+        let result = sqlx::query(
+            r#"
+            UPDATE user_sessions
+            SET last_activity_at = NOW(),
+                page_view_count = page_view_count + 1,
+                ip_address = COALESCE($3::INET, ip_address)
+            WHERE user_id = $1
+              AND is_active = true
+              AND refresh_token_id IN (
+                  SELECT family.id
+                  FROM refresh_tokens current
+                  JOIN refresh_tokens family ON family.family_id = current.family_id
+                  WHERE current.token_hash = $2
+                    AND current.user_id = $1
+              )
+            "#,
+        )
+        .bind(user_id)
+        .bind(token_hash)
+        .bind(ip)
+        .execute(pool)
+        .await?;
+
+        Ok(result.rows_affected() > 0)
     }
 
     /// 透過 user_id 更新最近的 active session 活動時間與 IP
