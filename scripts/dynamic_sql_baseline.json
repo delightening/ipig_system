@@ -1,6 +1,5 @@
 {
   "handlers/protocol/crud.rs": 2,
-  "handlers/protocol/review.rs": 1,
   "repositories/ai.rs": 1,
   "repositories/data_retention.rs": 3,
   "repositories/equipment.rs": 2,

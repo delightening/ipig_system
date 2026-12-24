@@ -395,6 +395,7 @@ pub async fn find_avg_cost_by_product(
     product_id: Uuid,
 ) -> Result<Option<Decimal>> {
     let mut qb = sqlx::QueryBuilder::new("SELECT avg_cost FROM (");
+    // SQL-SAFE: PRODUCT_AVG_COST_SQL 是編譯期常數
     qb.push(PRODUCT_AVG_COST_SQL);
     qb.push(") c WHERE product_id = ");
     qb.push_bind(product_id);

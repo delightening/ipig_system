@@ -130,6 +130,7 @@ impl ProtocolService {
         };
 
         // PI 姓名（客人）：以研究資料 basic.pi 為準，fallback FK 使用者
+        // SQL-SAFE: pi_display_name 只收此處寫死的欄位運算式，計畫 id 走 bind
         let pi_name: String = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT {} FROM protocols p JOIN users u ON p.pi_user_id = u.id WHERE p.id = $1",
             crate::utils::pi_sql::pi_display_name("u.display_name, u.email"),

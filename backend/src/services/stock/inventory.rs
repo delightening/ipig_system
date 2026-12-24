@@ -412,6 +412,7 @@ impl StockService {
             ORDER BY w.code
             "#
         );
+        // SQL-SAFE: agg_sql 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，品項 id 走 bind
         let agg_rows = sqlx::query_as::<_, InventoryOnHand>(sqlx::AssertSqlSafe(agg_sql))
             .bind(product_id)
             .fetch_all(pool)

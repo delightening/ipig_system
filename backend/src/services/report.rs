@@ -199,6 +199,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<StockOnHandReport>> {
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             WITH inventory AS (
@@ -369,6 +370,7 @@ impl ReportService {
 
     /// 銷貨明細報表
     pub async fn sales_lines(pool: &PgPool, query: &ReportQuery) -> Result<Vec<SalesLinesReport>> {
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
@@ -480,6 +482,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<ProtocolConsumptionReport>> {
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
@@ -565,6 +568,7 @@ impl ReportService {
         pool: &PgPool,
         _query: &ReportQuery,
     ) -> Result<Vec<CostSummaryReport>> {
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，本查詢沒有使用者輸入
         let results = sqlx::query_as::<_, CostSummaryReport>(sqlx::AssertSqlSafe(format!(
             r#"
             WITH inventory AS (
