@@ -1,6 +1,6 @@
 use rust_decimal::Decimal;
 use serde::Serialize;
-use sqlx::{Acquire, PgPool, Postgres, Transaction};
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
@@ -191,54 +191,32 @@ impl DocumentService {
         }
     }
 
-    /// 以 SAVEPOINT 隔離會計過帳：對多數單據，會計為附加功能，其失敗不應阻擋核准。
+    /// 會計過帳。失敗時把錯誤往外傳，讓整張核准（含庫存異動）一起回滾。
     ///
-    /// 直接在外層 tx 內呼叫並吞掉錯誤是不夠的 —— PostgreSQL 中任一 statement
-    /// 失敗會使整個 tx 進入 aborted 狀態（25P02），後續 statement（如核准的
-    /// document UPDATE）全部失敗，最終回傳通用「資料庫操作失敗」。改用巢狀
-    /// SAVEPOINT：會計失敗時只回滾到 savepoint，外層 tx 保持可用，核准流程
-    /// 得以繼續 commit。
-    ///
-    /// **例外：SO / DO 銷貨類為硬失敗**（2026-07-20 裁定，#1004 follow-up）。
-    /// 一段式銷貨「核准＝扣庫存＋認列營收」，若過帳失敗仍放行核准，會變成
-    /// 庫存已出、帳上無銷貨收入/成本的靜默漏認列。銷貨類過帳失敗時把錯誤
-    /// 往外傳，讓整張核准（含扣庫存）一起 rollback，帳與庫存永遠一致。
-    async fn post_accounting_best_effort(
+    /// 若放行核准，貨已進出、總帳卻沒有傳票，而且只有系統日誌看得到。未填單價或零金額的
+    /// 單據不算失敗：`AccountingService` 會略過零額分錄、不建傳票。
+    async fn post_accounting(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         document: &Document,
         lines: &[DocumentLine],
         approved_by: Uuid,
     ) -> Result<()> {
-        let mut sp = tx.begin().await?;
-        match AccountingService::post_document(&mut sp, document, lines, approved_by).await {
-            Ok(()) => {
-                sp.commit().await?;
-            }
-            Err(e) => {
-                let doc_type = document.doc_type.prefix();
-                // 先發 counter + warn，再 rollback：rollback 失敗（極罕見，如連線中斷）會
-                // 因 `?` 提前 return，先記錄可確保原始過帳錯誤的觀測訊號不被吞掉。
-                // 非銷貨類過帳為 best-effort，失敗不阻擋核准；若過帳全面失敗、核准仍成功 →
-                // 財務帳靜默漂移，counter 讓 ops 能對「被吞掉的過帳失敗」設告警。
-                metrics::counter!(
-                    "ipig_accounting_posting_failures_total",
-                    "doc_type" => doc_type,
-                )
-                .increment(1);
-                tracing::warn!(
-                    "會計過帳跳過或失敗 (document {}, type {}): {}",
-                    document.id,
-                    doc_type,
-                    e
-                );
-                sp.rollback().await?;
-                // 銷貨類（SO）硬失敗：錯誤外傳 → 外層 approve tx 整張 rollback。
-                if document.doc_type == DocType::SO {
-                    return Err(e);
-                }
-            }
+        let result = AccountingService::post_document(tx, document, lines, approved_by).await;
+        if let Err(e) = &result {
+            let doc_type = document.doc_type.prefix();
+            metrics::counter!(
+                "ipig_accounting_posting_failures_total",
+                "doc_type" => doc_type,
+            )
+            .increment(1);
+            tracing::warn!(
+                "會計過帳失敗，核准已回滾 (document {}, type {}): {}",
+                document.id,
+                doc_type,
+                e
+            );
         }
-        Ok(())
+        result
     }
 
     /// 送審 — Service-driven audit
@@ -551,9 +529,8 @@ impl DocumentService {
             }
         }
 
-        // 會計過帳（GRN/SO 等產生傳票分錄）— 以 SAVEPOINT 隔離；非銷貨類失敗不阻擋核准，
-        // 銷貨類（SO/DO）失敗則整張核准 rollback（見 post_accounting_best_effort doc）。
-        Self::post_accounting_best_effort(&mut tx, &document, &lines, approved_by).await?;
+        // 會計過帳（GRN/PR/SO 產生傳票分錄）；失敗則整張核准回滾。
+        Self::post_accounting(&mut tx, &document, &lines, approved_by).await?;
 
         // 更新單據狀態
         sqlx::query(
@@ -755,8 +732,8 @@ impl DocumentService {
             }
         }
 
-        // 會計過帳 — 以 SAVEPOINT 隔離，失敗不阻擋核准
-        Self::post_accounting_best_effort(&mut tx, &document, &lines, admin_id).await?;
+        // 會計過帳；失敗則整張核准回滾。
+        Self::post_accounting(&mut tx, &document, &lines, admin_id).await?;
 
         // 更新單據為最終核准
         sqlx::query(

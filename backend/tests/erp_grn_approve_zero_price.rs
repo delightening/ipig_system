@@ -6,8 +6,7 @@
 //! 狀態，後續核准的 document UPDATE 失敗（25P02）→ 使用者看到通用的
 //! 「資料庫操作失敗」。
 //!
-//! 修復：(A) 會計過帳剔除零金額分錄、零總額不建傳票；(B) 會計過帳改以
-//! SAVEPOINT 隔離，失敗只回滾 savepoint 不毒化外層 tx。
+//! 修復：會計過帳剔除零金額分錄、零總額不建傳票。
 
 use rust_decimal::Decimal;
 use sqlx::PgPool;
