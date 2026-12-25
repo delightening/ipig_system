@@ -217,7 +217,7 @@ async fn non_conformance_and_capa_changes_are_logged() {
 
 #[tokio::test]
 #[serial]
-async fn schedule_and_sop_changes_are_logged() {
+async fn schedule_changes_are_logged() {
     let app = TestApp::spawn().await;
     let token = app.login_as_admin().await;
 
@@ -264,36 +264,6 @@ async fn schedule_and_sop_changes_are_logged() {
     let item_logs = logs(&app, "qa_schedule_items", item_id).await;
     assert_events(&item_logs, "QA", &["QA_SCHEDULE_ITEM_UPDATE"]);
     assert_eq!(changed(&item_logs[0]), ["status", "updated_at"]);
-
-    let sop = ok_json(
-        app.auth_post(
-            "/api/v1/qau/sop",
-            &json!({ "title": "滅菌作業", "version": "A" }),
-            &token,
-        )
-        .await,
-        "新增 SOP",
-    )
-    .await;
-    let sop_id = id_of(&sop);
-    let path = format!("/api/v1/qau/sop/{sop_id}");
-    ok_json(
-        app.auth_put(&path, &json!({ "version": "B" }), &token)
-            .await,
-        "修改 SOP",
-    )
-    .await;
-    ok_json(
-        app.auth_post(&format!("{path}/acknowledge"), &json!({}), &token)
-            .await,
-        "簽閱 SOP",
-    )
-    .await;
-    assert_events(
-        &logs(&app, "qa_sop", sop_id).await,
-        "QA",
-        &["QA_SOP_CREATE", "QA_SOP_UPDATE", "QA_SOP_ACKNOWLEDGE"],
-    );
 }
 
 #[tokio::test]

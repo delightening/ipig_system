@@ -55,7 +55,7 @@ const SPECS: &[Spec] = &[
 /// 避免下次稽核又把它列成可疑項（R110-3 的教訓——沒有結案理由的「看起來像漏檢」
 /// 會一輪一輪被重新懷疑）。
 const EXEMPT_WITH_RATIONALE: &[(&str, &str)] = &[
-    ("upload_sop_document", "R110-3"),
+    ("upload_controlled_document", "R110-3"),
     // ⚠️ 不要挑會被原始碼裡的 markdown backtick 截斷的片段——原文是
     // 「`entity_id` 寫死 `current_user.id.to_string()`」，backtick 緊接在
     // entity_id 後面，"entity_id 寫死 current_user.id"（不含 backtick）不是

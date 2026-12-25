@@ -8,6 +8,7 @@ import {
   Stethoscope,
   ClipboardCheck,
   BarChart3,
+  BookOpen,
   MessageSquare,
 } from 'lucide-react'
 import { createElement } from 'react'
@@ -47,6 +48,7 @@ export const DEFAULT_NAV_ORDER = [
   'dashboard',
   'messaging',
   'reports',
+  'documents',
   'qau',
   'myProjects',
   'aupReview',
@@ -61,6 +63,7 @@ export const GUEST_NAV_ORDER = [
   'reports',
   'aupReview',
   'animalManagement',
+  'documents',
   'qau',
   'myProjects',
   'hr',
@@ -121,8 +124,18 @@ export const navItemsConfig: NavItem[] = [
       { title: 'qauDashboard', href: '/admin/qau', permission: 'qau.dashboard.view' },
       { title: 'qauInspections', href: '/admin/qau/inspections', permission: 'qau.inspection.view' },
       { title: 'qauNonConformances', href: '/admin/qau/non-conformances', permission: 'qau.nc.view' },
-      { title: 'qauSop', href: '/admin/qau/sop', permission: 'qau.sop.view' },
       { title: 'qauSchedules', href: '/admin/qau/schedules', permission: 'qau.schedule.view' },
+    ],
+  },
+  {
+    // 同仁閱讀 SOP 與文件管理放同一組；不嵌在 admin 下，否則品保與負責人看不到
+    id: 'documents',
+    title: 'documentsGroup',
+    icon: icon(BookOpen),
+    subsystem: 'admin',
+    children: [
+      { title: 'sopReading', href: '/sop-reading', permission: 'dms.document.read' },
+      { title: 'glpDocumentControl', href: '/admin/document-control', permission: 'dms.document.view' },
     ],
   },
   {
@@ -214,7 +227,6 @@ export const navItemsConfig: NavItem[] = [
         title: 'adminGlp',
         children: [
           { title: 'glpChangeControl', href: '/admin/change-control', permission: 'change.request.view' },
-          { title: 'glpDocumentControl', href: '/admin/document-control', permission: 'dms.document.view' },
           { title: 'glpRiskRegister', href: '/admin/risk-register', permission: 'risk.register.view' },
           { title: 'glpManagementReview', href: '/admin/management-reviews', permission: 'glp.management_review.view' },
           { title: 'glpFormulationRecords', href: '/admin/formulation-records', permission: 'formulation.record.view' },

@@ -1,4 +1,4 @@
-// QA 計畫管理 Service（稽查報告、不符合事項、SOP 文件、稽查排程）
+// QA 計畫管理 Service（稽查報告、不符合事項、稽查排程）
 
 use chrono::Datelike;
 use sqlx::{PgPool, Postgres, Transaction};
@@ -10,11 +10,10 @@ use crate::{
     models::{
         audit_diff::{AuditRedact, DataDiff},
         CreateCapaRequest, CreateInspectionRequest, CreateNcRequest, CreateScheduleRequest,
-        CreateSopRequest, InspectionQuery, NcDetail, NcQuery, QaAuditSchedule, QaCapa,
-        QaInspection, QaInspectionAudit, QaInspectionDetail, QaInspectionWithInspector,
-        QaNonConformance, QaNonConformanceWithDetails, QaScheduleDetail, QaSopDocumentWithAck,
-        ScheduleQuery, SopQuery, UpdateCapaRequest, UpdateInspectionRequest, UpdateNcRequest,
-        UpdateScheduleItemRequest, UpdateScheduleRequest, UpdateSopRequest,
+        InspectionQuery, NcDetail, NcQuery, QaAuditSchedule, QaCapa, QaInspection,
+        QaInspectionAudit, QaInspectionDetail, QaInspectionWithInspector, QaNonConformance,
+        QaNonConformanceWithDetails, QaScheduleDetail, ScheduleQuery, UpdateCapaRequest,
+        UpdateInspectionRequest, UpdateNcRequest, UpdateScheduleItemRequest, UpdateScheduleRequest,
     },
     repositories::qa_plan as repo,
     services::{
@@ -325,155 +324,6 @@ impl QaPlanService {
         .await?;
 
         Ok(format!("NC-{year}-{:04}", count.0 + 1))
-    }
-
-    // ============================================================
-    // SOP 文件
-    // ============================================================
-
-    pub async fn list_sop_documents(
-        pool: &PgPool,
-        params: &SopQuery,
-        current_user_id: Uuid,
-    ) -> Result<Vec<QaSopDocumentWithAck>> {
-        repo::find_sop_documents(pool, params, current_user_id).await
-    }
-
-    pub async fn get_sop_document(
-        pool: &PgPool,
-        id: Uuid,
-        current_user_id: Uuid,
-    ) -> Result<QaSopDocumentWithAck> {
-        repo::find_sop_by_id(pool, id, current_user_id)
-            .await?
-            .ok_or(AppError::NotFound("SOP 文件不存在".into()))
-    }
-
-    pub async fn create_sop(
-        pool: &PgPool,
-        actor: &ActorContext,
-        payload: &CreateSopRequest,
-    ) -> Result<QaSopDocumentWithAck> {
-        let created_by = actor.require_user()?.id;
-        let mut tx = pool.begin().await?;
-        let number = Self::generate_sop_number(&mut tx).await?;
-        let sop = repo::insert_sop(
-            &mut *tx,
-            &number,
-            &payload.title,
-            &payload.version,
-            payload.category.as_deref(),
-            payload.file_path.as_deref(),
-            payload.effective_date,
-            payload.review_date,
-            payload.description.as_deref(),
-            created_by,
-        )
-        .await?;
-        log_qa_tx(
-            &mut tx,
-            actor,
-            "QA_SOP_CREATE",
-            AuditEntity::new("qa_sop", sop.id, &sop.document_number),
-            None,
-            Some(&sop),
-        )
-        .await?;
-        tx.commit().await?;
-
-        Self::get_sop_document(pool, sop.id, created_by).await
-    }
-
-    pub async fn update_sop(
-        pool: &PgPool,
-        actor: &ActorContext,
-        id: Uuid,
-        payload: &UpdateSopRequest,
-    ) -> Result<QaSopDocumentWithAck> {
-        let current_user_id = actor.require_user()?.id;
-        Self::write_sop_update(pool, actor, id, payload).await?;
-        Self::get_sop_document(pool, id, current_user_id).await
-    }
-
-    async fn write_sop_update(
-        pool: &PgPool,
-        actor: &ActorContext,
-        id: Uuid,
-        payload: &UpdateSopRequest,
-    ) -> Result<()> {
-        let mut tx = pool.begin().await?;
-        let before = repo::lock_sop(&mut *tx, id)
-            .await?
-            .ok_or(AppError::NotFound("SOP 文件不存在".into()))?;
-        let after = repo::update_sop(&mut *tx, id, payload).await?;
-        log_qa_tx(
-            &mut tx,
-            actor,
-            "QA_SOP_UPDATE",
-            AuditEntity::new("qa_sop", id, &after.document_number),
-            Some(&before),
-            Some(&after),
-        )
-        .await?;
-        tx.commit().await?;
-
-        Ok(())
-    }
-
-    /// 上傳 SOP 檔案後寫入檔案路徑。失敗時由呼叫端刪除剛上傳的檔案。
-    pub async fn set_sop_file_path(
-        pool: &PgPool,
-        actor: &ActorContext,
-        id: Uuid,
-        file_path: &str,
-    ) -> Result<()> {
-        let payload = UpdateSopRequest {
-            title: None,
-            version: None,
-            category: None,
-            file_path: Some(file_path.to_string()),
-            effective_date: None,
-            review_date: None,
-            status: None,
-            description: None,
-        };
-        // 不走 update_sop：它提交後還會再讀一次，那次讀取失敗會讓呼叫端誤刪已生效的檔案。
-        Self::write_sop_update(pool, actor, id, &payload).await
-    }
-
-    pub async fn acknowledge_sop(
-        pool: &PgPool,
-        actor: &ActorContext,
-        id: Uuid,
-    ) -> Result<QaSopDocumentWithAck> {
-        let user_id = actor.require_user()?.id;
-        let mut tx = pool.begin().await?;
-        let sop = repo::lock_sop(&mut *tx, id)
-            .await?
-            .ok_or(AppError::NotFound("SOP 文件不存在".into()))?;
-        repo::upsert_sop_acknowledgment(&mut *tx, id, user_id).await?;
-        // 閱讀紀錄本身不記版次；把當下的文件內容（含版次）留在操作紀錄。
-        log_qa_tx(
-            &mut tx,
-            actor,
-            "QA_SOP_ACKNOWLEDGE",
-            AuditEntity::new("qa_sop", id, &sop.document_number),
-            None,
-            Some(&sop),
-        )
-        .await?;
-        tx.commit().await?;
-
-        Self::get_sop_document(pool, id, user_id).await
-    }
-
-    async fn generate_sop_number(conn: &mut sqlx::PgConnection) -> Result<String> {
-        lock_numbering(conn, crate::constants::QA_SOP_NUMBERING_LOCK_KEY).await?;
-        let count: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM qa_sop_documents")
-            .fetch_one(conn)
-            .await?;
-
-        Ok(format!("SOP-{:04}", count.0 + 1))
     }
 
     // ============================================================

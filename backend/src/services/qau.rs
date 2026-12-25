@@ -303,7 +303,7 @@ impl QauService {
         .await?;
 
         let active_sop: (i64,) =
-            sqlx::query_as("SELECT COUNT(*)::bigint FROM qa_sop_documents WHERE status = 'active'")
+            sqlx::query_as("SELECT COUNT(*)::bigint FROM controlled_documents WHERE doc_type = 'sop' AND released_version IS NOT NULL AND status <> 'obsolete'")
                 .fetch_one(pool)
                 .await?;
 

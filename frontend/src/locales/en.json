@@ -192,7 +192,6 @@
     "qauDashboard": "QA Dashboard",
     "qauInspections": "Inspection Reports",
     "qauNonConformances": "Non-Conformances (NC)",
-    "qauSop": "SOP Documents",
     "qauSchedules": "Inspection Schedule",
     "hr": "Personnel",
     "hrAttendance": "Attendance",
@@ -234,7 +233,9 @@
     "glpFormulationRecords": "Formulation Records",
     "glpCompetency": "Competency Assessment",
     "glpStudyReports": "Final Study Reports",
-    "glpEnvMonitoring": "Environmental Monitoring"
+    "glpEnvMonitoring": "Environmental Monitoring",
+    "documentsGroup": "Documents & SOPs",
+    "sopReading": "Read & Sign SOPs"
   },
   "dashboard": {
     "title": "Dashboard",
@@ -8674,34 +8675,6 @@
       "closureNotes": "Closure Notes",
       "closedAt": "Closed At"
     },
-    "qaSop": {
-      "title": "SOP Document Management",
-      "description": "Version control and read acknowledgment for standard operating procedure documents",
-      "create": "New SOP",
-      "categoryFilter": "Filter by category",
-      "listTitle": "SOP Document List",
-      "empty": "No SOP documents yet",
-      "col": {
-        "effectiveDate": "Effective Date",
-        "reviewDate": "Review Date",
-        "acknowledgments": "Acknowledgments"
-      },
-      "ackPeople": "{{count}}",
-      "download": "Download",
-      "acknowledge": "Acknowledge",
-      "dialog": {
-        "edit": "Edit SOP Document",
-        "create": "New SOP Document",
-        "effectiveDate": "Effective Date",
-        "nextReviewDate": "Next Review Date",
-        "file": "SOP Document File",
-        "fileTooLarge": "File size must not exceed 30 MB",
-        "uploaded": "Uploaded: {{name}}",
-        "selectFile": "Click to select a PDF or Word file (max 30 MB)",
-        "uploadOnSave": "Will be uploaded on save ({{size}} MB)",
-        "uploading": "Uploading…"
-      }
-    },
     "qaSchedule": {
       "title": "Inspection Schedule",
       "description": "Annual QA inspection plan scheduling and execution tracking",
@@ -8839,10 +8812,73 @@
       }
     },
     "documentControl": {
-      "title": "Document Control System",
-      "subtitle": "ISO 17025 / ISO 9001 controlled document management",
+      "title": "Document Control",
+      "subtitle": "Revisions, approvals and read acknowledgments for SOPs, manuals, forms and other documents",
       "create": "New Document",
       "empty": "No documents yet",
+      "col": {
+        "releasedVersion": "Version Staff Read",
+        "acknowledged": "Acknowledged"
+      },
+      "notReleased": "Not released",
+      "ackPeople": "{{count}}",
+      "editingVersion": "{{version}} (editing)",
+      "action": {
+        "details": "Details",
+        "revise": "Revise",
+        "returnToDraft": "Return to Draft",
+        "obsolete": "Make Obsolete"
+      },
+      "obsoleteConfirm": {
+        "title": "Make Document Obsolete",
+        "description": "After \"{{name}}\" becomes obsolete, staff can no longer read or acknowledge it, and it cannot be restored. Revisions and acknowledgments are kept."
+      },
+      "dialog": {
+        "title": "New Controlled Document",
+        "editTitle": "Edit Controlled Document",
+        "docTypeRequired": "Document Type *",
+        "docNumber": "Document No.",
+        "docNumberPlaceholder": "e.g. AD-02-01-00; leave blank to number automatically",
+        "versionLabel": "Version",
+        "versionPlaceholder": "Blank means A for SOPs",
+        "category": "Category",
+        "effectiveDate": "Effective Date",
+        "reviewDueDate": "Next Review Date",
+        "retentionYears": "Retention Period (Years)",
+        "description": "Description",
+        "file": "Document File",
+        "selectFile": "Choose a PDF or Word file (max 30 MB)",
+        "replaceFile": "A file exists; choose another to replace it",
+        "fileLocked": "Only drafts can change files. Start a revision to change the content.",
+        "fileTooLarge": "File size must not exceed 30 MB",
+        "uploadFailed": "The document was saved, but the file upload failed. Please choose the file again."
+      },
+      "revise": {
+        "title": "Revise \"{{name}}\"",
+        "hint": "Current version: {{version}}. Staff keep reading it until the new version is approved.",
+        "changeSummary": "Change Summary *",
+        "versionLabel": "New Version",
+        "versionPlaceholder": "Blank uses the next letter",
+        "versionRequired": "Enter the new version",
+        "submit": "Start Revision"
+      },
+      "detail": {
+        "title": "{{number}} {{name}}",
+        "revisions": "Revisions",
+        "changeSummary": "Change Summary",
+        "approvedAt": "Approved On",
+        "acknowledgments": "Acknowledgments",
+        "noAcknowledgments": "Nobody has acknowledged this document yet",
+        "person": "Staff",
+        "acknowledgedAt": "Acknowledged At",
+        "download": "Download"
+      },
+      "toast": {
+        "created": "Document created",
+        "approved": "Document approved and released",
+        "revised": "New version created. Upload the new file, then submit it for review.",
+        "obsoleted": "Document is now obsolete"
+      },
       "docType": {
         "qualityManual": "Quality Manual",
         "sop": "SOP",
@@ -8853,19 +8889,6 @@
       },
       "status": {
         "obsolete": "Obsolete"
-      },
-      "acknowledge": "Acknowledge",
-      "dialog": {
-        "title": "New Controlled Document",
-        "docTypeRequired": "Document Type *",
-        "category": "Category",
-        "retentionYears": "Retention Period (Years)"
-      },
-      "toast": {
-        "created": "Document created",
-        "approved": "Document approved",
-        "acknowledged": "Acknowledged",
-        "acknowledgeFailed": "Acknowledgment failed"
       },
       "sign": {
         "title": "Approve Controlled Document",
@@ -9087,6 +9110,33 @@
         "approveFailed": "Approval failed",
         "rejected": "Correction request rejected",
         "rejectFailed": "Rejection failed"
+      }
+    },
+    "sopReading": {
+      "title": "Read & Sign SOPs",
+      "subtitle": "These are the versions currently in force. Sign after reading; each new version must be signed again.",
+      "search": "Search number or title",
+      "onlyPending": "Only show unsigned",
+      "pendingCount": "{{count}} left to sign",
+      "allDone": "All signed",
+      "empty": "No matching documents",
+      "col": {
+        "changeSummary": "Change Summary",
+        "releasedAt": "Approved On",
+        "myStatus": "My Signature"
+      },
+      "pending": "Not signed",
+      "download": "Download to Read",
+      "noFile": "No file uploaded",
+      "acknowledge": "Sign",
+      "confirm": {
+        "title": "Sign \"{{name}}\"",
+        "description": "Confirm that you have read and understood {{number}} version {{version}}. Your name and the time will be recorded and cannot be removed.",
+        "submit": "I have read and understood it"
+      },
+      "toast": {
+        "acknowledged": "Signed",
+        "failed": "Failed to sign"
       }
     }
   },
@@ -9913,6 +9963,8 @@
         "byproductSample": "Byproduct Sample",
         "referenceStandard": "Reference Standard",
         "documentRevision": "Document Revision",
+        "controlledDocument": "Controlled document",
+        "documentAcknowledgment": "Document acknowledgment",
         "riskEntry": "Risk Entry",
         "changeRequest": "Change Request",
         "monitoringPoint": "Monitoring Point",

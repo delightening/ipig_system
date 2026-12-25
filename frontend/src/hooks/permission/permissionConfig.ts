@@ -100,7 +100,6 @@ export const CATEGORY_NAMES: Record<string, Record<string, string>> = {
     animal: '動物',
     inspection: '稽查報告',
     nc: '不符合事項',
-    sop: 'SOP 文件',
     schedule: '稽查排程',
   },
   erp: {
@@ -342,7 +341,7 @@ export const CATEGORY_MERGE_MAP: Record<string, string> = {
 export const SUB_CATEGORY_CONFIG: Record<string, string[]> = {
   Facility: ['zone', 'facility', 'building', 'pen'],
   HR: ['attendance', 'leave', 'overtime', 'balance', 'hr', 'training'],
-  QAU: ['protocol', 'animal', 'audit', 'dashboard', 'inspection', 'nc', 'sop', 'schedule'],
+  QAU: ['protocol', 'animal', 'audit', 'dashboard', 'inspection', 'nc', 'schedule'],
 }
 
 // 子類別顯示名稱
@@ -366,7 +365,6 @@ export const SUB_CATEGORY_NAMES: Record<string, string> = {
   dashboard: '查看QAU儀表板',
   inspection: '稽查報告',
   nc: '不符合事項',
-  sop: 'SOP 文件',
   schedule: '稽查排程',
   // 基於名稱的子群組
   '新增紀錄': '新增紀錄',

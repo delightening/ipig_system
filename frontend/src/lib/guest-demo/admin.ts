@@ -72,7 +72,7 @@ export const DEMO_PERMISSIONS: Permission[] = [
   // QAU
   demoPerm('qau.inspection.view', '稽查報告檢視', 'qau'),
   demoPerm('qau.nc.manage', '不符合事項管理', 'qau'),
-  demoPerm('qau.sop.view', 'SOP 文件檢視', 'qau'),
+  demoPerm('dms.document.read', '閱讀已發行文件', 'dms'),
 ]
 
 const pickPerms = (...codes: string[]): Permission[] =>
@@ -254,33 +254,6 @@ export const DEMO_QAU_NCS = {
     },
   ],
   total: 2, page: 1, per_page: 20, total_pages: 1,
-}
-
-export const DEMO_QAU_SOPS = {
-  data: [
-    {
-      id: 'demo-sop-1', doc_no: 'SOP-AUP-001',
-      title: 'IACUC 計畫書審核標準作業程序',
-      version: '2.1', status: 'EFFECTIVE',
-      effective_date: '2025-06-01', review_date: '2027-06-01',
-      created_at: '2025-05-15T08:00:00Z',
-    },
-    {
-      id: 'demo-sop-2', doc_no: 'SOP-VET-003',
-      title: '迷你豬麻醉與術後疼痛評估 SOP',
-      version: '1.4', status: 'EFFECTIVE',
-      effective_date: '2024-09-01', review_date: '2026-09-01',
-      created_at: '2024-08-15T08:00:00Z',
-    },
-    {
-      id: 'demo-sop-3', doc_no: 'SOP-FAC-002',
-      title: '動物房環境溫濕度監控 SOP',
-      version: '1.2', status: 'UNDER_REVIEW',
-      effective_date: '2025-01-01', review_date: '2026-12-31',
-      created_at: '2024-12-15T08:00:00Z',
-    },
-  ],
-  total: 3, page: 1, per_page: 20, total_pages: 1,
 }
 
 // HR 訓練紀錄樣本

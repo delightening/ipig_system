@@ -1,5 +1,5 @@
 // GLP 合規模組 Handlers
-// 涵蓋：參考標準、文件控制、管理審查、風險管理、變更控制、環境監控、能力評鑑、最終報告、配製紀錄
+// 涵蓋：參考標準、管理審查、風險管理、變更控制、環境監控、能力評鑑、最終報告、配製紀錄
 
 use axum::{
     extract::{Path, Query, State},
@@ -64,100 +64,6 @@ pub async fn update_reference_standard(
     let item =
         GlpComplianceService::update_reference_standard(&state.db, &actor, id, &payload).await?;
     Ok(Json(serde_json::json!(item)))
-}
-
-// ============================================================
-// Controlled Documents (文件控制)
-// ============================================================
-
-pub async fn list_controlled_documents(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Query(params): Query<ControlledDocumentQuery>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "dms.document.view");
-    let items = GlpComplianceService::list_controlled_documents(&state.db, &params).await?;
-    Ok(Json(serde_json::json!({ "data": items })))
-}
-
-pub async fn get_controlled_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "dms.document.view");
-    let doc = GlpComplianceService::get_controlled_document(&state.db, id).await?;
-    let revisions = GlpComplianceService::get_document_revisions(&state.db, id).await?;
-    Ok(Json(
-        serde_json::json!({ "document": doc, "revisions": revisions }),
-    ))
-}
-
-pub async fn create_controlled_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Json(payload): Json<CreateControlledDocumentRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>)> {
-    require_permission!(current_user, "dms.document.manage");
-    let actor = ActorContext::User(current_user);
-    let doc = GlpComplianceService::create_controlled_document(&state.db, &actor, &payload).await?;
-    Ok((StatusCode::CREATED, Json(serde_json::json!(doc))))
-}
-
-pub async fn update_controlled_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<UpdateControlledDocumentRequest>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "dms.document.manage");
-    let actor = ActorContext::User(current_user);
-    let doc =
-        GlpComplianceService::update_controlled_document(&state.db, &actor, id, &payload).await?;
-    Ok(Json(serde_json::json!(doc)))
-}
-
-pub async fn approve_controlled_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-    Json(req): Json<SignRecordRequest>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "dms.document.approve");
-    let actor = ActorContext::User(current_user);
-    let doc = GlpComplianceService::approve_controlled_document(
-        &state.db,
-        &actor,
-        id,
-        req.password.as_deref(),
-        req.handwriting_svg.as_deref(),
-        req.stroke_data.as_ref(),
-    )
-    .await?;
-    Ok(Json(serde_json::json!(doc)))
-}
-
-pub async fn create_revision(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<CreateRevisionRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>)> {
-    require_permission!(current_user, "dms.document.manage");
-    let actor = ActorContext::User(current_user);
-    let rev = GlpComplianceService::create_revision(&state.db, &actor, id, &payload).await?;
-    Ok((StatusCode::CREATED, Json(serde_json::json!(rev))))
-}
-
-pub async fn acknowledge_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "dms.document.view");
-    let actor = ActorContext::User(current_user);
-    let ack = GlpComplianceService::acknowledge_document(&state.db, &actor, id).await?;
-    Ok(Json(serde_json::json!(ack)))
 }
 
 // ============================================================

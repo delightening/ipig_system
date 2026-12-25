@@ -192,7 +192,6 @@
     "qauDashboard": "品質保證儀表板",
     "qauInspections": "稽查報告",
     "qauNonConformances": "不符合事項（NC）",
-    "qauSop": "SOP 文件",
     "qauSchedules": "稽查排程",
     "hr": "人員管理",
     "hrAttendance": "出勤打卡",
@@ -228,13 +227,15 @@
     "adminFacilities": "設施管理",
     "adminGlp": "GLP 合規",
     "glpChangeControl": "變更控制",
-    "glpDocumentControl": "文件控制",
+    "glpDocumentControl": "受控文件管理",
     "glpRiskRegister": "風險登記簿",
     "glpManagementReview": "管理審查",
     "glpFormulationRecords": "配製紀錄",
     "glpCompetency": "能力評鑑",
     "glpStudyReports": "研究最終報告",
-    "glpEnvMonitoring": "環境監控"
+    "glpEnvMonitoring": "環境監控",
+    "documentsGroup": "文件與 SOP",
+    "sopReading": "SOP 閱讀與簽閱"
   },
   "dashboard": {
     "title": "儀表板",
@@ -8674,34 +8675,6 @@
       "closureNotes": "結案說明",
       "closedAt": "結案時間"
     },
-    "qaSop": {
-      "title": "SOP 文件管理",
-      "description": "標準作業程序文件版本控制與閱讀確認",
-      "create": "新增 SOP",
-      "categoryFilter": "類別篩選",
-      "listTitle": "SOP 文件列表",
-      "empty": "尚無 SOP 文件",
-      "col": {
-        "effectiveDate": "生效日",
-        "reviewDate": "審查日",
-        "acknowledgments": "確認數"
-      },
-      "ackPeople": "{{count}} 人",
-      "download": "下載",
-      "acknowledge": "確認閱讀",
-      "dialog": {
-        "edit": "編輯 SOP 文件",
-        "create": "新增 SOP 文件",
-        "effectiveDate": "生效日期",
-        "nextReviewDate": "下次審查日期",
-        "file": "SOP 文件檔案",
-        "fileTooLarge": "檔案大小不得超過 30 MB",
-        "uploaded": "已上傳：{{name}}",
-        "selectFile": "點擊選擇 PDF 或 Word 檔案（最大 30 MB）",
-        "uploadOnSave": "將在儲存時上傳 ({{size}} MB)",
-        "uploading": "上傳中…"
-      }
-    },
     "qaSchedule": {
       "title": "稽查排程",
       "description": "年度 QA 稽查計畫排程與執行追蹤",
@@ -8839,10 +8812,73 @@
       }
     },
     "documentControl": {
-      "title": "文件控制系統",
-      "subtitle": "ISO 17025 / ISO 9001 受控文件管理",
+      "title": "受控文件管理",
+      "subtitle": "SOP、品質手冊、表單等文件的改版、核准與簽閱紀錄",
       "create": "新增文件",
       "empty": "尚無文件",
+      "col": {
+        "releasedVersion": "同仁閱讀版次",
+        "acknowledged": "已簽閱"
+      },
+      "notReleased": "尚未發行",
+      "ackPeople": "{{count}} 人",
+      "editingVersion": "{{version}}（編輯中）",
+      "action": {
+        "details": "明細",
+        "revise": "改版",
+        "returnToDraft": "退回修改",
+        "obsolete": "廢止"
+      },
+      "obsoleteConfirm": {
+        "title": "廢止文件",
+        "description": "廢止「{{name}}」後，同仁不能再閱讀或簽閱，也不能恢復。版次與簽閱紀錄會保留。"
+      },
+      "dialog": {
+        "title": "新增受控文件",
+        "editTitle": "編輯受控文件",
+        "docTypeRequired": "文件類型 *",
+        "docNumber": "文件編號",
+        "docNumberPlaceholder": "例如 AD-02-01-00，留空則自動編號",
+        "versionLabel": "版次",
+        "versionPlaceholder": "SOP 留空為 A",
+        "category": "分類",
+        "effectiveDate": "生效日期",
+        "reviewDueDate": "下次審查日期",
+        "retentionYears": "保存年限",
+        "description": "說明",
+        "file": "文件檔案",
+        "selectFile": "選擇 PDF 或 Word 檔案（最大 30 MB）",
+        "replaceFile": "已有檔案，選擇新檔可取代",
+        "fileLocked": "只有草稿可以換檔。要修改內容，請先改版。",
+        "fileTooLarge": "檔案大小不得超過 30 MB",
+        "uploadFailed": "文件已儲存，但檔案上傳失敗，請重新選擇檔案"
+      },
+      "revise": {
+        "title": "改版「{{name}}」",
+        "hint": "目前版次 {{version}}。新版核准前，同仁仍會讀到目前版次。",
+        "changeSummary": "修訂內容 *",
+        "versionLabel": "新版次",
+        "versionPlaceholder": "留空自動取下一個英文字母",
+        "versionRequired": "請填寫新版次",
+        "submit": "開始改版"
+      },
+      "detail": {
+        "title": "{{number}} {{name}}",
+        "revisions": "版次紀錄",
+        "changeSummary": "修訂內容",
+        "approvedAt": "核准日期",
+        "acknowledgments": "簽閱紀錄",
+        "noAcknowledgments": "還沒有人簽閱",
+        "person": "同仁",
+        "acknowledgedAt": "簽閱時間",
+        "download": "下載"
+      },
+      "toast": {
+        "created": "文件已建立",
+        "approved": "文件已核准並發行",
+        "revised": "已建立新版次，請上傳新檔案後送審",
+        "obsoleted": "文件已廢止"
+      },
       "docType": {
         "qualityManual": "品質手冊",
         "sop": "SOP",
@@ -8853,19 +8889,6 @@
       },
       "status": {
         "obsolete": "已作廢"
-      },
-      "acknowledge": "簽收",
-      "dialog": {
-        "title": "新增受控文件",
-        "docTypeRequired": "文件類型 *",
-        "category": "分類",
-        "retentionYears": "保存年限"
-      },
-      "toast": {
-        "created": "文件已建立",
-        "approved": "文件已核准",
-        "acknowledged": "已簽收",
-        "acknowledgeFailed": "簽收失敗"
       },
       "sign": {
         "title": "核准受控文件",
@@ -9087,6 +9110,33 @@
         "approveFailed": "批准失敗",
         "rejected": "已拒絕修正申請",
         "rejectFailed": "拒絕失敗"
+      }
+    },
+    "sopReading": {
+      "title": "SOP 閱讀與簽閱",
+      "subtitle": "這裡是目前有效的版次。讀完後請簽閱，改版後需要重新簽閱。",
+      "search": "搜尋編號或標題",
+      "onlyPending": "只看還沒簽閱的",
+      "pendingCount": "還有 {{count}} 份尚未簽閱",
+      "allDone": "已全部簽閱",
+      "empty": "沒有符合條件的文件",
+      "col": {
+        "changeSummary": "修訂內容",
+        "releasedAt": "核准日期",
+        "myStatus": "我的簽閱"
+      },
+      "pending": "尚未簽閱",
+      "download": "下載閱讀",
+      "noFile": "尚未上傳檔案",
+      "acknowledge": "簽閱",
+      "confirm": {
+        "title": "簽閱「{{name}}」",
+        "description": "確認您已讀完並了解 {{number}} 版次 {{version}}。簽閱後會留下您的姓名與時間，無法取消。",
+        "submit": "我已閱讀並了解"
+      },
+      "toast": {
+        "acknowledged": "已簽閱",
+        "failed": "簽閱失敗"
       }
     }
   },
@@ -9913,6 +9963,8 @@
         "byproductSample": "副產物樣本",
         "referenceStandard": "對照標準品",
         "documentRevision": "文件修訂",
+        "controlledDocument": "受控文件",
+        "documentAcknowledgment": "文件簽閱",
         "riskEntry": "風險項目",
         "changeRequest": "變更申請",
         "monitoringPoint": "監控點",

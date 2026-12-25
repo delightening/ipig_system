@@ -1,4 +1,4 @@
-// QA 計畫管理 API（稽查報告、不符合事項、SOP 文件、稽查排程）
+// QA 計畫管理 API（稽查報告、不符合事項、稽查排程）
 
 import api from './client'
 
@@ -12,7 +12,6 @@ export type NcSource = 'inspection' | 'observation' | 'external_audit' | 'self_r
 export type NcStatus = 'open' | 'in_progress' | 'pending_verification' | 'closed'
 export type CapaActionType = 'corrective' | 'preventive'
 export type CapaStatus = 'open' | 'in_progress' | 'completed' | 'verified'
-export type SopStatus = 'draft' | 'active' | 'obsolete'
 export type QaScheduleType = 'annual' | 'periodic' | 'ad_hoc'
 export type QaScheduleStatus = 'planned' | 'in_progress' | 'completed' | 'cancelled'
 export type QaScheduleItemStatus = 'planned' | 'in_progress' | 'completed' | 'cancelled' | 'overdue'
@@ -84,25 +83,6 @@ export interface QaCapa {
 
 export interface NcDetail extends QaNonConformanceWithDetails {
   capa: QaCapa[]
-}
-
-export interface QaSopDocumentWithAck {
-  id: string
-  document_number: string
-  title: string
-  version: string
-  category: string | null
-  file_path: string | null
-  effective_date: string | null
-  review_date: string | null
-  status: SopStatus
-  description: string | null
-  created_by: string
-  creator_name: string
-  acknowledged_by_me: boolean
-  ack_count: number
-  created_at: string
-  updated_at: string
 }
 
 export interface QaAuditSchedule {
@@ -243,58 +223,6 @@ export const updateCapa = async (
   payload: Partial<{ description: string; assignee_id: string; due_date: string; status: CapaStatus }>
 ) => {
   const res = await api.put<QaCapa>(`/qau/non-conformances/${ncId}/capa/${capaId}`, payload)
-  return res.data
-}
-
-// ========== SOP API ==========
-
-export const listSopDocuments = async (params?: {
-  page?: number
-  page_size?: number
-  status?: string
-  category?: string
-}) => {
-  const res = await api.get<{ data: QaSopDocumentWithAck[] }>('/qau/sop', { params })
-  return res.data.data
-}
-
-export const getSopDocument = async (id: string) => {
-  const res = await api.get<QaSopDocumentWithAck>(`/qau/sop/${id}`)
-  return res.data
-}
-
-export const createSopDocument = async (payload: {
-  title: string
-  version: string
-  category?: string
-  file_path?: string
-  effective_date?: string
-  review_date?: string
-  description?: string
-}) => {
-  const res = await api.post<QaSopDocumentWithAck>('/qau/sop', payload)
-  return res.data
-}
-
-export const updateSopDocument = async (
-  id: string,
-  payload: Partial<{
-    title: string
-    version: string
-    category: string
-    file_path: string
-    effective_date: string
-    review_date: string
-    status: SopStatus
-    description: string
-  }>
-) => {
-  const res = await api.put<QaSopDocumentWithAck>(`/qau/sop/${id}`, payload)
-  return res.data
-}
-
-export const acknowledgeSop = async (id: string) => {
-  const res = await api.post<QaSopDocumentWithAck>(`/qau/sop/${id}/acknowledge`)
   return res.data
 }
 

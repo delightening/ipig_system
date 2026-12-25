@@ -1,4 +1,4 @@
-// GLP 合規模組 — 文件控制、管理審查、風險管理、變更控制、環境監控、能力評鑑、最終報告、參考標準、配製紀錄
+// GLP 合規模組 — 管理審查、風險管理、變更控制、環境監控、能力評鑑、最終報告、參考標準、配製紀錄
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -66,113 +66,6 @@ pub struct UpdateReferenceStandardRequest {
     pub measurement_uncertainty: Option<String>,
     pub status: Option<String>,
     pub notes: Option<String>,
-}
-
-// ============================================================================
-// Controlled Documents (文件控制)
-// ============================================================================
-
-#[derive(Debug, Serialize, FromRow)]
-pub struct ControlledDocument {
-    pub id: Uuid,
-    pub doc_number: String,
-    pub title: String,
-    pub doc_type: String,
-    pub category: Option<String>,
-    pub current_version: i32,
-    pub status: String,
-    pub effective_date: Option<NaiveDate>,
-    pub review_due_date: Option<NaiveDate>,
-    pub owner_id: Option<Uuid>,
-    pub approved_by: Option<Uuid>,
-    pub approved_at: Option<DateTime<Utc>>,
-    pub obsoleted_at: Option<DateTime<Utc>>,
-    pub retention_years: Option<i32>,
-    pub file_path: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, FromRow)]
-pub struct ControlledDocumentWithOwner {
-    pub id: Uuid,
-    pub doc_number: String,
-    pub title: String,
-    pub doc_type: String,
-    pub category: Option<String>,
-    pub current_version: i32,
-    pub status: String,
-    pub effective_date: Option<NaiveDate>,
-    pub review_due_date: Option<NaiveDate>,
-    pub owner_id: Option<Uuid>,
-    pub owner_name: Option<String>,
-    pub approved_by: Option<Uuid>,
-    pub approved_at: Option<DateTime<Utc>>,
-    pub retention_years: Option<i32>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Deserialize, Validate)]
-pub struct CreateControlledDocumentRequest {
-    #[validate(length(min = 1, max = 300))]
-    pub title: String,
-    pub doc_type: String,
-    pub category: Option<String>,
-    pub effective_date: Option<NaiveDate>,
-    pub review_due_date: Option<NaiveDate>,
-    pub retention_years: Option<i32>,
-    pub file_path: Option<String>,
-}
-
-#[derive(Debug, Deserialize, Validate)]
-pub struct UpdateControlledDocumentRequest {
-    #[validate(length(min = 1, max = 300))]
-    pub title: Option<String>,
-    pub category: Option<String>,
-    pub status: Option<String>,
-    pub effective_date: Option<NaiveDate>,
-    pub review_due_date: Option<NaiveDate>,
-    pub retention_years: Option<i32>,
-    pub file_path: Option<String>,
-}
-
-#[derive(Debug, Serialize, FromRow)]
-pub struct DocumentRevision {
-    pub id: Uuid,
-    pub document_id: Uuid,
-    pub version: i32,
-    pub change_summary: String,
-    pub revised_by: Option<Uuid>,
-    pub reviewed_by: Option<Uuid>,
-    pub approved_by: Option<Uuid>,
-    pub approved_at: Option<DateTime<Utc>>,
-    pub file_path: Option<String>,
-    pub created_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateRevisionRequest {
-    pub change_summary: String,
-    pub file_path: Option<String>,
-}
-
-#[derive(Debug, Serialize, FromRow)]
-pub struct DocumentAcknowledgment {
-    pub id: Uuid,
-    pub document_id: Uuid,
-    pub user_id: Uuid,
-    pub acknowledged_at: DateTime<Utc>,
-    pub version_acknowledged: i32,
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub struct ControlledDocumentQuery {
-    pub page: Option<i64>,
-    pub page_size: Option<i64>,
-    pub doc_type: Option<String>,
-    pub status: Option<String>,
-    pub category: Option<String>,
 }
 
 // ============================================================================
@@ -698,9 +591,6 @@ pub struct FormulationQuery {
 // ============================================================================
 
 impl AuditRedact for ReferenceStandard {}
-impl AuditRedact for ControlledDocument {}
-impl AuditRedact for DocumentRevision {}
-impl AuditRedact for DocumentAcknowledgment {}
 impl AuditRedact for ManagementReview {}
 impl AuditRedact for RiskEntry {}
 impl AuditRedact for ChangeRequest {}

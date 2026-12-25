@@ -1,4 +1,4 @@
-// QA 計畫管理 Models（稽查報告、不符合事項、SOP 文件、稽查排程）
+// QA 計畫管理 Models（稽查報告、不符合事項、稽查排程）
 
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
@@ -102,17 +102,6 @@ pub enum CapaStatus {
     Completed,
     #[serde(rename = "verified")]
     Verified,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[sqlx(type_name = "sop_status", rename_all = "snake_case")]
-pub enum SopStatus {
-    #[serde(rename = "draft")]
-    Draft,
-    #[serde(rename = "active")]
-    Active,
-    #[serde(rename = "obsolete")]
-    Obsolete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -398,80 +387,6 @@ pub struct NcQuery {
     pub page_size: Option<i64>,
     pub severity: Option<String>,
     pub status: Option<String>,
-}
-
-// ========== SOP 文件 ==========
-
-impl super::audit_diff::AuditRedact for QaSopDocument {}
-
-#[derive(Debug, Serialize, FromRow)]
-pub struct QaSopDocument {
-    pub id: Uuid,
-    pub document_number: String,
-    pub title: String,
-    pub version: String,
-    pub category: Option<String>,
-    pub file_path: Option<String>,
-    pub effective_date: Option<NaiveDate>,
-    pub review_date: Option<NaiveDate>,
-    pub status: SopStatus,
-    pub description: Option<String>,
-    pub created_by: Uuid,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Serialize, FromRow)]
-pub struct QaSopDocumentWithAck {
-    pub id: Uuid,
-    pub document_number: String,
-    pub title: String,
-    pub version: String,
-    pub category: Option<String>,
-    pub file_path: Option<String>,
-    pub effective_date: Option<NaiveDate>,
-    pub review_date: Option<NaiveDate>,
-    pub status: SopStatus,
-    pub description: Option<String>,
-    pub created_by: Uuid,
-    pub creator_name: String,
-    pub acknowledged_by_me: bool,
-    pub ack_count: i64,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, Deserialize, Validate)]
-pub struct CreateSopRequest {
-    #[validate(length(min = 1, max = 255))]
-    pub title: String,
-    #[validate(length(min = 1, max = 20))]
-    pub version: String,
-    pub category: Option<String>,
-    pub file_path: Option<String>,
-    pub effective_date: Option<NaiveDate>,
-    pub review_date: Option<NaiveDate>,
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateSopRequest {
-    pub title: Option<String>,
-    pub version: Option<String>,
-    pub category: Option<String>,
-    pub file_path: Option<String>,
-    pub effective_date: Option<NaiveDate>,
-    pub review_date: Option<NaiveDate>,
-    pub status: Option<SopStatus>,
-    pub description: Option<String>,
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub struct SopQuery {
-    pub page: Option<i64>,
-    pub page_size: Option<i64>,
-    pub status: Option<String>,
-    pub category: Option<String>,
 }
 
 // ========== 稽查排程 ==========

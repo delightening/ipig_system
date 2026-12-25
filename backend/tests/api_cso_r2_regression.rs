@@ -15,13 +15,14 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use erp_backend::middleware::{ActorContext, CurrentUser};
-use erp_backend::models::glp_compliance::{
-    UpdateChangeRequestRequest, UpdateControlledDocumentRequest, UpdateStudyReportRequest,
-};
+use erp_backend::models::controlled_documents::UpdateControlledDocumentRequest;
+use erp_backend::models::glp_compliance::{UpdateChangeRequestRequest, UpdateStudyReportRequest};
 use erp_backend::models::{
     ChangeStatusRequest, ImportApprovedProtocolRequest, ProtocolStatus, UpdateUserRequest,
 };
-use erp_backend::services::{GlpComplianceService, ProtocolService, UserService};
+use erp_backend::services::{
+    ControlledDocumentService, GlpComplianceService, ProtocolService, UserService,
+};
 use erp_backend::AppError;
 
 const SYSTEM_TEST: ActorContext = ActorContext::System {
@@ -51,13 +52,8 @@ fn empty_update_user(role_ids: Vec<Uuid>) -> UpdateUserRequest {
 
 fn update_doc_status(status: &str) -> UpdateControlledDocumentRequest {
     UpdateControlledDocumentRequest {
-        title: None,
-        category: None,
         status: Some(status.to_string()),
-        effective_date: None,
-        review_due_date: None,
-        retention_years: None,
-        file_path: None,
+        ..Default::default()
     }
 }
 
@@ -222,8 +218,8 @@ async fn controlled_document_update_blocks_release_status() {
     let app = TestApp::spawn().await;
     let doc_id = seed_controlled_document(&app).await;
 
-    // 試圖經泛型 update 直接設 approved → 應拒絕（須走 approve_controlled_document）
-    let err = GlpComplianceService::update_controlled_document(
+    // 試圖經泛型 update 直接設 approved → 應拒絕（須走 ControlledDocumentService::approve）
+    let err = ControlledDocumentService::update(
         &app.db_pool,
         &SYSTEM_TEST,
         doc_id,
@@ -244,7 +240,7 @@ async fn controlled_document_update_blocks_release_status() {
     assert_eq!(status.0, "draft", "守衛失效時文件會被標為 approved");
 
     // 對照：非發布類狀態（under_review）可正常更新
-    GlpComplianceService::update_controlled_document(
+    ControlledDocumentService::update(
         &app.db_pool,
         &SYSTEM_TEST,
         doc_id,

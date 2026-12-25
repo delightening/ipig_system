@@ -12,6 +12,7 @@ mod audit;
 pub(crate) mod auth;
 mod calendar;
 mod config_check;
+pub mod controlled_documents;
 pub mod csp_report;
 pub mod data_export;
 mod document;

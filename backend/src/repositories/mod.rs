@@ -23,6 +23,7 @@ pub use ai::AiRepository;
 pub mod accounting;
 pub mod application_notice;
 pub mod audit_log;
+pub mod controlled_documents;
 pub mod data_retention;
 pub mod glp_compliance;
 pub mod hr;

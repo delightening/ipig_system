@@ -318,9 +318,9 @@ pub const NC_NUMBERING_LOCK_KEY: &str = "qa_nc_number_gen";
 /// `pg_advisory_xact_lock(hashtext($1))` by `qa_plan.rs::generate_inspection_number`.
 pub const QA_INSPECTION_NUMBERING_LOCK_KEY: &str = "qa_inspection_number_gen";
 
-/// 品保 SOP 編號（`qa_sop_documents.document_number`，`SOP-{:04}`）生成鎖。
-/// `pg_advisory_xact_lock(hashtext($1))` by `qa_plan.rs::generate_sop_number`.
-pub const QA_SOP_NUMBERING_LOCK_KEY: &str = "qa_sop_number_gen";
+/// 受控文件自動編號（`controlled_documents.doc_number`，`{類型}-{年}-{:04}`）生成鎖。
+/// `pg_advisory_xact_lock(hashtext($1))` by `controlled_documents.rs::generate_doc_number`.
+pub const CONTROLLED_DOC_NUMBERING_LOCK_KEY: &str = "controlled_doc_number_gen";
 
 /// 補休授予鎖的**前綴**，實際 key 為 `comp_time_day:{user_id}:{date}`：
 /// 同一人同一天的值班與加班只補假一天，兩筆同時核准時須序列化。

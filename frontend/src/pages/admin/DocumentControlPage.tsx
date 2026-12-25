@@ -5,58 +5,149 @@ import { useTranslation } from 'react-i18next'
 import { useAuthHasPermission } from '@/stores/auth'
 import {
   listControlledDocuments,
-  createControlledDocument,
   approveControlledDocument,
-  acknowledgeDocument,
   updateControlledDocument,
+  documentVersionText,
   type ControlledDocument,
-} from '@/lib/api/glpCompliance'
+} from '@/lib/api/controlledDocuments'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from '@/components/ui/table'
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
-} from '@/components/ui/dialog'
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TableEmptyRow } from '@/components/ui/empty-state'
-import { Plus, FileCheck, CheckCircle, Inbox, Send } from 'lucide-react'
+import { Plus, FileCheck, Inbox, Send } from 'lucide-react'
 import { toast } from '@/components/ui/use-toast'
+import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { getApiErrorMessage } from '@/lib/apiError'
 
+import { DocumentDetailDialog } from './components/DocumentDetailDialog'
+import { DocumentFormDialog } from './components/DocumentFormDialog'
+import { DocumentReviseDialog } from './components/DocumentReviseDialog'
 import { PasswordSignDialog } from './components/PasswordSignDialog'
+import { DOC_TYPES, STATUS_LABEL_KEYS, STATUS_VARIANTS } from './constants/documentControl'
 
-// labelKey 是 i18n 鍵（渲染時才 t()），避免 module 級常數凍結語言。
-const DOC_TYPES = [
-  { value: 'quality_manual', labelKey: 'adminGlp.documentControl.docType.qualityManual' },
-  { value: 'sop', labelKey: 'adminGlp.documentControl.docType.sop' },
-  { value: 'form', labelKey: 'adminGlp.documentControl.docType.form' },
-  { value: 'external', labelKey: 'adminGlp.documentControl.docType.external' },
-  { value: 'policy', labelKey: 'adminGlp.documentControl.docType.policy' },
-  { value: 'report', labelKey: 'adminGlp.documentControl.docType.report' },
-]
+const COLUMN_COUNT = 9
 
-const STATUS_VARIANTS: Record<string, 'default' | 'secondary' | 'destructive' | 'success' | 'warning'> = {
-  draft: 'secondary',
-  under_review: 'warning',
-  approved: 'success',
-  active: 'success',
-  obsolete: 'destructive',
+type DocumentAction = 'details' | 'edit' | 'submit' | 'approve' | 'returnToDraft' | 'revise' | 'obsolete'
+
+const ACTION_LABEL_KEYS: Record<DocumentAction, string> = {
+  details: 'adminGlp.documentControl.action.details',
+  edit: 'common.edit',
+  submit: 'adminGlp.shared.submitForReview',
+  approve: 'adminGlp.shared.approve',
+  returnToDraft: 'adminGlp.documentControl.action.returnToDraft',
+  revise: 'adminGlp.documentControl.action.revise',
+  obsolete: 'adminGlp.documentControl.action.obsolete',
 }
 
-const STATUS_LABEL_KEYS: Record<string, string> = {
-  draft: 'adminGlp.shared.statusLabel.draft',
-  under_review: 'adminGlp.shared.statusLabel.underReview',
-  approved: 'adminGlp.shared.statusLabel.approved',
-  active: 'adminGlp.shared.statusLabel.active',
-  obsolete: 'adminGlp.documentControl.status.obsolete',
+function availableActions(doc: ControlledDocument, canManage: boolean, canApprove: boolean): DocumentAction[] {
+  const actions: DocumentAction[] = []
+  const released = doc.released_version !== null && doc.released_version === doc.current_version
+  if (canManage && doc.status === 'draft') actions.push('submit')
+  if (canApprove && doc.status === 'under_review') actions.push('approve')
+  if (canManage && doc.status === 'under_review') actions.push('returnToDraft')
+  if (canManage && released && doc.status !== 'obsolete') actions.push('revise')
+  actions.push('details')
+  if (canManage && doc.status !== 'obsolete') actions.push('edit', 'obsolete')
+  return actions
 }
+
+interface DocumentRowProps {
+  doc: ControlledDocument
+  actions: DocumentAction[]
+  isPending: boolean
+  onAction: (action: DocumentAction, doc: ControlledDocument) => void
+}
+
+function DocumentRow({ doc, actions, isPending, onAction }: DocumentRowProps) {
+  const { t } = useTranslation()
+  const docType = DOC_TYPES.find((d) => d.value === doc.doc_type)
+  const current = documentVersionText(doc.current_version, doc.version_label)
+  const editing = doc.status === 'draft' || doc.status === 'under_review'
+  return (
+    <TableRow>
+      <TableCell className="font-mono text-sm whitespace-nowrap">{doc.doc_number}</TableCell>
+      <TableCell className="font-medium">{doc.title}</TableCell>
+      <TableCell>{docType ? t(docType.labelKey) : doc.doc_type}</TableCell>
+      <TableCell>{editing ? t('adminGlp.documentControl.editingVersion', { version: current }) : current}</TableCell>
+      <TableCell>
+        {doc.released_version != null && doc.status !== 'obsolete'
+          ? documentVersionText(doc.released_version, doc.released_version_label)
+          : t('adminGlp.documentControl.notReleased')}
+      </TableCell>
+      <TableCell>{t('adminGlp.documentControl.ackPeople', { count: doc.ack_count })}</TableCell>
+      <TableCell>
+        <Badge variant={STATUS_VARIANTS[doc.status] ?? 'secondary'}>
+          {STATUS_LABEL_KEYS[doc.status] ? t(STATUS_LABEL_KEYS[doc.status]) : doc.status}
+        </Badge>
+      </TableCell>
+      <TableCell>{doc.owner_name ?? '-'}</TableCell>
+      <TableCell>
+        <div className="flex flex-wrap gap-1">
+          {actions.map((action) => (
+            <Button
+              key={action}
+              size="sm"
+              variant={action === 'submit' || action === 'approve' ? 'outline' : 'ghost'}
+              onClick={() => onAction(action, doc)}
+              disabled={isPending}
+            >
+              {action === 'submit' && <Send className="h-3 w-3 mr-1" />}
+              {action === 'approve' && <FileCheck className="h-3 w-3 mr-1" />}
+              {t(ACTION_LABEL_KEYS[action])}
+            </Button>
+          ))}
+        </div>
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function DocumentTable({ documents, isLoading, renderRow }: {
+  documents: ControlledDocument[]
+  isLoading: boolean
+  renderRow: (doc: ControlledDocument) => React.ReactNode
+}) {
+  const { t } = useTranslation()
+  return (
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>{t('adminGlp.shared.documentNumber')}</TableHead>
+          <TableHead>{t('adminGlp.shared.title')}</TableHead>
+          <TableHead>{t('adminGlp.shared.type')}</TableHead>
+          <TableHead>{t('adminGlp.shared.version')}</TableHead>
+          <TableHead>{t('adminGlp.documentControl.col.releasedVersion')}</TableHead>
+          <TableHead>{t('adminGlp.documentControl.col.acknowledged')}</TableHead>
+          <TableHead>{t('adminGlp.shared.status')}</TableHead>
+          <TableHead>{t('adminGlp.shared.owner')}</TableHead>
+          <TableHead>{t('common.actions')}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {isLoading ? (
+          <TableRow><TableCell colSpan={COLUMN_COUNT} className="p-0"><TableSkeleton rows={8} cols={COLUMN_COUNT} /></TableCell></TableRow>
+        ) : documents.length === 0 ? (
+          <TableEmptyRow colSpan={COLUMN_COUNT} icon={Inbox} title={t('adminGlp.documentControl.empty')} />
+        ) : (
+          documents.map(renderRow)
+        )}
+      </TableBody>
+    </Table>
+  )
+}
+
+/** 開啟中的對話框與其對象；一次只會開一個 */
+type OpenDialog =
+  | { kind: 'create' }
+  | { kind: 'edit' | 'details' | 'approve' | 'revise'; doc: ControlledDocument }
 
 export function DocumentControlPage() {
   const { t } = useTranslation()
@@ -64,12 +155,12 @@ export function DocumentControlPage() {
   const hasPermission = useAuthHasPermission()
   const canManage = hasPermission('dms.document.manage')
   const canApprove = hasPermission('dms.document.approve')
+  const { dialogState, confirm } = useConfirmDialog()
 
   const [filterType, setFilterType] = useState<string>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
-  const [showCreate, setShowCreate] = useState(false)
-  const [approveTarget, setApproveTarget] = useState<ControlledDocument | null>(null)
-  const [form, setForm] = useState({ title: '', doc_type: 'sop', category: '', retention_years: '' })
+  const [dialog, setDialog] = useState<OpenDialog | null>(null)
+  const closeDialog = () => setDialog(null)
 
   const { data: documents = [], isLoading } = useQuery({
     queryKey: ['controlled-documents', filterType, filterStatus],
@@ -80,48 +171,58 @@ export function DocumentControlPage() {
       }),
   })
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      createControlledDocument({
-        title: form.title,
-        doc_type: form.doc_type,
-        category: form.category || undefined,
-        retention_years: form.retention_years ? Number(form.retention_years) : undefined,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['controlled-documents'] })
-      setShowCreate(false)
-      setForm({ title: '', doc_type: 'sop', category: '', retention_years: '' })
-      toast({ title: t('adminGlp.documentControl.toast.created') })
-    },
-    onError: (err: unknown) => toast({ title: t('adminGlp.shared.createFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
-  })
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['controlled-documents'] })
+    queryClient.invalidateQueries({ queryKey: ['released-documents'] })
+  }
 
-  const submitMutation = useMutation({
-    mutationFn: (id: string) => updateControlledDocument(id, { status: 'under_review' }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['controlled-documents'] })
-      toast({ title: t('adminGlp.shared.submitted') })
+  const statusMutation = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: string; doneKey: string }) =>
+      updateControlledDocument(id, { status }),
+    onSuccess: (_data, { doneKey }) => {
+      refresh()
+      toast({ title: t(doneKey) })
     },
-    onError: (err: unknown) => toast({ title: t('adminGlp.shared.submitFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
+    onError: (err: unknown) => toast({ title: t('adminGlp.shared.saveFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
   const approveMutation = useMutation({
     mutationFn: ({ id, password }: { id: string; password: string }) =>
       approveControlledDocument(id, { password }),
     onSuccess: () => {
-      setApproveTarget(null)
-      queryClient.invalidateQueries({ queryKey: ['controlled-documents'] })
+      closeDialog()
+      refresh()
       toast({ title: t('adminGlp.documentControl.toast.approved') })
     },
     onError: (err: unknown) => toast({ title: t('adminGlp.shared.approveFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
   })
 
-  const acknowledgeMutation = useMutation({
-    mutationFn: (id: string) => acknowledgeDocument(id),
-    onSuccess: () => toast({ title: t('adminGlp.documentControl.toast.acknowledged') }),
-    onError: (err: unknown) => toast({ title: t('adminGlp.documentControl.toast.acknowledgeFailed'), description: getApiErrorMessage(err), variant: 'destructive' }),
-  })
+  const makeObsolete = async (doc: ControlledDocument) => {
+    const confirmed = await confirm({
+      title: t('adminGlp.documentControl.obsoleteConfirm.title'),
+      description: t('adminGlp.documentControl.obsoleteConfirm.description', { name: doc.title }),
+      variant: 'destructive',
+      confirmLabel: t('adminGlp.documentControl.action.obsolete'),
+    })
+    if (confirmed) {
+      statusMutation.mutate({ id: doc.id, status: 'obsolete', doneKey: 'adminGlp.documentControl.toast.obsoleted' })
+    }
+  }
+
+  const handleAction = (action: DocumentAction, doc: ControlledDocument) => {
+    switch (action) {
+      case 'submit':
+        return statusMutation.mutate({ id: doc.id, status: 'under_review', doneKey: 'adminGlp.shared.submitted' })
+      case 'returnToDraft':
+        return statusMutation.mutate({ id: doc.id, status: 'draft', doneKey: 'adminGlp.shared.saved' })
+      case 'obsolete':
+        return void makeObsolete(doc)
+      default:
+        return setDialog({ kind: action, doc })
+    }
+  }
+
+  const approveTarget = dialog?.kind === 'approve' ? dialog.doc : null
 
   return (
     <div className="space-y-6">
@@ -131,7 +232,7 @@ export function DocumentControlPage() {
           <p className="text-muted-foreground">{t('adminGlp.documentControl.subtitle')}</p>
         </div>
         {canManage && (
-          <Button onClick={() => setShowCreate(true)}>
+          <Button onClick={() => setDialog({ kind: 'create' })}>
             <Plus className="mr-2 h-4 w-4" />
             {t('adminGlp.documentControl.create')}
           </Button>
@@ -158,114 +259,38 @@ export function DocumentControlPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="">{t('adminGlp.shared.allStatuses')}</SelectItem>
-                <SelectItem value="draft">{t('adminGlp.shared.statusLabel.draft')}</SelectItem>
-                <SelectItem value="under_review">{t('adminGlp.shared.statusLabel.underReview')}</SelectItem>
-                <SelectItem value="approved">{t('adminGlp.shared.statusLabel.approved')}</SelectItem>
-                <SelectItem value="active">{t('adminGlp.shared.statusLabel.active')}</SelectItem>
-                <SelectItem value="obsolete">{t('adminGlp.shared.statusLabel.obsolete')}</SelectItem>
+                {Object.entries(STATUS_LABEL_KEYS).map(([status, labelKey]) => (
+                  <SelectItem key={status} value={status}>{t(labelKey)}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t('adminGlp.shared.documentNumber')}</TableHead>
-                <TableHead>{t('adminGlp.shared.title')}</TableHead>
-                <TableHead>{t('adminGlp.shared.type')}</TableHead>
-                <TableHead>{t('adminGlp.shared.version')}</TableHead>
-                <TableHead>{t('adminGlp.shared.status')}</TableHead>
-                <TableHead>{t('adminGlp.shared.owner')}</TableHead>
-                <TableHead>{t('common.actions')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableRow><TableCell colSpan={7} className="p-0"><TableSkeleton rows={8} cols={7} /></TableCell></TableRow>
-              ) : documents.length === 0 ? (
-                <TableEmptyRow colSpan={7} icon={Inbox} title={t('adminGlp.documentControl.empty')} />
-              ) : (
-                documents.map((doc) => {
-                  const docType = DOC_TYPES.find((d) => d.value === doc.doc_type)
-                  return (
-                    <TableRow key={doc.id}>
-                      <TableCell className="font-mono text-sm">{doc.doc_number}</TableCell>
-                      <TableCell className="font-medium">{doc.title}</TableCell>
-                      <TableCell>{docType ? t(docType.labelKey) : doc.doc_type}</TableCell>
-                      <TableCell>v{doc.current_version}</TableCell>
-                      <TableCell>
-                        <Badge variant={STATUS_VARIANTS[doc.status] ?? 'secondary'}>
-                          {STATUS_LABEL_KEYS[doc.status] ? t(STATUS_LABEL_KEYS[doc.status]) : doc.status}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>{doc.owner_name ?? '-'}</TableCell>
-                      <TableCell>
-                        <div className="flex gap-1">
-                          {canManage && doc.status === 'draft' && (
-                            <Button variant="outline" size="sm" onClick={() => submitMutation.mutate(doc.id)} disabled={submitMutation.isPending}>
-                              <Send className="h-3 w-3 mr-1" />{t('adminGlp.shared.submitForReview')}
-                            </Button>
-                          )}
-                          {canApprove && doc.status === 'under_review' && (
-                            <Button variant="outline" size="sm" onClick={() => setApproveTarget(doc)}>
-                              <FileCheck className="h-3 w-3 mr-1" />{t('adminGlp.shared.approve')}
-                            </Button>
-                          )}
-                          <Button variant="ghost" size="sm" onClick={() => acknowledgeMutation.mutate(doc.id)}>
-                            <CheckCircle className="h-3 w-3 mr-1" />{t('adminGlp.documentControl.acknowledge')}
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })
-              )}
-            </TableBody>
-          </Table>
+          <DocumentTable
+            documents={documents}
+            isLoading={isLoading}
+            renderRow={(doc) => (
+              <DocumentRow
+                key={doc.id}
+                doc={doc}
+                actions={availableActions(doc, canManage, canApprove)}
+                isPending={statusMutation.isPending}
+                onAction={handleAction}
+              />
+            )}
+          />
         </CardContent>
       </Card>
 
-      <Dialog open={showCreate} onOpenChange={setShowCreate}>
-        <DialogContent>
-          <DialogHeader><DialogTitle>{t('adminGlp.documentControl.dialog.title')}</DialogTitle></DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t('adminGlp.shared.titleRequired')}</label>
-              <Input value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t('adminGlp.documentControl.dialog.docTypeRequired')}</label>
-              <Select value={form.doc_type} onValueChange={(v) => setForm((f) => ({ ...f, doc_type: v }))}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {DOC_TYPES.map((dt) => (
-                    <SelectItem key={dt.value} value={dt.value}>{t(dt.labelKey)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t('adminGlp.documentControl.dialog.category')}</label>
-              <Input value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))} />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">{t('adminGlp.documentControl.dialog.retentionYears')}</label>
-              <Input type="number" value={form.retention_years} onChange={(e) => setForm((f) => ({ ...f, retention_years: e.target.value }))} />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreate(false)}>{t('common.cancel')}</Button>
-            <Button onClick={() => createMutation.mutate()} disabled={!form.title || createMutation.isPending}>
-              {t('adminGlp.shared.create')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
+      {dialog?.kind === 'create' && <DocumentFormDialog document={null} onClose={closeDialog} />}
+      {dialog?.kind === 'edit' && <DocumentFormDialog document={dialog.doc} onClose={closeDialog} />}
+      {dialog?.kind === 'revise' && <DocumentReviseDialog document={dialog.doc} onClose={closeDialog} />}
+      {dialog?.kind === 'details' && <DocumentDetailDialog document={dialog.doc} onClose={closeDialog} />}
+      <ConfirmDialog state={dialogState} />
       <PasswordSignDialog
         open={approveTarget !== null}
-        onClose={() => setApproveTarget(null)}
+        onClose={closeDialog}
         title={t('adminGlp.documentControl.sign.title')}
         description={t('adminGlp.documentControl.sign.description', { name: approveTarget?.title ?? '' })}
         isPending={approveMutation.isPending}
