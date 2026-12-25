@@ -1,6 +1,6 @@
-//! 036：品保 SOP 清單併入受控文件時，既有資料與簽閱紀錄都要留著。
+//! 037：品保 SOP 清單併入受控文件時，既有資料與簽閱紀錄都要留著。
 //!
-//! 需要「035 的資料 → 036」的過程，所以另建一顆資料庫，不用共用的測試庫。
+//! 需要「036 的資料 → 037」的過程，所以另建一顆資料庫，不用共用的測試庫。
 
 use std::borrow::Cow;
 
@@ -10,8 +10,8 @@ use uuid::Uuid;
 #[path = "common/test_db.rs"]
 mod test_db;
 
-const BEFORE: i64 = 35;
-const MERGE: i64 = 36;
+const BEFORE: i64 = 36;
+const MERGE: i64 = 37;
 
 async fn migrate_to(pool: &PgPool, version: i64) {
     let mut migrator: Migrator = sqlx::migrate!("./migrations");

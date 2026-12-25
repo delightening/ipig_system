@@ -4,7 +4,7 @@
 --    改版期間同仁仍讀得到上一個已發行的版本。
 -- 2. 每個版次一筆 document_revisions，保留各版次的檔案與核准人。
 -- 3. 品保 SOP 清單（qa_sop_documents）連同簽閱紀錄併入受控文件，沿用原本的 id 與編號。
---    原表保留不動、程式不再讀寫：退回 035 時由原表接手，也作為併入前的歷史紀錄。
+--    原表保留不動、程式不再讀寫：退回 036 時由原表接手，也作為併入前的歷史紀錄。
 -- 4. qau.sop.* 權限改為 dms.document.*。
 
 ALTER TABLE controlled_documents
@@ -75,8 +75,8 @@ INSERT INTO document_acknowledgments (document_id, user_id, acknowledged_at, ver
 SELECT sop_id, user_id, acknowledged_at, 1
 FROM qa_sop_acknowledgments;
 
-COMMENT ON TABLE qa_sop_documents IS '036 起停用：內容已併入 controlled_documents，僅保留併入前的紀錄';
-COMMENT ON TABLE qa_sop_acknowledgments IS '036 起停用：內容已併入 document_acknowledgments，僅保留併入前的紀錄';
+COMMENT ON TABLE qa_sop_documents IS '037 起停用：內容已併入 controlled_documents，僅保留併入前的紀錄';
+COMMENT ON TABLE qa_sop_acknowledgments IS '037 起停用：內容已併入 document_acknowledgments，僅保留併入前的紀錄';
 
 CREATE UNIQUE INDEX uq_document_revisions_version ON document_revisions (document_id, version);
 
