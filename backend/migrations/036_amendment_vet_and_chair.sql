@@ -1,5 +1,5 @@
 -- ============================================================================
--- 035_amendment_vet_and_chair.sql
+-- 036_amendment_vet_and_chair.sql
 -- 變更申請新增「獸醫審查」與「待召集人簽核」兩個狀態
 -- ============================================================================
 -- 使用者 2026-12-25 裁定：變更程序照 AD-04-01（F 版）圖 5.2。
@@ -9,6 +9,6 @@
 --
 -- 影響表：無資料變更，只擴充列舉型別。已核准或已在委員審查中的變更不需重跑獸醫審查。
 -- 新值不在本檔使用（同一交易內不可使用新增的列舉值）。
--- PostgreSQL 不能移除列舉值；退回步驟見 down/035。
+-- PostgreSQL 不能移除列舉值；退回步驟見 down/036。
 ALTER TYPE public.amendment_status ADD VALUE IF NOT EXISTS 'VET_REVIEW';
 ALTER TYPE public.amendment_status ADD VALUE IF NOT EXISTS 'PENDING_CHAIR';

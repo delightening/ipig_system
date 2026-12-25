@@ -1,13 +1,13 @@
 -- ============================================================================
--- down/035_amendment_vet_and_chair.sql：退回 035（變更申請的獸醫審查與召集人簽核）
+-- down/036_amendment_vet_and_chair.sql：退回 036（變更申請的獸醫審查與召集人簽核）
 -- ============================================================================
--- 執行方式：先停止後端，再用 psql 執行本檔。只退回 035 這一號。
+-- 執行方式：先停止後端，再用 psql 執行本檔。只退回 036 這一號。
 --
 -- 會失去的資料：無。
 --
 -- 結構無法完全還原：PostgreSQL 不能移除列舉值，VET_REVIEW 與 PENDING_CHAIR 會留著
 --
--- 列舉值沒有資料使用時不影響舊版。之後重新套用 035 也不會出錯（ADD VALUE IF NOT EXISTS）。
+-- 列舉值沒有資料使用時不影響舊版。之後重新套用 036 也不會出錯（ADD VALUE IF NOT EXISTS）。
 --
 -- 只要有變更申請目前停在這兩個狀態，或狀態歷程曾經走過，舊版程式就無法讀取，
 -- 本檔會中止且不做任何變更。這些紀錄屬於審查歷程，不可為了退回而刪改。
@@ -22,8 +22,8 @@ DECLARE
     history_count bigint;
 BEGIN
     SELECT max(version) INTO current_version FROM public._sqlx_migrations;
-    IF current_version IS DISTINCT FROM 35 THEN
-        RAISE EXCEPTION '目前資料庫版本是 %，不是 35，不能執行 035 的退回檔', current_version;
+    IF current_version IS DISTINCT FROM 36 THEN
+        RAISE EXCEPTION '目前資料庫版本是 %，不是 36，不能執行 036 的退回檔', current_version;
     END IF;
 
     SELECT count(*) INTO amendment_count
@@ -39,6 +39,6 @@ BEGIN
 END
 $$;
 
-DELETE FROM public._sqlx_migrations WHERE version = 35;
+DELETE FROM public._sqlx_migrations WHERE version = 36;
 
 COMMIT;
