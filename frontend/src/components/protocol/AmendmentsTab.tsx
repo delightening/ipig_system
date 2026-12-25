@@ -6,8 +6,6 @@ import api, {
     amendmentStatusNames,
     amendmentStatusColors,
     amendmentTypeNames,
-    CreateAmendmentRequest,
-    AMENDMENT_CHANGE_ITEM_OPTIONS,
 } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -20,24 +18,14 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog'
-import { Input, Textarea } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
-import { Loader2, Plus, FileEdit, Send, Eye, History } from 'lucide-react'
+import { Plus, FileEdit, Eye, History } from 'lucide-react'
 import { AmendmentApprovedActions } from '@/components/amendment/AmendmentApprovedActions'
 import { useProtocolVersions } from '@/hooks/useProtocolVersions'
 import { HistoricalAmendmentDialog } from './HistoricalAmendmentDialog'
-import { StructuredChangeEditor, type ChangeDetailRow } from './StructuredChangeEditor'
+import { AmendmentDraftActions } from './AmendmentDraftActions'
+import { AmendmentFormDialog } from './AmendmentFormDialog'
 import { formatDateTime } from '@/lib/utils'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -80,18 +68,14 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
     // R30-25c follow-up：用專案統一 useConfirmDialog 取代 window.confirm
     const { dialogState: confirmState, confirm } = useConfirmDialog()
 
-    const dialogs = useDialogSet(['create', 'historical'] as const)
+    const dialogs = useDialogSet(['historical'] as const)
     // P6：補登歷史變更入口 — 限匯入計劃（isImported）且使用者為本計劃負責人(SD)/管理者；
     // 與後端 access::can_backfill_historical_amendment 對齊（SD 比對而非 EXPERIMENT_STAFF 角色）。
     const canBackfill =
         !!isImported &&
         (hasPermission('aup.protocol.import_approved') || !!isStudyDirector)
-    const [amendmentTitle, setAmendmentTitle] = useState('')
-    const [amendmentDescription, setAmendmentDescription] = useState('')
-    const [selectedChangeItems, setSelectedChangeItems] = useState<string[]>([])
-    // R71-12：結構化變更明細（變更目的 + 多列 項次/改動前/改動後），存入 changes_content
-    const [changePurpose, setChangePurpose] = useState('')
-    const [changeDetails, setChangeDetails] = useState<ChangeDetailRow[]>([])
+    // 有值時開啟表單；帶 amendmentId 為編輯，沒有為新增
+    const [form, setForm] = useState<{ amendmentId?: string } | null>(null)
 
     // 取得變更申請列表
     const { data: amendments, isLoading } = useQuery({
@@ -104,25 +88,6 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
     })
 
     const { sortedData: sortedAmendments, sort, toggleSort } = useTableSort(amendments)
-
-    // 建立變更申請
-    const createAmendmentMutation = useMutation({
-        mutationFn: async (req: CreateAmendmentRequest) => {
-            return api.post('/amendments', req)
-        },
-        onSuccess: () => {
-            toast({ title: t('common.success'), description: t('protocols.amendments.createSuccess') })
-            queryClient.invalidateQueries({ queryKey: ['protocol-amendments', protocolId] })
-            resetForm()
-        },
-        onError: (error: unknown) => {
-            toast({
-                title: t('common.error'),
-                description: getApiErrorMessage(error, t('protocols.amendments.createFailed')),
-                variant: 'destructive',
-            })
-        },
-    })
 
     // 提交變更申請
     const submitAmendmentMutation = useMutation({
@@ -176,59 +141,6 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
         if (ok) markEffectiveMutation.mutate(amendmentId)
     }
 
-    const resetForm = () => {
-        dialogs.close('create')
-        setAmendmentTitle('')
-        setAmendmentDescription('')
-        setSelectedChangeItems([])
-        setChangePurpose('')
-        setChangeDetails([])
-    }
-
-    const addChangeDetail = () =>
-        setChangeDetails((rows) => [...rows, { id: crypto.randomUUID(), section: '', before: '', after: '' }])
-    const removeChangeDetail = (idx: number) =>
-        setChangeDetails((rows) => rows.filter((_, i) => i !== idx))
-    const updateChangeDetail = (idx: number, field: 'section' | 'before' | 'after', value: string) =>
-        setChangeDetails((rows) => rows.map((r, i) => (i === idx ? { ...r, [field]: value } : r)))
-
-    const handleCreateAmendment = () => {
-        if (!amendmentTitle.trim()) {
-            toast({ title: t('common.error'), description: t('protocols.amendments.validation.titleRequired'), variant: 'destructive' })
-            return
-        }
-        if (selectedChangeItems.length === 0) {
-            toast({ title: t('common.error'), description: t('protocols.amendments.validation.changeItemsRequired'), variant: 'destructive' })
-            return
-        }
-
-        // R71-12：只保留有填項次的列；目的或明細任一有內容才送 changes_content
-        const items = changeDetails
-            .filter((r) => r.section.trim() || r.before.trim() || r.after.trim())
-            .map((r) => ({ section: r.section.trim(), before: r.before.trim(), after: r.after.trim() }))
-        const purpose = changePurpose.trim()
-        const changes_content =
-            purpose || items.length > 0
-                ? { ...(purpose ? { purpose } : {}), ...(items.length > 0 ? { items } : {}) }
-                : undefined
-
-        createAmendmentMutation.mutate({
-            protocol_id: protocolId,
-            title: amendmentTitle.trim(),
-            description: amendmentDescription.trim() || undefined,
-            change_items: selectedChangeItems,
-            changes_content,
-        })
-    }
-
-    const handleToggleChangeItem = (value: string) => {
-        setSelectedChangeItems(prev =>
-            prev.includes(value)
-                ? prev.filter(item => item !== value)
-                : [...prev, value]
-        )
-    }
-
     // 檢查是否可以建立變更申請（計畫已核准）
     const canCreateAmendment =
         protocolStatus === 'APPROVED' ||
@@ -261,7 +173,7 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
                         <Badge variant="outline">{t('protocols.amendments.piDelegateBadge')}</Badge>
                     )}
                     {canCreateAmendment && canManageAmendment && (
-                        <Button onClick={() => dialogs.open('create')}>
+                        <Button onClick={() => setForm({})}>
                             <Plus className="mr-2 h-4 w-4" />
                             {t('protocols.amendments.create')}
                         </Button>
@@ -322,24 +234,14 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
                                                 {amendment.submitted_at ? formatDateTime(amendment.submitted_at) : '-'}
                                             </TableCell>
                                             <TableCell style={{ width: 175 }}>
-                                                <div className="flex items-center justify-end gap-1">
-                                                    {amendment.status === 'DRAFT' && canManageAmendment && (
-                                                        <Button
-                                                            variant="outline"
-                                                            size="sm"
-                                                            onClick={() => submitAmendmentMutation.mutate(amendment.id)}
-                                                            disabled={submitAmendmentMutation.isPending}
-                                                        >
-                                                            {submitAmendmentMutation.isPending ? (
-                                                                <Loader2 className="h-4 w-4 animate-spin" />
-                                                            ) : (
-                                                                <>
-                                                                    <Send className="mr-1 h-4 w-4" />
-                                                                    {t('protocols.amendments.submit')}
-                                                                </>
-                                                            )}
-                                                        </Button>
-                                                    )}
+                                                <div className="flex flex-wrap items-center justify-end gap-1">
+                                                    <AmendmentDraftActions
+                                                        status={amendment.status}
+                                                        canManage={canManageAmendment}
+                                                        isSubmitting={submitAmendmentMutation.isPending}
+                                                        onEdit={() => setForm({ amendmentId: amendment.id })}
+                                                        onSubmit={() => submitAmendmentMutation.mutate(amendment.id)}
+                                                    />
                                                     <AmendmentApprovedActions
                                                         amendment={amendment}
                                                         isApplied={appliedAmendmentIds.has(amendment.id)}
@@ -395,24 +297,14 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
                                         <Badge variant="outline">
                                             {amendmentTypeNames[amendment.amendment_type]}
                                         </Badge>
-                                        <div className="flex items-center gap-1">
-                                            {amendment.status === 'DRAFT' && canManageAmendment && (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={() => submitAmendmentMutation.mutate(amendment.id)}
-                                                    disabled={submitAmendmentMutation.isPending}
-                                                >
-                                                    {submitAmendmentMutation.isPending ? (
-                                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                                    ) : (
-                                                        <>
-                                                            <Send className="mr-1 h-4 w-4" />
-                                                            {t('protocols.amendments.submit')}
-                                                        </>
-                                                    )}
-                                                </Button>
-                                            )}
+                                        <div className="flex flex-wrap items-center justify-end gap-1">
+                                            <AmendmentDraftActions
+                                                status={amendment.status}
+                                                canManage={canManageAmendment}
+                                                isSubmitting={submitAmendmentMutation.isPending}
+                                                onEdit={() => setForm({ amendmentId: amendment.id })}
+                                                onSubmit={() => submitAmendmentMutation.mutate(amendment.id)}
+                                            />
                                             <AmendmentApprovedActions
                                                         amendment={amendment}
                                                         isApplied={appliedAmendmentIds.has(amendment.id)}
@@ -442,89 +334,18 @@ export function AmendmentsTab({ protocolId, protocolStatus, isImported, isStudyD
                 </div>
             </CardContent>
 
-            {/* 建立變更申請對話框 */}
-            <Dialog open={dialogs.isOpen('create')} onOpenChange={dialogs.setOpen('create')}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>{t('protocols.amendments.dialog.title')}</DialogTitle>
-                        <DialogDescription>
-                            {t('protocols.amendments.dialog.description')}
-                        </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-4 py-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="amendment-title">{t('protocols.amendments.dialog.amendmentTitle')}</Label>
-                            <Input
-                                id="amendment-title"
-                                value={amendmentTitle}
-                                onChange={(e) => setAmendmentTitle(e.target.value)}
-                                placeholder={t('protocols.amendments.dialog.titlePlaceholder')}
-                            />
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label>{t('protocols.amendments.dialog.changeItems')}</Label>
-                            <div className="grid grid-cols-2 gap-2 mt-2">
-                                {AMENDMENT_CHANGE_ITEM_OPTIONS.map((option) => (
-                                    <div key={option.value} className="flex items-center space-x-2">
-                                        <Checkbox
-                                            id={`change-item-${option.value}`}
-                                            checked={selectedChangeItems.includes(option.value)}
-                                            onCheckedChange={() => handleToggleChangeItem(option.value)}
-                                        />
-                                        <label
-                                            htmlFor={`change-item-${option.value}`}
-                                            className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
-                                        >
-                                            {t(`amendments.changeItemLabels.${option.value}`, { defaultValue: option.label })}
-                                        </label>
-                                    </div>
-                                ))}
-                            </div>
-                            {selectedChangeItems.length > 0 && (
-                                <p className="text-xs text-muted-foreground mt-1">
-                                    {t('protocols.amendments.dialog.selectedCount', { count: selectedChangeItems.length })}
-                                </p>
-                            )}
-                        </div>
-
-                        <div className="space-y-2">
-                            <Label htmlFor="amendment-description">{t('protocols.amendments.dialog.amendmentDescription')}</Label>
-                            <Textarea
-                                id="amendment-description"
-                                value={amendmentDescription}
-                                onChange={(e) => setAmendmentDescription(e.target.value)}
-                                placeholder={t('protocols.amendments.dialog.descriptionPlaceholder')}
-                                rows={4}
-                            />
-                        </div>
-
-                        {/* R71-12：結構化變更明細 — 變更目的 + 多列 項次/改動前/改動後 */}
-                        <StructuredChangeEditor
-                            purpose={changePurpose}
-                            onPurposeChange={setChangePurpose}
-                            rows={changeDetails}
-                            onAddRow={addChangeDetail}
-                            onRemoveRow={removeChangeDetail}
-                            onUpdateRow={updateChangeDetail}
-                        />
-                    </div>
-                    <DialogFooter>
-                        <Button variant="outline" onClick={resetForm}>
-                            {t('protocols.amendments.dialog.cancel')}
-                        </Button>
-                        <Button
-                            onClick={handleCreateAmendment}
-                            disabled={createAmendmentMutation.isPending}
-                        >
-                            {createAmendmentMutation.isPending && (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            )}
-                            {t('protocols.amendments.dialog.create')}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+            {/* 建立 / 編輯變更申請對話框；關閉即卸載，下次開啟從頭填 */}
+            {form && (
+                <AmendmentFormDialog
+                    protocolId={protocolId}
+                    amendmentId={form.amendmentId}
+                    onClose={() => setForm(null)}
+                    onSaved={() => {
+                        setForm(null)
+                        queryClient.invalidateQueries({ queryKey: ['protocol-amendments', protocolId] })
+                    }}
+                />
+            )}
 
             {/* P6：補登歷史變更對話框（匯入計劃 + SD/管理者） */}
             {canBackfill && (

@@ -241,6 +241,15 @@ pub fn routes() -> Router<AppState> {
             "/amendments/{id}/classify",
             post(handlers::amendment::classify_amendment),
         )
+        // AD-04-01 圖 5.2：獸醫師審查主要變更、召集人簽核審查同意書
+        .route(
+            "/amendments/{id}/vet-review",
+            post(handlers::amendment::vet_review_amendment),
+        )
+        .route(
+            "/amendments/{id}/chair-decision",
+            post(handlers::amendment::decide_amendment_as_chair),
+        )
         .route(
             "/amendments/{id}/start-review",
             post(handlers::amendment::start_amendment_review),

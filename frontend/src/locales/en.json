@@ -757,9 +757,12 @@
       "piDelegateBadge": "Acting as PI delegate",
       "createSuccess": "Amendment request created",
       "createFailed": "Failed to create amendment request",
+      "updateSuccess": "Amendment saved",
+      "updateFailed": "Failed to save the amendment",
       "submitSuccess": "Amendment request submitted",
       "submitFailed": "Submission failed",
       "submit": "Submit",
+      "resubmit": "Resubmit",
       "view": "View",
       "table": {
         "amendmentNo": "Amendment No.",
@@ -779,7 +782,10 @@
         "amendmentDescription": "Amendment Description",
         "descriptionPlaceholder": "Describe the reason and content of this amendment...",
         "cancel": "Cancel",
-        "create": "Create Amendment"
+        "create": "Create Amendment",
+        "editTitle": "Edit Amendment",
+        "editDescription": "After editing, submit or resubmit it so reviewers are notified.",
+        "loadFailed": "Failed to load the amendment. Close this and try again"
       },
       "validation": {
         "titleRequired": "Please enter amendment title",
@@ -2064,8 +2070,10 @@
     "status": {
       "DRAFT": "Draft",
       "SUBMITTED": "Submitted",
+      "VET_REVIEW": "Veterinary Review",
       "CLASSIFIED": "Classified",
       "UNDER_REVIEW": "Under Review",
+      "PENDING_CHAIR": "Awaiting Chair Signature",
       "REVISION_REQUIRED": "Revision Required",
       "RESUBMITTED": "Resubmitted",
       "APPROVED": "Approved",
@@ -2121,7 +2129,7 @@
       "pending": "Not voted",
       "panelTitle": "My review decision",
       "progress": "{{decided}} / {{total}} reviewers have voted; the outcome is settled once everyone votes",
-      "precedence": "Settlement rule: if any reviewer votes \"Revision\" the result is Revision Required; otherwise if any votes \"Reject\" the result is Rejected; only when all vote \"Approve\" is it Approved. A single reject does NOT reject immediately — all reviewers must vote first.",
+      "precedence": "Settlement rule: if any reviewer votes \"Revision\" the result is Revision Required; otherwise if any votes \"Reject\" the result is Rejected; only when all vote \"Approve\" does it go to the Chair for signature. A single reject does NOT reject immediately — all reviewers must vote first.",
       "commentLabel": "Review comment",
       "commentPlaceholder": "Enter your review comment (required)",
       "commentRequired": "Please enter a comment before submitting",
@@ -2160,8 +2168,8 @@
         "title": "Classify amendment",
         "desc": "Classify this change under AD-04-01 §6.2: new application required, major or minor.",
         "typeLabel": "Change type",
-        "minorHint": "Minor: approved by the Executive Secretary on classification. No reviewer vote and no R number.",
-        "majorHint": "Major: reviewers are assigned and all must vote. Once approved it is numbered R1, R2 or R3, up to three per protocol.",
+        "minorHint": "Minor: endorsed by the Executive Secretary, then signed by the Chair. No reviewer vote and no R number.",
+        "majorHint": "Major: reviewed by the veterinarian first, then by the assigned reviewers, and finally signed by the Chair. Once approved it is numbered R1, R2 or R3, up to three per protocol.",
         "reapplyHint": "New application required: this cannot be handled as an amendment. Classifying ends this request, and the applicant must submit a new protocol.",
         "reasonLabel": "Reason a new application is needed (required)",
         "remarkLabel": "Classification remark",
@@ -2179,11 +2187,40 @@
         "placeholder": "Select target status",
         "noTransitions": "No manual transitions available from the current status.",
         "remarkLabel": "Remark",
-        "remarkPlaceholder": "Enter the reason (required for Reject)",
+        "remarkPlaceholder": "Enter the reason (required to reject or to send directly to the Chair)",
         "confirm": "Confirm change",
         "success": "Status changed",
         "failed": "Failed to change status",
-        "committeeFirst": "The system approves or rejects automatically once every reviewer has decided. Decide here only when no reviewer is left to do so."
+        "committeeFirst": "The system sends this to the Chair or rejects it automatically once every reviewer has decided. Decide here only when no reviewer is left to do so."
+      }
+    },
+    "signoff": {
+      "commentRequired": "Comment (required, visible to the applicant)",
+      "commentOptional": "Comment (optional)",
+      "failed": "Failed to submit",
+      "vetApprove": {
+        "action": "Pass veterinary review",
+        "title": "Pass veterinary review",
+        "description": "Reviewers will be assigned, and the Executive Secretary starts the committee review.",
+        "success": "Veterinary review passed"
+      },
+      "vetRevision": {
+        "action": "Request revision",
+        "title": "Request revision",
+        "description": "After the applicant resubmits, this returns directly to veterinary review.",
+        "success": "Returned to the applicant"
+      },
+      "chairApprove": {
+        "action": "Sign approval",
+        "title": "Sign the approval form",
+        "description": "Signing approves this amendment and records your electronic signature.",
+        "success": "Signed. The amendment is approved"
+      },
+      "chairReturn": {
+        "action": "Return for correction",
+        "title": "Return for correction",
+        "description": "The Executive Secretary checks it after resubmission. For a major amendment, reviewers must review it again.",
+        "success": "Returned to the applicant"
       }
     }
   },
@@ -3741,8 +3778,10 @@
       "aup_protocol_under_review": "Under committee review",
       "aup_protocol_revision": "Awaiting applicant revision",
       "aup_amendment_classify": "Awaiting classification",
+      "aup_amendment_vet_review": "Awaiting veterinary review",
       "aup_amendment_to_review": "Awaiting submission to review",
       "aup_amendment_under_review": "Under committee review",
+      "aup_amendment_chair_sign": "Awaiting chair signature",
       "aup_amendment_revision": "Awaiting applicant revision",
       "vet_patrol_acknowledge": "Awaiting follower acknowledgement",
       "vet_patrol_follow_up": "Awaiting follower response"
@@ -9596,6 +9635,10 @@
         "amendmentClassifyMajor": "Classified as Major Amendment",
         "amendmentClassifyReapply": "Classified as Requiring a New Application",
         "amendmentRevisionRequired": "Amendment Revision Required",
+        "amendmentVetApprove": "Amendment Passed Veterinary Review",
+        "amendmentVetRevision": "Veterinarian Requested Amendment Revision",
+        "amendmentCommitteeApprove": "Amendment Approved by All Reviewers",
+        "amendmentChairReturn": "Amendment Returned by Chair",
         "amendmentApply": "Amendment Applied to Protocol",
         "amendmentEffective": "Amendment Effective",
         "amendmentImportBackfilled": "Backfill Imported Amendment",

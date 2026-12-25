@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { Card, CardContent } from '@/components/ui/card'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
 import { toast } from '@/components/ui/use-toast'
+import { hasAdminRole } from '@/lib/authRoles'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { AlertCircle, ArrowLeft, FileText, Gavel, History, Loader2, Users } from 'lucide-react'
 import { AmendmentOverview } from '@/components/amendment/AmendmentOverview'
@@ -20,6 +21,7 @@ import { AmendmentDecisionPanel } from '@/components/amendment/AmendmentDecision
 import { AmendmentClassifyDialog } from '@/components/amendment/AmendmentClassifyDialog'
 import { AmendmentStatusDialog } from '@/components/amendment/AmendmentStatusDialog'
 import { AmendmentHistoryTimeline } from '@/components/amendment/AmendmentHistoryTimeline'
+import { AmendmentSignoffActions } from '@/components/amendment/AmendmentSignoffActions'
 import { AmendmentStaffActions } from '@/components/amendment/AmendmentStaffActions'
 
 export function AmendmentDetailPage() {
@@ -101,6 +103,12 @@ export function AmendmentDetailPage() {
     hasPermission('aup.protocol.change_status') && amendment.status === 'CLASSIFIED'
   const canChangeStatus = hasPermission('aup.protocol.change_status')
 
+  // AD-04-01 圖 5.2 的兩個簽核關卡。審查同意書只能由召集人簽，不看 change_status 權限
+  const canVetReview = hasPermission('aup.protocol.vet_review') && amendment.status === 'VET_REVIEW'
+  const canChairDecide =
+    (hasAdminRole(user?.roles) || (user?.roles?.includes('IACUC_CHAIR') ?? false)) &&
+    amendment.status === 'PENDING_CHAIR'
+
   const tabs = [
     { value: 'overview', label: t('amendments.decision.tabs.overview'), icon: FileText },
     { value: 'decision', label: t('amendments.decision.tabs.decision'), icon: Gavel },
@@ -127,7 +135,11 @@ export function AmendmentDetailPage() {
               onClick: () => startReviewMutation.mutate(),
             }}
             changeStatus={{ enabled: canChangeStatus, onClick: () => setStatusOpen(true) }}
-          />
+          >
+            {(canVetReview || canChairDecide) && (
+              <AmendmentSignoffActions amendmentId={amendmentId} stage={canVetReview ? 'vet' : 'chair'} />
+            )}
+          </AmendmentStaffActions>
         }
       />
 
@@ -179,6 +191,7 @@ export function AmendmentDetailPage() {
         <AmendmentStatusDialog
           amendmentId={amendmentId}
           currentStatus={amendment.status}
+          isMinor={amendment.amendment_type === 'MINOR'}
           open={statusOpen}
           onOpenChange={setStatusOpen}
         />

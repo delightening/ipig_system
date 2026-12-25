@@ -42,7 +42,9 @@
                 "APPROVED",
                 "REJECTED",
                 "ADMIN_APPROVED",
-                "EFFECTIVE"
+                "EFFECTIVE",
+                "VET_REVIEW",
+                "PENDING_CHAIR"
               ]
             }
           }
@@ -71,7 +73,9 @@
                 "APPROVED",
                 "REJECTED",
                 "ADMIN_APPROVED",
-                "EFFECTIVE"
+                "EFFECTIVE",
+                "VET_REVIEW",
+                "PENDING_CHAIR"
               ]
             }
           }

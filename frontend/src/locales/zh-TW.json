@@ -891,9 +891,12 @@
       "piDelegateBadge": "以 PI 代理人身分操作",
       "createSuccess": "變更申請已建立",
       "createFailed": "建立變更申請失敗",
+      "updateSuccess": "變更申請已儲存",
+      "updateFailed": "儲存變更申請失敗",
       "submitSuccess": "變更申請已提交",
       "submitFailed": "提交失敗",
       "submit": "提交",
+      "resubmit": "重新提交",
       "view": "查看",
       "table": {
         "amendmentNo": "變更編號",
@@ -913,7 +916,10 @@
         "amendmentDescription": "變更說明",
         "descriptionPlaceholder": "詳細說明本次變更的原因和內容...",
         "cancel": "取消",
-        "create": "建立變更申請"
+        "create": "建立變更申請",
+        "editTitle": "編輯變更申請",
+        "editDescription": "修改後請記得按「提交」或「重新提交」，審查人員才會收到。",
+        "loadFailed": "讀取變更申請失敗，請關閉後再試一次"
       },
       "validation": {
         "titleRequired": "請輸入變更標題",
@@ -2133,8 +2139,10 @@
     "status": {
       "DRAFT": "草稿",
       "SUBMITTED": "已提交",
+      "VET_REVIEW": "獸醫審查",
       "CLASSIFIED": "已分類",
       "UNDER_REVIEW": "審查中",
+      "PENDING_CHAIR": "待召集人簽核",
       "REVISION_REQUIRED": "需修訂",
       "RESUBMITTED": "已重送",
       "APPROVED": "已核准",
@@ -2190,7 +2198,7 @@
       "pending": "尚未投票",
       "panelTitle": "我的審查決定",
       "progress": "{{decided}} / {{total}} 位委員已投票，全部投完後結算",
-      "precedence": "結算規則：只要有任一位投「需修訂」即為需修訂；否則只要有任一位「否決」即為否決；全部「核准」才核准。單一否決不會立即否決，須等所有委員投完。",
+      "precedence": "結算規則：只要有任一位投「需修訂」即為需修訂；否則只要有任一位「否決」即為否決；全部「核准」才送召集人簽核。單一否決不會立即否決，須等所有委員投完。",
       "commentLabel": "審查意見",
       "commentPlaceholder": "請填寫您的審查意見（必填）",
       "commentRequired": "請填寫審查意見後再送出",
@@ -2229,8 +2237,8 @@
         "title": "分類變更申請",
         "desc": "依 AD-04-01 §6.2 判定本案為重大、主要或次要變更。",
         "typeLabel": "變更類型",
-        "minorHint": "次要變更：分類後立即由執行秘書核可，不需委員投票，也不佔 R 編號。",
-        "majorHint": "主要變更：分類後指派審查委員，全體委員投票後才結算。核准後編為 R1、R2、R3，每份計畫最多三次。",
+        "minorHint": "次要變更：由執行秘書核可後，送召集人簽核審查同意書。不需委員投票，也不佔 R 編號。",
+        "majorHint": "主要變更：先送獸醫審查，通過後指派審查委員，最後由召集人簽核審查同意書。核准後編為 R1、R2、R3，每份計畫最多三次。",
         "reapplyHint": "重大變更：不能用變更程序辦理。分類後本申請會結束，申請人須重新申請新計畫。",
         "reasonLabel": "重新申請的原因（必填）",
         "remarkLabel": "分類說明",
@@ -2248,11 +2256,40 @@
         "placeholder": "請選擇目標狀態",
         "noTransitions": "目前狀態沒有可手動變更的目標。",
         "remarkLabel": "備註",
-        "remarkPlaceholder": "請填寫變更理由（否決為必填）",
+        "remarkPlaceholder": "請填寫變更理由（否決或直接送召集人簽核時必填）",
         "confirm": "確認變更",
         "success": "狀態已變更",
         "failed": "狀態變更失敗",
-        "committeeFirst": "審查委員全部決定後，系統會自動核准或否決。只有在沒有委員可以決定時，才能在這裡直接處理。"
+        "committeeFirst": "審查委員全部決定後，系統會自動送召集人簽核或否決。只有在沒有委員可以決定時，才能在這裡直接處理。"
+      }
+    },
+    "signoff": {
+      "commentRequired": "意見（必填，申請人會看到）",
+      "commentOptional": "意見（選填）",
+      "failed": "送出失敗",
+      "vetApprove": {
+        "action": "獸醫審查通過",
+        "title": "獸醫審查通過",
+        "description": "通過後會指派審查委員，由執行秘書開始委員審查。",
+        "success": "獸醫審查已通過"
+      },
+      "vetRevision": {
+        "action": "要求修訂",
+        "title": "要求申請人修訂",
+        "description": "申請人修改並重新提交後，會直接回到獸醫審查。",
+        "success": "已退回申請人修訂"
+      },
+      "chairApprove": {
+        "action": "簽核審查同意書",
+        "title": "簽核審查同意書",
+        "description": "簽核後這項變更即為核准，並留下您的電子簽章。",
+        "success": "審查同意書已簽核，變更已核准"
+      },
+      "chairReturn": {
+        "action": "退回補正",
+        "title": "退回申請人補正",
+        "description": "申請人重新提交後由執行秘書確認。若是主要變更，委員須重新審查。",
+        "success": "已退回申請人補正"
       }
     }
   },
@@ -3810,8 +3847,10 @@
       "aup_protocol_under_review": "委員會審查中",
       "aup_protocol_revision": "待申請人補件",
       "aup_amendment_classify": "待分類",
+      "aup_amendment_vet_review": "待獸醫審查",
       "aup_amendment_to_review": "待送交審查",
       "aup_amendment_under_review": "委員會審查中",
+      "aup_amendment_chair_sign": "待召集人簽核",
       "aup_amendment_revision": "待申請人補件",
       "vet_patrol_acknowledge": "待追蹤者確認收到",
       "vet_patrol_follow_up": "待追蹤者回覆改善"
@@ -9596,6 +9635,10 @@
         "amendmentClassifyMajor": "判定為主要變更",
         "amendmentClassifyReapply": "判定為重大變更（須重新申請）",
         "amendmentRevisionRequired": "要求修正案補正",
+        "amendmentVetApprove": "獸醫審查通過修正案",
+        "amendmentVetRevision": "獸醫師要求修正案補正",
+        "amendmentCommitteeApprove": "審查委員全體同意修正案",
+        "amendmentChairReturn": "召集人退回修正案補正",
         "amendmentApply": "套用修正案到計畫書",
         "amendmentEffective": "修正案生效",
         "amendmentImportBackfilled": "補建匯入修正案",

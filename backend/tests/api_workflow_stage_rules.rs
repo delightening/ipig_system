@@ -4,7 +4,7 @@
 //! - 已提交只能進行政預審，不得跳關。
 //! - 補件中的計畫未經重送直接改回審查，必填理由。
 //! - 沒有計劃負責人（SD）不得進入審查；送審後仍可由執行秘書補指派。
-//! - 變更申請的核准／否決不得繞過還沒決定的委員；無委員可決定時留下簽章與稽核。
+//! - 變更申請的核准／否決不得繞過還沒決定的委員；無委員可決定時由召集人簽署。
 //! - 動物不得直接改成死亡狀態、只能分配到已核准的計畫、分配後清掉預約。
 
 mod common;
@@ -15,7 +15,7 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use erp_backend::constants::{
-    ROLE_EXPERIMENT_STAFF, ROLE_IACUC_STAFF, ROLE_PI, ROLE_REVIEWER, ROLE_VET,
+    ROLE_EXPERIMENT_STAFF, ROLE_IACUC_CHAIR, ROLE_IACUC_STAFF, ROLE_PI, ROLE_REVIEWER, ROLE_VET,
 };
 use erp_backend::services::AuthService;
 
@@ -322,7 +322,7 @@ async fn amendment_cannot_be_decided_over_pending_reviewers() {
     .expect("assign reviewer");
     let url = format!("/api/v1/amendments/{id}/status");
 
-    for to in ["APPROVED", "REJECTED", "ADMIN_APPROVED"] {
+    for to in ["APPROVED", "REJECTED", "ADMIN_APPROVED", "PENDING_CHAIR"] {
         let res = app
             .auth_post(
                 &url,
@@ -333,29 +333,35 @@ async fn amendment_cannot_be_decided_over_pending_reviewers() {
         assert!(res.status().is_client_error(), "委員未決定前不得改為 {to}");
     }
 
-    // 委員離職後沒有人能再決定，須有出路，且要留下簽章與稽核
+    // 委員離職後沒有人能再決定，須有出路：填理由送召集人，由召集人簽署才算核准
     sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
         .bind(reviewer)
         .execute(&app.db_pool)
         .await
         .expect("deactivate reviewer");
     let res = app
-        .auth_post(&url, &json!({"to_status": "APPROVED"}), &staff)
+        .auth_post(&url, &json!({"to_status": "PENDING_CHAIR"}), &staff)
         .await;
-    assert!(res.status().is_client_error(), "未填理由不得直接核准");
-    let res = app
-        .auth_post(
-            &url,
-            &json!({"to_status": "APPROVED", "remark": "委員已離職"}),
-            &staff,
-        )
-        .await;
+    assert!(res.status().is_client_error(), "未填理由不得直接送召集人");
+    let body = json!({"to_status": "PENDING_CHAIR", "remark": "委員已離職"});
+    let res = app.auth_post(&url, &body, &staff).await;
     assert!(
         res.status().is_success(),
-        "無委員可決定時應可核准，實得 {}",
+        "無委員可決定時應可送召集人，實得 {}",
         res.status()
     );
+    let remark: Option<String> = sqlx::query_scalar(
+        "SELECT remark FROM amendment_status_history WHERE amendment_id = $1 AND to_status = 'PENDING_CHAIR'",
+    )
+    .bind(id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("理由必須留在歷程");
+    assert_eq!(remark.as_deref(), Some("委員已離職"));
 
+    let (chair_id, chair_email) = seed_user(&app, ROLE_IACUC_CHAIR).await;
+    let chair = login(&app, &chair_email).await;
+    chair_approve(&app, id, &chair).await;
     let (status, signer): (String, Uuid) = sqlx::query_as(
         "SELECT a.status::text, s.signer_id FROM amendments a \
          JOIN electronic_signatures s ON s.id = a.approved_signature_id WHERE a.id = $1",
@@ -364,15 +370,18 @@ async fn amendment_cannot_be_decided_over_pending_reviewers() {
     .fetch_one(&app.db_pool)
     .await
     .expect("核准必須連到簽章");
-    assert_eq!((status.as_str(), signer), ("APPROVED", staff_id));
-    let audits: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM user_activity_logs WHERE entity_id = $1 AND event_type = 'AMENDMENT_APPROVE'",
-    )
-    .bind(id)
-    .fetch_one(&app.db_pool)
-    .await
-    .expect("count audit");
-    assert_eq!(audits, 1, "直接核准必須寫入稽核");
+    assert_eq!((status.as_str(), signer), ("APPROVED", chair_id));
+}
+
+async fn chair_approve(app: &TestApp, id: Uuid, chair: &str) {
+    let url = format!("/api/v1/amendments/{id}/chair-decision");
+    let body = json!({"decision": "APPROVE", "password": PASSWORD});
+    let res = app.auth_post(&url, &body, chair).await;
+    assert!(
+        res.status().is_success(),
+        "召集人簽署失敗：{}",
+        res.status()
+    );
 }
 
 async fn seed_animal(app: &TestApp, status: &str, reserved_for: Option<Uuid>) -> Uuid {
@@ -748,6 +757,10 @@ async fn amendment_classes_and_numbers_follow_the_sop() {
     let (pi, _) = seed_user(&app, ROLE_PI).await;
     let (_, staff_email) = seed_user(&app, ROLE_IACUC_STAFF).await;
     let staff = login(&app, &staff_email).await;
+    let (_, vet_email) = seed_user(&app, ROLE_VET).await;
+    let vet = login(&app, &vet_email).await;
+    let (_, chair_email) = seed_user(&app, ROLE_IACUC_CHAIR).await;
+    let chair = login(&app, &chair_email).await;
     let (protocol_id, iacuc_no) = seed_protocol(&app, "APPROVED", pi, None).await;
 
     let mut ids = Vec::new();
@@ -786,6 +799,7 @@ async fn amendment_classes_and_numbers_follow_the_sop() {
     assert!(classify(ids[0], json!({"amendment_type": "MINOR"}))
         .await
         .is_success());
+    chair_approve(&app, ids[0], &chair).await;
     let (status, _, no, revision) = amendment_row(&app, ids[0]).await;
     assert_eq!((status.as_str(), revision), ("ADMIN_APPROVED", 0));
     assert_eq!(no, format!("{iacuc_no}-C01"), "次要變更不佔 R 編號");
@@ -793,15 +807,27 @@ async fn amendment_classes_and_numbers_follow_the_sop() {
     // 第一筆主要變更被否決，不佔號也不計次；接著三筆依序為 R01 到 R03
     for (index, to, expected) in [
         (1, "REJECTED", "C02"),
-        (2, "APPROVED", "R01"),
-        (3, "APPROVED", "R02"),
-        (4, "APPROVED", "R03"),
+        (2, "PENDING_CHAIR", "R01"),
+        (3, "PENDING_CHAIR", "R02"),
+        (4, "PENDING_CHAIR", "R03"),
     ] {
         let id = ids[index];
         let status = classify(id, json!({"amendment_type": "MAJOR"})).await;
         assert!(status.is_success(), "分類為主要變更失敗：{status}");
+        assert!(
+            change(id, "UNDER_REVIEW").await.is_client_error(),
+            "不得略過獸醫審查"
+        );
+        let url = format!("/api/v1/amendments/{id}/vet-review");
+        let res = app
+            .auth_post(&url, &json!({"decision": "APPROVE"}), &vet)
+            .await;
+        assert!(res.status().is_success(), "獸醫審查失敗：{}", res.status());
         assert!(change(id, "UNDER_REVIEW").await.is_success());
         assert!(change(id, to).await.is_success());
+        if to == "PENDING_CHAIR" {
+            chair_approve(&app, id, &chair).await;
+        }
         assert_eq!(
             amendment_row(&app, id).await.2,
             format!("{iacuc_no}-{expected}")

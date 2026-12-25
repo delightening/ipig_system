@@ -34,21 +34,25 @@ import type {
 
 /**
  * 合法狀態轉移表，鏡射後端 models/amendment.rs::can_transition_to。
- * 排除 EFFECTIVE（生效走 AmendmentsTab 的標記生效按鈕）、CLASSIFIED 與 ADMIN_APPROVED（走「分類」），
- * 後端 change_status 皆拒絕。核准／否決只在已無委員可決定時放行，由後端把關。
+ * 排除 EFFECTIVE（生效走 AmendmentsTab 的標記生效按鈕）、CLASSIFIED（走「分類」）、
+ * APPROVED 與 ADMIN_APPROVED（只能由召集人簽核）、RESUBMITTED（走「重新提交」），後端皆拒絕。
+ * 審查中送召集人或否決，只在已無委員可決定時放行，由後端把關。
  */
 const TRANSITIONS: Partial<Record<AmendmentStatus, AmendmentStatus[]>> = {
   DRAFT: ['SUBMITTED'],
   SUBMITTED: ['REJECTED'],
+  VET_REVIEW: ['REJECTED'],
   CLASSIFIED: ['UNDER_REVIEW', 'REJECTED'],
-  UNDER_REVIEW: ['REVISION_REQUIRED', 'APPROVED', 'REJECTED'],
-  REVISION_REQUIRED: ['RESUBMITTED', 'REJECTED'],
+  UNDER_REVIEW: ['REVISION_REQUIRED', 'PENDING_CHAIR', 'REJECTED'],
+  REVISION_REQUIRED: ['REJECTED'],
   RESUBMITTED: ['UNDER_REVIEW', 'REJECTED'],
 }
 
 interface AmendmentStatusDialogProps {
   amendmentId: string
   currentStatus: AmendmentStatus
+  /** 次要變更不送委員，補件後走「分類」 */
+  isMinor: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -60,6 +64,7 @@ interface AmendmentStatusDialogProps {
 export function AmendmentStatusDialog({
   amendmentId,
   currentStatus,
+  isMinor,
   open,
   onOpenChange,
 }: AmendmentStatusDialogProps) {
@@ -68,7 +73,9 @@ export function AmendmentStatusDialog({
   const [target, setTarget] = useState<AmendmentStatus | ''>('')
   const [remark, setRemark] = useState('')
 
-  const targets = TRANSITIONS[currentStatus] ?? []
+  const targets = (TRANSITIONS[currentStatus] ?? []).filter(
+    (status) => !(isMinor && status === 'UNDER_REVIEW'),
+  )
 
   const reset = () => {
     setTarget('')
@@ -93,7 +100,7 @@ export function AmendmentStatusDialog({
   })
 
   // 直接下結論需附理由（後端亦守衛）
-  const requiresRemark = target === 'REJECTED' || target === 'APPROVED'
+  const requiresRemark = target === 'REJECTED' || target === 'PENDING_CHAIR'
   const disabled = !target || mutation.isPending || (requiresRemark && !remark.trim())
 
   const handleConfirm = () => {

@@ -128,6 +128,41 @@ async fn fetch_amendment_signatures(app: &TestApp, id: Uuid) -> (Option<Uuid>, O
     )
 }
 
+/// 這筆變更最近一次的簽章；委員與執行秘書的同意不放在 approved_signature_id。
+async fn latest_signature(app: &TestApp, amendment_id: Uuid) -> Uuid {
+    sqlx::query_scalar(
+        "SELECT id FROM electronic_signatures \
+         WHERE entity_type = 'amendment' AND entity_id = $1 ORDER BY signed_at DESC LIMIT 1",
+    )
+    .bind(amendment_id.to_string())
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("latest signature")
+}
+
+/// 以管理員身分簽署審查同意書（權限由 handler 把關，見 api_amendment_signoff.rs）。
+async fn chair_approve(
+    app: &TestApp,
+    admin_id: Uuid,
+    amendment_id: Uuid,
+) -> erp_backend::models::Amendment {
+    let password = std::env::var("ADMIN_INITIAL_PASSWORD").expect("test admin password");
+    erp_backend::services::AmendmentService::chair_decide(
+        &app.db_pool,
+        &actor(admin_id),
+        amendment_id,
+        &erp_backend::models::AmendmentChairDecisionRequest {
+            decision: erp_backend::models::AmendmentChairDecision::Approve,
+            comment: None,
+            password: Some(password),
+            handwriting_svg: None,
+            stroke_data: None,
+        },
+    )
+    .await
+    .expect("chair approve")
+}
+
 async fn assign_reviewer(app: &TestApp, amendment_id: Uuid, reviewer_id: Uuid, assigned_by: Uuid) {
     sqlx::query(
         r#"
@@ -234,7 +269,7 @@ async fn amendment_write_scope(
 }
 
 // ============================================================
-// Test 1: classify(Minor) → ADMIN_APPROVED 含簽章 + update 防呆
+// Test 1: classify(Minor) → 待召集人簽核（執行秘書簽章）→ 召集人簽署 → update 防呆
 // ============================================================
 
 #[tokio::test]
@@ -245,7 +280,7 @@ async fn classify_minor_inserts_admin_signature_and_blocks_update() {
     let (protocol_id, admin_id) = seed_protocol(&app).await;
     let amendment_id = seed_amendment(&app, protocol_id, admin_id).await;
 
-    // classify Minor → 終態 ADMIN_APPROVED + 簽章
+    // classify Minor → 執行秘書核可簽章，等召集人簽核（AD-04-01 圖 5.2）
     let req = erp_backend::models::ClassifyAmendmentRequest {
         amendment_type: erp_backend::models::AmendmentType::Minor,
         remark: Some("test minor classification".to_string()),
@@ -261,17 +296,29 @@ async fn classify_minor_inserts_admin_signature_and_blocks_update() {
 
     assert_eq!(
         amendment.status,
-        erp_backend::models::AmendmentStatus::AdminApproved
+        erp_backend::models::AmendmentStatus::PendingChair
     );
     assert!(
-        amendment.approved_signature_id.is_some(),
-        "ADMIN_APPROVED 應同步寫入 approved_signature_id"
+        amendment.approved_signature_id.is_none(),
+        "召集人簽署前不算核准"
     );
+    assert_signature_row(
+        &app,
+        latest_signature(&app, amendment_id).await,
+        admin_id,
+        "APPROVE",
+        amendment_id,
+    )
+    .await;
 
-    // 驗證 electronic_signatures 真有此筆（含 entity_type/entity_id）
-    let sig_id = amendment
+    let approved = chair_approve(&app, admin_id, amendment_id).await;
+    assert_eq!(
+        approved.status,
+        erp_backend::models::AmendmentStatus::AdminApproved
+    );
+    let sig_id = approved
         .approved_signature_id
-        .expect("approved_signature_id missing");
+        .expect("召集人簽署後應寫入 approved_signature_id");
     assert_signature_row(&app, sig_id, admin_id, "APPROVE", amendment_id).await;
 
     // 模擬狀態守衛失效：直接 SQL 把 status 改回 DRAFT，但簽章 FK 仍在
@@ -308,14 +355,14 @@ async fn classify_minor_inserts_admin_signature_and_blocks_update() {
 }
 
 // ============================================================
-// Test 2: 全體 reviewer APPROVE → APPROVED + signature
+// Test 2: 全體 reviewer APPROVE → 待召集人簽核 + signature
 // ============================================================
 
 #[tokio::test]
 #[serial]
 async fn record_decision_unanimous_approve_inserts_signature() {
     let app = TestApp::spawn().await;
-    let (amendment_id, _admin_id, reviewers) = seed_amendment_under_review(&app, 2).await;
+    let (amendment_id, admin_id, reviewers) = seed_amendment_under_review(&app, 2).await;
     let (r1, r2) = (reviewers[0], reviewers[1]);
 
     // r1 APPROVE — 還未到終態（r2 未決）
@@ -335,7 +382,7 @@ async fn record_decision_unanimous_approve_inserts_signature() {
     let (sig_after_r1, _) = fetch_amendment_signatures(&app, amendment_id).await;
     assert!(sig_after_r1.is_none(), "r1 後尚未終態，不應有簽章");
 
-    // r2 APPROVE — tipping → APPROVED + 簽章 by r2
+    // r2 APPROVE — tipping → 待召集人簽核 + 審核結果簽章 by r2
     erp_backend::services::AmendmentService::record_decision(
         &app.db_pool,
         &actor(r2),
@@ -346,9 +393,22 @@ async fn record_decision_unanimous_approve_inserts_signature() {
     .expect("r2 record_decision");
 
     let (sig_after_r2, _) = fetch_amendment_signatures(&app, amendment_id).await;
-    let sig_id = sig_after_r2.expect("r2 後應有 approved_signature_id");
-    assert_signature_row(&app, sig_id, r2, "APPROVE", amendment_id).await;
+    assert!(sig_after_r2.is_none(), "召集人簽署前不算核准");
+    let committee_sig = latest_signature(&app, amendment_id).await;
+    assert_signature_row(&app, committee_sig, r2, "APPROVE", amendment_id).await;
+    assert_eq!(
+        amendment_audit_count(&app, amendment_id, "AMENDMENT_COMMITTEE_APPROVE").await,
+        1,
+        "委員全體同意必須留下稽核"
+    );
 
+    let approved = chair_approve(&app, admin_id, amendment_id).await;
+    assert_eq!(
+        approved.status,
+        erp_backend::models::AmendmentStatus::Approved
+    );
+    let sig_id = approved.approved_signature_id.expect("核准簽章");
+    assert_signature_row(&app, sig_id, admin_id, "APPROVE", amendment_id).await;
     // R71-4：終態核准補 audit chain。
     assert_eq!(
         amendment_audit_count(&app, amendment_id, "AMENDMENT_APPROVE").await,

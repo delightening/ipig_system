@@ -1,6 +1,6 @@
 //! CodeRabbit #31：`REVISION_REQUIRED` 的變更申請不該從所有人的待處理數量裡消失。
 //!
-//! `PENDING_AMENDMENT_STATUSES`（修復前唯一的一份清單）只有
+//! `PENDING_AMENDMENT_STATUSES`（當時唯一的一份清單）只有
 //! `SUBMITTED` / `RESUBMITTED` / `CLASSIFIED` / `UNDER_REVIEW`——這四個對 staff
 //! 是對的（`REVISION_REQUIRED` 時球在申請人身上，staff 不用做事，不該算進
 //! staff 的 triage badge），但同一份清單也被 `get_pending_count_for_user`
@@ -145,4 +145,24 @@ async fn both_pending_counts_include_under_review() {
         user_count, 1,
         "UNDER_REVIEW 申請人也在等結果，應算進申請人待處理數"
     );
+}
+
+/// 獸醫審查與召集人簽核都在等審查方動手，兩邊的待處理數都要算（AD-04-01 圖 5.2）。
+#[tokio::test]
+#[serial]
+async fn both_pending_counts_include_vet_review_and_chair_signoff() {
+    let app = TestApp::spawn().await;
+    for status in ["VET_REVIEW", "PENDING_CHAIR"] {
+        let before = AmendmentService::get_pending_count(&app.db_pool)
+            .await
+            .expect("get_pending_count before");
+        let (user_id, _amendment) = seed_amendment_for_user(&app.db_pool, status).await;
+        let after = AmendmentService::get_pending_count(&app.db_pool)
+            .await
+            .expect("get_pending_count after");
+        let user_count = AmendmentService::get_pending_count_for_user(&app.db_pool, user_id)
+            .await
+            .expect("get_pending_count_for_user");
+        assert_eq!((after - before, user_count), (1, 1), "{status}");
+    }
 }

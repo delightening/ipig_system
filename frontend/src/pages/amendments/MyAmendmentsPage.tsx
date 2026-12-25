@@ -40,10 +40,13 @@ export function MyAmendmentsPage() {
         { value: 'ALL', label: t('amendments.allStatus') },
         { value: 'DRAFT', label: t('amendments.status.DRAFT') },
         { value: 'SUBMITTED', label: t('amendments.status.SUBMITTED') },
+        { value: 'VET_REVIEW', label: t('amendments.status.VET_REVIEW') },
         { value: 'CLASSIFIED', label: t('amendments.status.CLASSIFIED') },
         { value: 'UNDER_REVIEW', label: t('amendments.status.UNDER_REVIEW') },
+        { value: 'PENDING_CHAIR', label: t('amendments.status.PENDING_CHAIR') },
         { value: 'REVISION_REQUIRED', label: t('amendments.status.REVISION_REQUIRED') },
         { value: 'APPROVED', label: t('amendments.status.APPROVED') },
+        { value: 'ADMIN_APPROVED', label: t('amendments.status.ADMIN_APPROVED') },
         { value: 'EFFECTIVE', label: t('amendments.status.EFFECTIVE') },
         { value: 'REJECTED', label: t('amendments.status.REJECTED') },
     ], [t])

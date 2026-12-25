@@ -25,7 +25,7 @@ use super::AmendmentService;
 // ============================================================
 
 /// electronic_signatures.entity_type for amendment 決定簽章
-const AMENDMENT_ENTITY_TYPE: &str = "amendment";
+pub(super) const AMENDMENT_ENTITY_TYPE: &str = "amendment";
 
 /// signature_method = 'internal' 表示非密碼/手寫驗證的系統觸發簽章
 /// （與 SignatureService::sign 的 'password' / 'handwriting' 區別）
@@ -46,9 +46,12 @@ const VALID_DECISIONS: [&str; 3] = [DECISION_APPROVE, DECISION_REJECT, DECISION_
 /// 回傳新建簽章的 UUID 以供回填到 amendments.{approved,rejected}_signature_id。
 ///
 /// 適用情境：
-/// - check_all_decisions 自動聚合審查委員決定 → 終態（APPROVED/REJECTED）時，
+/// - check_all_decisions 自動聚合審查委員決定（審核結果 AD-04-01-10）時，
 ///   由「最後一位 tipping reviewer」當簽章主體
-/// - classify(Minor) → ADMIN_APPROVED 時，由 admin 當簽章主體
+/// - classify(Minor) 執行秘書核可時，由分類者當簽章主體
+///
+/// 核准的 `approved_signature_id` 只放召集人的簽章（密碼驗證，見 `signoff.rs`）；
+/// 上面兩種同意的簽章以 entity_id 查得，簽章編號也寫在狀態歷程。
 ///
 /// 不適用：需要使用者主動提供密碼/手寫的簽章（用 SignatureService::sign_record）
 async fn insert_decision_signature_tx(
@@ -115,117 +118,95 @@ async fn insert_decision_signature_tx(
     Ok(sig_id)
 }
 
-/// C2 helper：終態決定的簽章相關參數封裝（CodeRabbit review #205：原 6 參數
-/// 違反 ≤5 上限，抽 struct 讓呼叫端意圖更明確）。
-pub(super) struct TerminalDecisionContext<'a> {
-    pub signer_id: Uuid,
-    pub is_approve: bool,
-    pub decision_summary: &'a str,
+/// C2 helper：否決的簽章與歷程參數（CodeRabbit review #205：原 6 參數違反 ≤5 上限）。
+struct RejectionContext<'a> {
+    signer_id: Uuid,
+    decision_summary: &'a str,
     /// 狀態歷程的說明；`None` 時使用「審查委員」決議的預設文字。
-    pub history_remark: Option<&'a str>,
+    history_remark: Option<&'a str>,
 }
 
-/// C2 helper：將終態（APPROVED 或 REJECTED）的決定流程收斂為單一函式，
-/// 由 [`check_all_decisions_tx`] 兩個分支共用，避免邏輯重複。
+/// C2 helper：否決（終態）的共用流程：建立簽章 → 更新狀態與簽章 FK → 歷程 → 稽核。
 ///
-/// 流程：建立 electronic_signatures → UPDATE amendments 的 status + 對應簽章 FK
-/// → record_status_change → 回傳新簽章 UUID。
-async fn apply_terminal_decision_tx(
+/// 核准不走這裡：只能由召集人簽署審查同意書產生，見 `signoff.rs`。
+async fn apply_rejection_tx(
     tx: &mut Transaction<'_, Postgres>,
     actor: &ActorContext,
-    amendment_id: Uuid,
-    ctx: TerminalDecisionContext<'_>,
-    current_status: AmendmentStatus,
-    amendment_no: &str,
-) -> Result<Uuid> {
-    let sig_id = insert_decision_signature_tx(
+    before: &Amendment,
+    ctx: RejectionContext<'_>,
+) -> Result<Amendment> {
+    let sig_id =
+        insert_decision_signature_tx(tx, before.id, ctx.signer_id, false, ctx.decision_summary)
+            .await?;
+    sqlx::query("UPDATE amendments SET rejected_signature_id = $2 WHERE id = $1")
+        .bind(before.id)
+        .bind(sig_id)
+        .execute(&mut **tx)
+        .await?;
+    let reason = ctx.history_remark.unwrap_or("審查委員否決");
+    transition_tx(
         tx,
-        amendment_id,
-        ctx.signer_id,
-        ctx.is_approve,
-        ctx.decision_summary,
+        actor,
+        before,
+        Transition {
+            to: AmendmentStatus::Rejected,
+            event_type: "AMENDMENT_REJECT",
+            remark: Some(format!("{reason}（簽章 {sig_id}）")),
+            data_diff: None,
+        },
     )
-    .await?;
+    .await
+}
 
-    // 用 conditional column 寫入避免兩條幾乎一樣的 SQL（COALESCE 對 UUID 型別 OK）
-    let mut amendment_no = amendment_no.to_string();
-    let (new_status, mut history_remark) = if ctx.is_approve {
-        sqlx::query!(
-            r#"UPDATE amendments
-               SET status = 'APPROVED', approved_signature_id = $2, updated_at = NOW()
-               WHERE id = $1"#,
-            amendment_id,
-            sig_id
-        )
+/// 一次狀態轉移要寫下的內容。
+pub(super) struct Transition {
+    pub to: AmendmentStatus,
+    pub event_type: &'static str,
+    /// 狀態歷程的說明，申請人看得到。
+    pub remark: Option<String>,
+    pub data_diff: Option<DataDiff>,
+}
+
+/// 更新狀態並在同一交易內寫歷程與稽核，回傳更新後的整列。呼叫端須已鎖列並驗過轉移。
+pub(super) async fn transition_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    before: &Amendment,
+    transition: Transition,
+) -> Result<Amendment> {
+    let changed_by = actor.require_user()?.id;
+    sqlx::query("UPDATE amendments SET status = $2, updated_at = NOW() WHERE id = $1")
+        .bind(before.id)
+        .bind(transition.to)
         .execute(&mut **tx)
         .await?;
-        (
-            AmendmentStatus::Approved,
-            format!("全體審查委員核准（簽章 {sig_id}）"),
-        )
-    } else {
-        sqlx::query!(
-            r#"UPDATE amendments
-               SET status = 'REJECTED', rejected_signature_id = $2, updated_at = NOW()
-               WHERE id = $1"#,
-            amendment_id,
-            sig_id
-        )
-        .execute(&mut **tx)
-        .await?;
-        (
-            AmendmentStatus::Rejected,
-            format!("審查委員否決（簽章 {sig_id}）"),
-        )
-    };
-
-    if let Some(reason) = ctx.history_remark {
-        history_remark = format!("{reason}（簽章 {sig_id}）");
-    }
-
-    // 主要變更核准後換發 R 編號（AD-04-01 §6.2.4），原申請流水號留在歷程
-    if ctx.is_approve {
-        if let Some(new_no) = AmendmentService::assign_revision_no(tx, amendment_id).await? {
-            history_remark = format!("{history_remark}；編號 {amendment_no} 改為 {new_no}");
-            amendment_no = new_no;
-        }
-    }
-
+    let after = select_amendment_for_update_tx(tx, before.id).await?;
     AmendmentService::record_status_change(
         &mut **tx,
-        amendment_id,
-        Some(current_status),
-        new_status,
-        ctx.signer_id,
-        Some(history_remark),
+        before.id,
+        Some(before.status),
+        transition.to,
+        changed_by,
+        transition.remark,
     )
     .await?;
-
-    // R71-4：終態核准/否決補寫 user_activity_logs / HMAC chain（原僅寫簽章表 + history，
-    // 在 user audit 軸上隱形；對比 mark_effective 已有 audit）。display 用 amendment_no
-    // 與 classify / REVISION 一致（gemini #729）。
     AuditService::log_activity_tx(
         tx,
         actor,
         ActivityLogEntry {
             event_category: "AUP",
-            event_type: if ctx.is_approve {
-                "AMENDMENT_APPROVE"
-            } else {
-                "AMENDMENT_REJECT"
-            },
+            event_type: transition.event_type,
             entity: Some(AuditEntity::new(
                 AMENDMENT_ENTITY_TYPE,
-                amendment_id,
-                &amendment_no,
+                before.id,
+                &after.amendment_no,
             )),
-            data_diff: None,
+            data_diff: transition.data_diff,
             request_context: None,
         },
     )
     .await?;
-
-    Ok(sig_id)
+    Ok(after)
 }
 
 impl AmendmentService {
@@ -275,7 +256,9 @@ impl AmendmentService {
         // 只有草稿或需修訂狀態可以提交
         let (new_status, is_resubmit) = match current.status {
             AmendmentStatus::Draft => (AmendmentStatus::Submitted, false),
-            AmendmentStatus::RevisionRequired => (AmendmentStatus::Resubmitted, true),
+            AmendmentStatus::RevisionRequired => {
+                (resubmit_target_tx(&mut tx, current.id).await?, true)
+            }
             _ => {
                 return Err(AppError::BadRequest(
                     "Only draft or revision required amendments can be submitted".into(),
@@ -318,7 +301,9 @@ impl AmendmentService {
         Self::create_version_snapshot_conn(&mut tx, id, submitted_by).await?;
 
         // 記錄狀態歷程
-        let remark = if is_resubmit {
+        let remark = if new_status == AmendmentStatus::VetReview {
+            "變更申請已重送，回到獸醫審查"
+        } else if is_resubmit {
             "變更申請已重送"
         } else {
             "變更申請已提交"
@@ -340,12 +325,10 @@ impl AmendmentService {
 
     /// 分類變更申請（由 IACUC_STAFF 執行）
     ///
-    /// C2 (GLP)：Minor → ADMIN_APPROVED 終態於同 tx 內建立 admin 簽章 + 回填 FK。
-    /// Major → CLASSIFIED 後 reviewer 指派也在同 tx 內，避免 reviewer 寫入失敗時
-    /// amendment 已成 CLASSIFIED 但無 reviewer 的不一致狀態（Gemini review #205, High）。
-    ///
-    /// R27-7：原本 ~110 行（>50 規範）；現抽 minor / major 兩個 helper，
-    /// `classify` 主函式僅做驗證 + tx 邊界 + 分流。
+    /// 依 AD-04-01 圖 5.2：
+    /// - 次要變更：執行秘書核可（同交易留下簽章）→ 待召集人簽核
+    /// - 主要變更：→ 獸醫審查，獸醫師通過後才指派審查委員（見 `signoff.rs`）
+    /// - 重大變更：結束本申請，須重新申請新計畫
     pub async fn classify(
         pool: &PgPool,
         actor: &ActorContext,
@@ -374,27 +357,30 @@ impl AmendmentService {
 
         let amendment = match req.amendment_type {
             AmendmentType::Minor => {
-                Self::classify_minor_with_signature_tx(
-                    &mut tx,
-                    actor,
-                    id,
-                    req,
-                    classified_by,
-                    &current,
-                )
-                .await?
+                let summary = format!("secretary_approved|type=MINOR|classifier={classified_by}");
+                let sig_id =
+                    insert_decision_signature_tx(&mut tx, id, classified_by, true, &summary)
+                        .await?;
+                let transition = Transition {
+                    to: AmendmentStatus::PendingChair,
+                    event_type: "AMENDMENT_CLASSIFY_MINOR",
+                    remark: Some(format!(
+                        "{}（執行秘書核可簽章 {sig_id}）",
+                        req.remark.as_deref().unwrap_or("")
+                    )),
+                    data_diff: None,
+                };
+                Self::classify_into_tx(&mut tx, actor, &current, req, transition).await?
             }
             AmendmentType::Major => {
                 Self::ensure_major_quota(&mut tx, current.protocol_id, id).await?;
-                Self::classify_major_with_reviewers_tx(
-                    &mut tx,
-                    actor,
-                    id,
-                    req,
-                    classified_by,
-                    &current,
-                )
-                .await?
+                let transition = Transition {
+                    to: AmendmentStatus::VetReview,
+                    event_type: "AMENDMENT_CLASSIFY_MAJOR",
+                    remark: req.remark.clone(),
+                    data_diff: None,
+                };
+                Self::classify_into_tx(&mut tx, actor, &current, req, transition).await?
             }
             AmendmentType::Reapply => {
                 Self::classify_reapply_tx(&mut tx, actor, req, classified_by, &current).await?
@@ -406,156 +392,25 @@ impl AmendmentService {
         Ok(amendment)
     }
 
-    /// R27-7 helper：Minor 分類路徑 — 終態 ADMIN_APPROVED + classifier 簽章 + history。
-    async fn classify_minor_with_signature_tx(
+    /// 寫入分類結果並轉到下一關。
+    async fn classify_into_tx(
         tx: &mut Transaction<'_, Postgres>,
         actor: &ActorContext,
-        id: Uuid,
-        req: &ClassifyAmendmentRequest,
-        classified_by: Uuid,
         current: &Amendment,
-    ) -> Result<Amendment> {
-        let summary = format!("admin_approved|type=MINOR|classifier={classified_by}");
-        let sig_id = insert_decision_signature_tx(tx, id, classified_by, true, &summary).await?;
-
-        let amendment = sqlx::query_as!(
-            Amendment,
-            r#"
-            UPDATE amendments
-            SET
-                amendment_type = 'MINOR'::amendment_type,
-                status = 'ADMIN_APPROVED'::amendment_status,
-                classified_by = $2,
-                classified_at = NOW(),
-                classification_remark = $3,
-                approved_signature_id = $4,
-                updated_at = NOW()
-            WHERE id = $1
-            RETURNING
-                id, protocol_id, amendment_no, revision_number,
-                amendment_type as "amendment_type: AmendmentType",
-                status as "status: AmendmentStatus",
-                title, description, change_items,
-                changes_content, submitted_by, submitted_at,
-                classified_by, classified_at, classification_remark,
-                created_by, created_at, updated_at,
-                approved_signature_id, rejected_signature_id,
-                effective_from, version, is_historical
-            "#,
-            id,
-            classified_by,
-            req.remark,
-            sig_id,
-        )
-        .fetch_one(&mut **tx)
-        .await?;
-
-        let history_remark = Some(format!(
-            "{}（行政核准簽章 {sig_id}）",
-            req.remark.as_deref().unwrap_or("")
-        ));
-        Self::record_status_change(
-            &mut **tx,
-            id,
-            Some(current.status),
-            AmendmentStatus::AdminApproved,
-            classified_by,
-            history_remark,
-        )
-        .await?;
-
-        // R71-4：Minor 分類即終態（ADMIN_APPROVED + 行政核准簽章），補 audit chain。
-        AuditService::log_activity_tx(
-            tx,
-            actor,
-            ActivityLogEntry {
-                event_category: "AUP",
-                event_type: "AMENDMENT_CLASSIFY_MINOR",
-                entity: Some(AuditEntity::new(
-                    AMENDMENT_ENTITY_TYPE,
-                    id,
-                    &amendment.amendment_no,
-                )),
-                data_diff: None,
-                request_context: None,
-            },
-        )
-        .await?;
-
-        Ok(amendment)
-    }
-
-    /// R27-7 helper：Major 分類路徑 — CLASSIFIED + reviewer 指派 + history。
-    /// Gemini #205 High：reviewer 指派與 status UPDATE 同 tx，避免孤兒狀態。
-    async fn classify_major_with_reviewers_tx(
-        tx: &mut Transaction<'_, Postgres>,
-        actor: &ActorContext,
-        id: Uuid,
         req: &ClassifyAmendmentRequest,
-        classified_by: Uuid,
-        current: &Amendment,
+        transition: Transition,
     ) -> Result<Amendment> {
-        let amendment = sqlx::query_as!(
-            Amendment,
-            r#"
-            UPDATE amendments
-            SET
-                amendment_type = 'MAJOR'::amendment_type,
-                status = 'CLASSIFIED'::amendment_status,
-                classified_by = $2,
-                classified_at = NOW(),
-                classification_remark = $3,
-                updated_at = NOW()
-            WHERE id = $1
-            RETURNING
-                id, protocol_id, amendment_no, revision_number,
-                amendment_type as "amendment_type: AmendmentType",
-                status as "status: AmendmentStatus",
-                title, description, change_items,
-                changes_content, submitted_by, submitted_at,
-                classified_by, classified_at, classification_remark,
-                created_by, created_at, updated_at,
-                approved_signature_id, rejected_signature_id,
-                effective_from, version, is_historical
-            "#,
-            id,
-            classified_by,
-            req.remark,
+        sqlx::query(
+            "UPDATE amendments SET amendment_type = $2, classified_by = $3, \
+             classified_at = NOW(), classification_remark = $4 WHERE id = $1",
         )
-        .fetch_one(&mut **tx)
+        .bind(current.id)
+        .bind(req.amendment_type)
+        .bind(actor.require_user()?.id)
+        .bind(&req.remark)
+        .execute(&mut **tx)
         .await?;
-
-        Self::record_status_change(
-            &mut **tx,
-            id,
-            Some(current.status),
-            AmendmentStatus::Classified,
-            classified_by,
-            req.remark.clone(),
-        )
-        .await?;
-
-        Self::assign_reviewers_from_protocol_tx(tx, id, current.protocol_id, classified_by).await?;
-
-        // R71-4：Major 分類（CLASSIFIED + 指派審查委員）補 audit chain。
-        AuditService::log_activity_tx(
-            tx,
-            actor,
-            ActivityLogEntry {
-                event_category: "AUP",
-                event_type: "AMENDMENT_CLASSIFY_MAJOR",
-                entity: Some(AuditEntity::new(
-                    AMENDMENT_ENTITY_TYPE,
-                    id,
-                    &amendment.amendment_no,
-                )),
-                data_diff: None,
-                request_context: None,
-            },
-        )
-        .await?;
-
-        Ok(amendment)
+        transition_tx(tx, actor, current, transition).await
     }
 
     /// 重大變更：不得以變更程序進行，本申請以否決結束，申請人須另提新計畫
@@ -598,25 +453,21 @@ impl AmendmentService {
             },
         )
         .await?;
-        apply_terminal_decision_tx(
+        apply_rejection_tx(
             tx,
             actor,
-            current.id,
-            TerminalDecisionContext {
+            current,
+            RejectionContext {
                 signer_id: classified_by,
-                is_approve: false,
                 decision_summary: &format!("type=REAPPLY|classifier={classified_by}"),
                 history_remark: Some(&format!("屬重大變更，須重新申請新計畫：{reason}")),
             },
-            current.status,
-            &current.amendment_no,
         )
-        .await?;
-        select_amendment_for_update_tx(tx, current.id).await
+        .await
     }
 
-    /// 從原計畫複製審查委員（tx 版，由 classify 使用以保證原子性）
-    async fn assign_reviewers_from_protocol_tx(
+    /// 從原計畫複製審查委員（獸醫審查通過時使用，與狀態變更同一交易）
+    pub(super) async fn assign_reviewers_from_protocol_tx(
         tx: &mut Transaction<'_, Postgres>,
         amendment_id: Uuid,
         protocol_id: Uuid,
@@ -756,6 +607,13 @@ impl AmendmentService {
                 "Amendment 已進入終態，不可再記錄審查決定".into(),
             ));
         }
+        // 獸醫審查通過前、補件中，以及送召集人之後，都不可投票或改票
+        if current_status != AmendmentStatus::UnderReview {
+            return Err(AppError::BusinessRule(format!(
+                "變更申請目前是「{}」，只有「審查中」可以記錄審查決定",
+                current_status.display_name()
+            )));
+        }
 
         let assignment = sqlx::query_as!(
             AmendmentReviewAssignment,
@@ -799,9 +657,8 @@ impl AmendmentService {
 
     /// 檢查所有審查委員是否都已完成決定，並自動更新狀態（tx 版）
     ///
-    /// C2 (GLP)：終態（APPROVED/REJECTED）由 [`apply_terminal_decision_tx`] 統一
-    /// 處理 — 同 tx 內建立 electronic_signatures 並回填 amendments.{approved,
-    /// rejected}_signature_id（21 CFR §11.50/§11.70 非否認性）。
+    /// 全體同意 → 留下審核結果簽章，轉「待召集人簽核」；任一否決 → REJECTED
+    /// （[`apply_rejection_tx`]，21 CFR §11.50/§11.70 非否認性）。
     /// REVISION_REQUIRED 不簽章（非終態）。
     ///
     /// CodeRabbit review #205：原本 111 行（超過 ≤50 規範）+ APPROVED/REJECTED
@@ -882,33 +739,33 @@ impl AmendmentService {
             )
             .await?;
         } else if stats.rejected > 0 {
-            apply_terminal_decision_tx(
+            let before = select_amendment_for_update_tx(tx, amendment_id).await?;
+            apply_rejection_tx(
                 tx,
                 actor,
-                amendment_id,
-                TerminalDecisionContext {
+                &before,
+                RejectionContext {
                     signer_id: tipping_reviewer_id,
-                    is_approve: false,
                     decision_summary: &summary,
                     history_remark: None,
                 },
-                current_status,
-                amendment_no,
             )
             .await?;
         } else if stats.approved == stats.total {
-            apply_terminal_decision_tx(
+            let before = select_amendment_for_update_tx(tx, amendment_id).await?;
+            let sig_id =
+                insert_decision_signature_tx(tx, amendment_id, tipping_reviewer_id, true, &summary)
+                    .await?;
+            transition_tx(
                 tx,
                 actor,
-                amendment_id,
-                TerminalDecisionContext {
-                    signer_id: tipping_reviewer_id,
-                    is_approve: true,
-                    decision_summary: &summary,
-                    history_remark: None,
+                &before,
+                Transition {
+                    to: AmendmentStatus::PendingChair,
+                    event_type: "AMENDMENT_COMMITTEE_APPROVE",
+                    remark: Some(format!("全體審查委員核准，待召集人簽核（簽章 {sig_id}）")),
+                    data_diff: None,
                 },
-                current_status,
-                amendment_no,
             )
             .await?;
         }
@@ -918,9 +775,9 @@ impl AmendmentService {
 
     /// 變更狀態
     ///
-    /// 核准／否決不得繞過審查委員：`UNDER_REVIEW` 的結論由 [`Self::record_decision`] 在委員
-    /// 全部決定後自動產生。這裡只在「已沒有委員可決定」（例如匯入的計畫沒有委員、或委員
-    /// 已停用）時放行，並與委員決議一樣留下簽章與稽核。
+    /// 送召集人簽核／否決不得繞過審查委員：`UNDER_REVIEW` 的結論由 [`Self::record_decision`]
+    /// 在委員全部決定後自動產生。這裡只在「已沒有委員可決定」（例如匯入的計畫沒有委員、
+    /// 或委員已停用）時放行，且必須填寫理由。核准只能由召集人簽署（`signoff.rs`）。
     pub async fn change_status(
         pool: &PgPool,
         actor: &ActorContext,
@@ -937,10 +794,12 @@ impl AmendmentService {
             ));
         }
 
-        // 行政核准只能由「分類為次要變更」產生，那條路徑會同時留下行政核准簽章。
-        if req.to_status == AmendmentStatus::AdminApproved {
+        if matches!(
+            req.to_status,
+            AmendmentStatus::Approved | AmendmentStatus::AdminApproved
+        ) {
             return Err(AppError::BusinessRule(
-                "行政核准請使用「分類」並選擇次要變更".into(),
+                "核准須由召集人簽署審查同意書，不能直接變更狀態".into(),
             ));
         }
 
@@ -955,16 +814,11 @@ impl AmendmentService {
         // 繞過 GLP change-control 審查流程。改為 tx 內 FOR UPDATE 取現態 + 驗證合法轉移。
         let mut tx = pool.begin().await?;
 
-        let (current_status, is_historical) = sqlx::query_as::<_, (AmendmentStatus, bool)>(
-            "SELECT status, is_historical FROM amendments WHERE id = $1 FOR UPDATE",
-        )
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::NotFound("變更申請不存在".into()))?;
+        let before = select_amendment_for_update_tx(&mut tx, id).await?;
+        let current_status = before.status;
 
         // 互斥守衛：補登歷史變更不可走 live 狀態變更（DRAFT→SUBMITTED 等）
-        if is_historical {
+        if before.is_historical {
             return Err(AppError::BusinessRule(
                 "補登歷史變更不可走 live 審查流程".into(),
             ));
@@ -978,89 +832,56 @@ impl AmendmentService {
             )));
         }
 
+        // 次要變更不送委員；補件後須重新分類，再送召集人簽核
+        if req.to_status == AmendmentStatus::UnderReview
+            && before.amendment_type == AmendmentType::Minor
+        {
+            return Err(AppError::BusinessRule(
+                "次要變更不需委員審查，請使用「分類」送召集人簽核".into(),
+            ));
+        }
+
         if matches!(
             req.to_status,
-            AmendmentStatus::Approved | AmendmentStatus::Rejected
+            AmendmentStatus::PendingChair | AmendmentStatus::Rejected
         ) {
-            let is_approve = req.to_status == AmendmentStatus::Approved;
+            let to_chair = req.to_status == AmendmentStatus::PendingChair;
             let remark = req.remark.as_deref().unwrap_or("").trim();
             if remark.is_empty() {
                 return Err(AppError::Validation(
-                    "直接核准或否決變更申請必須填寫理由".into(),
+                    "直接送召集人簽核或否決變更申請，必須填寫理由".into(),
                 ));
             }
             if current_status == AmendmentStatus::UnderReview {
-                ensure_reviewers_cannot_decide_tx(&mut tx, id, is_approve).await?;
+                ensure_reviewers_cannot_decide_tx(&mut tx, id, to_chair).await?;
             }
-            let before = select_amendment_for_update_tx(&mut tx, id).await?;
-            let summary = format!("direct|by={changed_by}|reason={remark}");
-            apply_terminal_decision_tx(
-                &mut tx,
-                actor,
-                id,
-                TerminalDecisionContext {
-                    signer_id: changed_by,
-                    is_approve,
-                    decision_summary: &summary,
-                    history_remark: Some(remark),
-                },
-                current_status,
-                &before.amendment_no,
-            )
-            .await?;
-            let after = select_amendment_for_update_tx(&mut tx, id).await?;
-            tx.commit().await?;
-            return Ok(after);
+            if !to_chair {
+                let summary = format!("direct|by={changed_by}|reason={remark}");
+                let after = apply_rejection_tx(
+                    &mut tx,
+                    actor,
+                    &before,
+                    RejectionContext {
+                        signer_id: changed_by,
+                        decision_summary: &summary,
+                        history_remark: Some(remark),
+                    },
+                )
+                .await?;
+                tx.commit().await?;
+                return Ok(after);
+            }
         }
 
-        let amendment = sqlx::query_as!(
-            Amendment,
-            r#"
-            UPDATE amendments
-            SET status = ($2::TEXT)::amendment_status, updated_at = NOW()
-            WHERE id = $1
-            RETURNING
-                id, protocol_id, amendment_no, revision_number,
-                amendment_type as "amendment_type: AmendmentType",
-                status as "status: AmendmentStatus",
-                title, description, change_items,
-                changes_content, submitted_by, submitted_at,
-                classified_by, classified_at, classification_remark,
-                created_by, created_at, updated_at,
-                approved_signature_id, rejected_signature_id,
-                effective_from, version, is_historical
-            "#,
-            id,
-            req.to_status.as_str(),
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-
-        // R71-5：history 寫入移入同一 tx —— 原本在 tx.commit() 之後才用 pool 寫，
-        // 留下「狀態已變、歷程遺失」窗口（commit 後 record_status_change 失敗 → 無 history）。
-        Self::record_status_change(
-            &mut *tx,
-            id,
-            Some(current_status),
-            req.to_status,
-            changed_by,
-            req.remark.clone(),
-        )
-        .await?;
-
-        AuditService::log_activity_tx(
+        let amendment = transition_tx(
             &mut tx,
             actor,
-            ActivityLogEntry {
-                event_category: "AUP",
+            &before,
+            Transition {
+                to: req.to_status,
                 event_type: "AMENDMENT_STATUS_CHANGE",
-                entity: Some(AuditEntity::new(
-                    AMENDMENT_ENTITY_TYPE,
-                    id,
-                    &amendment.amendment_no,
-                )),
+                remark: req.remark.clone(),
                 data_diff: None,
-                request_context: None,
             },
         )
         .await?;
@@ -1149,7 +970,7 @@ pub(super) fn ensure_amendment_scope(
     Ok(())
 }
 
-/// 只要還有在職委員未決定，就不得由行政直接下結論；已有委員否決或要求修訂時也不得直接核准。
+/// 只要還有在職委員未決定，就不得由行政直接下結論；已有委員否決或要求修訂時也不得直接送召集人。
 async fn ensure_reviewers_cannot_decide_tx(
     tx: &mut Transaction<'_, Postgres>,
     amendment_id: Uuid,
@@ -1170,15 +991,36 @@ async fn ensure_reviewers_cannot_decide_tx(
     .await?;
     if undecided > 0 {
         return Err(AppError::BusinessRule(format!(
-            "還有 {undecided} 位審查委員未決定；委員全部決定後系統會自動核准或否決"
+            "還有 {undecided} 位審查委員未決定；委員全部決定後系統會自動送召集人簽核或否決"
         )));
     }
     if is_approve && objected > 0 {
         return Err(AppError::BusinessRule(
-            "已有審查委員否決或要求修訂，不可直接核准".into(),
+            "已有審查委員否決或要求修訂，不可直接送召集人簽核".into(),
         ));
     }
     Ok(())
+}
+
+/// 補件重送回到要求補件的那一關（使用者 2026-12-24 對計畫的裁定，變更申請比照）：
+/// 獸醫要求的直接回獸醫審查；委員或召集人要求的由執行秘書先確認。
+async fn resubmit_target_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    amendment_id: Uuid,
+) -> Result<AmendmentStatus> {
+    let returned_from: Option<AmendmentStatus> = sqlx::query_scalar(
+        "SELECT from_status FROM amendment_status_history \
+         WHERE amendment_id = $1 AND to_status = 'REVISION_REQUIRED' \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(amendment_id)
+    .fetch_optional(&mut **tx)
+    .await?
+    .flatten();
+    Ok(match returned_from {
+        Some(AmendmentStatus::VetReview) => AmendmentStatus::VetReview,
+        _ => AmendmentStatus::Resubmitted,
+    })
 }
 
 /// SELECT FOR UPDATE 鎖 row：避免並行 change_status / mark_effective 互踩。
