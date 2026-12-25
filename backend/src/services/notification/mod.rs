@@ -7,6 +7,7 @@ mod animal;
 mod crud;
 mod dispatch;
 pub(crate) mod dispatcher;
+mod due_reminders;
 mod equipment;
 mod erp;
 mod euthanasia;

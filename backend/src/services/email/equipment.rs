@@ -37,7 +37,7 @@ impl EmailService {
         </div>
         <div class="content">
             <p>親愛的 <strong>{display_name_html}</strong>，您好！</p>
-            <p>以下 <strong>{overdue_count}</strong> 項設備的校正/確效/查核已逾期，請儘速安排處理。</p>
+            <p>以下 <strong>{overdue_count}</strong> 項設備的校正/確效/查核已逾期或從未執行，請儘速安排處理。</p>
             {overdue_items_html}
         </div>
         <div class="footer">
@@ -49,7 +49,7 @@ impl EmailService {
         );
 
         let plain_body = format!(
-            "設備校正/確效逾期提醒\n\n共 {} 項設備逾期，請登入系統處理。",
+            "設備校正/確效逾期提醒\n\n共 {} 項設備逾期或從未執行，請登入系統處理。",
             overdue_count
         );
 

@@ -7,10 +7,21 @@ use crate::{
     middleware::ActorContext,
     models::{CreateNotificationRequest, NotificationType},
     services::{EmailService, RenderedEmail},
+    utils::html_escape::html_escape_minimal,
 };
 
 use super::dispatch::StaffEmail;
+use super::due_reminders::bullet_list;
 use super::{EventContext, NotificationPayload, NotificationService};
+
+fn calibration_type_label(code: &str) -> &str {
+    match code {
+        "calibration" => "校正",
+        "validation" => "確效",
+        "inspection" => "查核",
+        other => other,
+    }
+}
 
 impl NotificationService {
     /// 設備通知 email 分派共用 helper（DRY）：統一 actor / source / 收件人 / 錯誤記錄，
@@ -41,12 +52,16 @@ impl NotificationService {
         }
     }
 
-    /// 發送設備校正/確效逾期通知（排程用）
+    /// 發送設備校正/確效逾期通知（排程用）。
+    ///
+    /// 逾期＝最近一次紀錄的下次到期日已過，或設備設了週期卻從來沒有該類型的紀錄
+    /// （否則漏掉第一次校正的新設備永遠不會有人收到提醒）。沒設週期的設備視為不需校正。
     pub async fn send_equipment_overdue_notifications(&self) -> Result<i32, AppError> {
-        let overdue: Vec<(String, String, String, String)> = sqlx::query_as(
+        // (名稱, 序號, 類型, 到期日)；到期日 None ＝ 從未執行。
+        let overdue: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
             r#"
-            SELECT DISTINCT e.name, COALESCE(e.serial_number, '-'),
-                   ec.calibration_type::text, ec.next_due_at::text
+            SELECT e.name, COALESCE(e.serial_number, '-'),
+                   ec.calibration_type::text, ec.next_due_at::text AS due
             FROM equipment_calibrations ec
             INNER JOIN equipment e ON ec.equipment_id = e.id
             WHERE ec.next_due_at < CURRENT_DATE
@@ -58,6 +73,28 @@ impl NotificationService {
                   ORDER BY ec2.calibrated_at DESC
                   LIMIT 1
               )
+            UNION ALL
+            SELECT e.name, COALESCE(e.serial_number, '-'), req.calibration_type::text, NULL
+            FROM equipment e
+            CROSS JOIN LATERAL (
+                -- 設了校正週期但沒選類型的設備，以「校正」計。
+                SELECT COALESCE(e.calibration_type, 'calibration') AS calibration_type
+                WHERE e.calibration_cycle IS NOT NULL
+                UNION
+                SELECT 'inspection'::calibration_type
+                WHERE e.inspection_cycle IS NOT NULL
+            ) req
+            WHERE e.status = 'active'
+              AND NOT EXISTS (
+                  SELECT 1 FROM equipment_calibrations ec
+                  WHERE ec.equipment_id = e.id
+                    AND (ec.calibration_type = req.calibration_type
+                         -- 沒選類型時，校正或確效任一種紀錄都算做過。
+                         OR (e.calibration_type IS NULL
+                             AND req.calibration_type = 'calibration'
+                             AND ec.calibration_type = 'validation'))
+              )
+            ORDER BY due NULLS FIRST, 1
             "#,
         )
         .fetch_all(&self.db)
@@ -69,15 +106,28 @@ impl NotificationService {
 
         let recipients = self.get_recipients_by_event("equipment_overdue").await?;
 
+        let lines: Vec<String> = overdue
+            .iter()
+            .map(|(name, sn, cal_type, due)| {
+                let type_label = calibration_type_label(cal_type);
+                match due {
+                    Some(due) => format!("{name}（{sn}）{type_label}，到期日 {due}"),
+                    None => format!("{name}（{sn}）{type_label}，從未執行"),
+                }
+            })
+            .collect();
         let overdue_html = format!(
             "<ul>{}</ul>",
-            overdue
+            lines
                 .iter()
-                .map(|(name, sn, cal_type, due)| {
-                    format!("<li>{} ({}) - {} 到期：{}</li>", name, sn, cal_type, due)
-                })
+                .map(|l| format!("<li>{}</li>", html_escape_minimal(l)))
                 .collect::<Vec<_>>()
                 .join("\n")
+        );
+        let content = format!(
+            "共 {} 項設備校正/確效/查核已逾期或從未執行：\n{}",
+            overdue.len(),
+            bullet_list(&lines)
         );
 
         let mut count = 0;
@@ -89,7 +139,7 @@ impl NotificationService {
                         user_id: *user_id,
                         notification_type: NotificationType::SystemAlert,
                         title,
-                        content: Some(format!("共 {} 項設備校正/確效已逾期", overdue.len())),
+                        content: Some(content.clone()),
                         related_entity_type: Some("equipment".to_string()),
                         related_entity_id: None,
                     })
