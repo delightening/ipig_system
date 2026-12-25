@@ -79,6 +79,28 @@ docker compose exec db pg_restore -U postgres --exit-on-error --no-owner -d ipig
 docker compose exec db rm /tmp/dump
 ```
 
+## 上傳附件
+
+`pg_backup.sh` 備份完資料庫後，會接著執行 `uploads_backup.sh` 備份附件。附件備份失敗時，整次備份視為失敗，會觸發備份逾時告警。
+
+- 每個檔案只存一次、逐檔加密，存放在 `/backups/uploads/objects/`。第一次會處理全部附件，之後只處理新檔。
+- 每次另存一份當天的完整清單在 `/backups/uploads/manifests/`。
+- 有設定 `BACKUP_RCLONE_REMOTES` 時，一併上傳到 `<remote>/uploads/`。
+- 本機會多用約一份附件總量的磁碟空間。
+
+### 還原附件
+
+在已匯入 GPG 私鑰的主機上執行（Windows 使用 Git Bash）：
+
+```bash
+docker cp ipig-db-backup:/backups/uploads ./uploads-backup
+bash scripts/backup/uploads_restore.sh ./uploads-backup/manifests/uploads_YYYYMMDD_HHMMSS.txt.gpg ./uploads-restored
+```
+
+- 只會還原到新的空目錄，並逐檔核對內容。任何檔案缺少或損毀都會列出，並以非零結束。
+- 確認無誤後停止 api，把原本的附件目錄改名保留，再換上還原的目錄。
+- 資料庫與附件請選同一天的備份。
+
 ## 異地備份（rsync 到 NAS）
 
 ### SSH 金鑰設定

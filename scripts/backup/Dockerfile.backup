@@ -16,6 +16,9 @@ RUN sed -i 's/\r$//' /usr/local/bin/pg_backup.sh && chmod +x /usr/local/bin/pg_b
 COPY pg_restore.sh /usr/local/bin/pg_restore.sh
 RUN sed -i 's/\r$//' /usr/local/bin/pg_restore.sh && chmod +x /usr/local/bin/pg_restore.sh
 
+COPY uploads_backup.sh uploads_restore.sh /usr/local/bin/
+RUN sed -i 's/\r$//' /usr/local/bin/uploads_*.sh && chmod +x /usr/local/bin/uploads_*.sh
+
 # 複製 entrypoint 腳本
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN sed -i 's/\r$//' /usr/local/bin/entrypoint.sh && chmod +x /usr/local/bin/entrypoint.sh

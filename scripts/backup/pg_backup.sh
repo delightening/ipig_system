@@ -130,6 +130,10 @@ else
     echo "  ⚠️ 未設定 BACKUP_RCLONE_REMOTES，跳過異地上傳——本次只有本機副本。"
 fi
 
+# 上傳附件。放在資料庫之後：資料庫提到的附件都已在磁碟上。
+# 失敗即視為整次備份失敗（不寫下方的成功指標、不送心跳），資料庫備份仍保留。
+bash "$(dirname "$0")/uploads_backup.sh"
+
 # R36-3: 寫 prometheus textfile metric（node-exporter --collector.textfile.directory 撿）
 # 路徑：/backup-metrics（compose 共享 volume backup_metrics）
 # Alert：backup_last_success_timestamp_seconds 25h 沒更新即視為 backup 失敗
@@ -165,7 +169,7 @@ fi
 #   BACKUP_REQUIRE_ENCRYPTION / BACKUP_REQUIRE_OFFSITE 宣告，宣告為必要卻缺席的環會在
 #   前面就硬失敗、根本走不到這裡。下面的 CHAIN 明細會進 cron log，讓事後可以查證
 #   某一晚的備份實際做到哪裡，而不是只看到一個「✅」。
-CHAIN_SUMMARY="dump+verify=yes encrypted=${ENCRYPTED} offsite=${OFFSITE_DONE}"
+CHAIN_SUMMARY="dump+verify=yes uploads=yes encrypted=${ENCRYPTED} offsite=${OFFSITE_DONE}"
 echo "  鏈路實況：${CHAIN_SUMMARY}（required: encryption=${BACKUP_REQUIRE_ENCRYPTION:-false} offsite=${BACKUP_REQUIRE_OFFSITE:-false}）"
 
 if [ -n "${WATCHDOG_PING_URL:-}" ]; then
