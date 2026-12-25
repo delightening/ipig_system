@@ -202,6 +202,18 @@ pub async fn decide_appeal(
     Ok(Json(appeal))
 }
 
+/// 可執行安樂死的人員清單（執行時選第二位在場人員）
+/// GET /api/v1/euthanasia/executors
+pub async fn list_executors(
+    State(state): State<AppState>,
+    Extension(auth): Extension<CurrentUser>,
+) -> Result<impl IntoResponse, AppError> {
+    if !auth.has_permission("animal.euthanasia.execute") {
+        return Err(AppError::Forbidden("無權限執行安樂死".to_string()));
+    }
+    Ok(Json(EuthanasiaService::list_executors(&state.db).await?))
+}
+
 /// 執行安樂死
 /// POST /api/euthanasia/orders/{id}/execute
 pub async fn execute_order(

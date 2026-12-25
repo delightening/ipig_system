@@ -34,12 +34,12 @@ import type {
 
 /**
  * 合法狀態轉移表，鏡射後端 models/amendment.rs::can_transition_to。
- * 排除 EFFECTIVE（生效走 AmendmentsTab 的標記生效按鈕）與 ADMIN_APPROVED（走分類為次要變更），
+ * 排除 EFFECTIVE（生效走 AmendmentsTab 的標記生效按鈕）、CLASSIFIED 與 ADMIN_APPROVED（走「分類」），
  * 後端 change_status 皆拒絕。核准／否決只在已無委員可決定時放行，由後端把關。
  */
 const TRANSITIONS: Partial<Record<AmendmentStatus, AmendmentStatus[]>> = {
   DRAFT: ['SUBMITTED'],
-  SUBMITTED: ['CLASSIFIED', 'REJECTED'],
+  SUBMITTED: ['REJECTED'],
   CLASSIFIED: ['UNDER_REVIEW', 'REJECTED'],
   UNDER_REVIEW: ['REVISION_REQUIRED', 'APPROVED', 'REJECTED'],
   REVISION_REQUIRED: ['RESUBMITTED', 'REJECTED'],

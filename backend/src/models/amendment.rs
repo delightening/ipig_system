@@ -11,9 +11,13 @@ use crate::models::audit_diff::AuditRedact;
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 #[sqlx(type_name = "amendment_type", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AmendmentType {
-    Major,   // 重大變更
-    Minor,   // 小變更
+    /// 主要變更：送委員審查（AD-04-01 §6.2.2.1）
+    Major,
+    /// 次要變更：執行秘書核可（AD-04-01 §6.2.2.2）
+    Minor,
     Pending, // 待分類
+    /// 重大變更：不得以變更程序進行，須重新申請新計畫（AD-04-01 §6.2.1）
+    Reapply,
 }
 
 impl AmendmentType {
@@ -22,14 +26,16 @@ impl AmendmentType {
             AmendmentType::Major => "MAJOR",
             AmendmentType::Minor => "MINOR",
             AmendmentType::Pending => "PENDING",
+            AmendmentType::Reapply => "REAPPLY",
         }
     }
 
     pub fn display_name(&self) -> &'static str {
         match self {
-            AmendmentType::Major => "重大變更",
-            AmendmentType::Minor => "小變更",
+            AmendmentType::Major => "主要變更",
+            AmendmentType::Minor => "次要變更",
             AmendmentType::Pending => "待分類",
+            AmendmentType::Reapply => "重大變更",
         }
     }
 }

@@ -46,6 +46,9 @@ pub struct EuthanasiaOrder {
     pub pi_responded_at: Option<DateTime<Utc>>,
     pub executed_at: Option<DateTime<Utc>>,
     pub executed_by: Option<Uuid>,
+    /// 執行時在場的第二位合格人員（AD-04-03 §6.4.1）；只有執行相關的查詢會帶出
+    #[sqlx(default)]
+    pub witness_user_id: Option<Uuid>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     /// R30-A：optimistic lock 版本號（migration 040）
@@ -200,6 +203,8 @@ pub struct ChairDecisionRequest {
 /// 簽章為強制：執行是不可逆操作。
 #[derive(Debug, Deserialize, Validate)]
 pub struct ExecuteEuthanasiaRequest {
+    /// 在場的第二位合格人員（AD-04-03 §6.4.1 至少兩人），必填且不得為執行者本人
+    pub witness_user_id: Option<Uuid>,
     /// 密碼（密碼驗證模式用）
     pub password: Option<String>,
     /// 手寫簽名 SVG（手寫簽名模式用）
@@ -252,6 +257,18 @@ pub struct EuthanasiaOrderResponse {
     pub vet_name: Option<String>,
     #[sqlx(default)]
     pub pi_name: Option<String>,
+    #[sqlx(default)]
+    pub executed_by_name: Option<String>,
+    /// 執行時在場的第二位合格人員
+    #[sqlx(default)]
+    pub witness_name: Option<String>,
+}
+
+/// 可執行安樂死的人員（執行時選第二位在場人員用）
+#[derive(Debug, Serialize, FromRow)]
+pub struct EuthanasiaExecutor {
+    pub id: Uuid,
+    pub display_name: String,
 }
 
 /// 安樂死暫緩回應（含關聯資訊）

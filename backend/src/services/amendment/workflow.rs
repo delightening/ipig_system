@@ -148,7 +148,8 @@ async fn apply_terminal_decision_tx(
     .await?;
 
     // 用 conditional column 寫入避免兩條幾乎一樣的 SQL（COALESCE 對 UUID 型別 OK）
-    let (new_status, history_remark) = if ctx.is_approve {
+    let mut amendment_no = amendment_no.to_string();
+    let (new_status, mut history_remark) = if ctx.is_approve {
         sqlx::query!(
             r#"UPDATE amendments
                SET status = 'APPROVED', approved_signature_id = $2, updated_at = NOW()
@@ -178,10 +179,17 @@ async fn apply_terminal_decision_tx(
         )
     };
 
-    let history_remark = match ctx.history_remark {
-        Some(reason) => format!("{reason}（簽章 {sig_id}）"),
-        None => history_remark,
-    };
+    if let Some(reason) = ctx.history_remark {
+        history_remark = format!("{reason}（簽章 {sig_id}）");
+    }
+
+    // 主要變更核准後換發 R 編號（AD-04-01 §6.2.4），原申請流水號留在歷程
+    if ctx.is_approve {
+        if let Some(new_no) = AmendmentService::assign_revision_no(tx, amendment_id).await? {
+            history_remark = format!("{history_remark}；編號 {amendment_no} 改為 {new_no}");
+            amendment_no = new_no;
+        }
+    }
 
     AmendmentService::record_status_change(
         &mut **tx,
@@ -209,7 +217,7 @@ async fn apply_terminal_decision_tx(
             entity: Some(AuditEntity::new(
                 AMENDMENT_ENTITY_TYPE,
                 amendment_id,
-                amendment_no,
+                &amendment_no,
             )),
             data_diff: None,
             request_context: None,
@@ -346,7 +354,8 @@ impl AmendmentService {
     ) -> Result<Amendment> {
         // R71-4：改吃 ActorContext，分類者供終態 audit 歸因。
         let classified_by = actor.require_user()?.id;
-        let current = Self::get_by_id_raw(pool, id).await?;
+        let mut tx = pool.begin().await?;
+        let current = select_amendment_for_update_tx(&mut tx, id).await?;
         ensure_live_amendment(&current)?;
 
         // 只有已提交或已重送的申請可以分類
@@ -363,8 +372,6 @@ impl AmendmentService {
             return Err(AppError::BadRequest("Cannot classify as PENDING".into()));
         }
 
-        let mut tx = pool.begin().await?;
-
         let amendment = match req.amendment_type {
             AmendmentType::Minor => {
                 Self::classify_minor_with_signature_tx(
@@ -378,6 +385,7 @@ impl AmendmentService {
                 .await?
             }
             AmendmentType::Major => {
+                Self::ensure_major_quota(&mut tx, current.protocol_id, id).await?;
                 Self::classify_major_with_reviewers_tx(
                     &mut tx,
                     actor,
@@ -387,6 +395,9 @@ impl AmendmentService {
                     &current,
                 )
                 .await?
+            }
+            AmendmentType::Reapply => {
+                Self::classify_reapply_tx(&mut tx, actor, req, classified_by, &current).await?
             }
             AmendmentType::Pending => unreachable!(),
         };
@@ -545,6 +556,63 @@ impl AmendmentService {
         .await?;
 
         Ok(amendment)
+    }
+
+    /// 重大變更：不得以變更程序進行，本申請以否決結束，申請人須另提新計畫
+    /// （AD-04-01 §6.2.1；理由必填，留在歷程與簽章）。
+    async fn classify_reapply_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &ActorContext,
+        req: &ClassifyAmendmentRequest,
+        classified_by: Uuid,
+        current: &Amendment,
+    ) -> Result<Amendment> {
+        let reason = req.remark.as_deref().unwrap_or("").trim();
+        if reason.is_empty() {
+            return Err(AppError::Validation(
+                "分類為重大變更必須填寫原因，讓申請人知道為何要重新申請".into(),
+            ));
+        }
+        sqlx::query(
+            "UPDATE amendments SET amendment_type = 'REAPPLY', classified_by = $2, \
+             classified_at = NOW(), classification_remark = $3, updated_at = NOW() WHERE id = $1",
+        )
+        .bind(current.id)
+        .bind(classified_by)
+        .bind(reason)
+        .execute(&mut **tx)
+        .await?;
+        AuditService::log_activity_tx(
+            tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "AUP",
+                event_type: "AMENDMENT_CLASSIFY_REAPPLY",
+                entity: Some(AuditEntity::new(
+                    AMENDMENT_ENTITY_TYPE,
+                    current.id,
+                    &current.amendment_no,
+                )),
+                data_diff: None,
+                request_context: None,
+            },
+        )
+        .await?;
+        apply_terminal_decision_tx(
+            tx,
+            actor,
+            current.id,
+            TerminalDecisionContext {
+                signer_id: classified_by,
+                is_approve: false,
+                decision_summary: &format!("type=REAPPLY|classifier={classified_by}"),
+                history_remark: Some(&format!("屬重大變更，須重新申請新計畫：{reason}")),
+            },
+            current.status,
+            &current.amendment_no,
+        )
+        .await?;
+        select_amendment_for_update_tx(tx, current.id).await
     }
 
     /// 從原計畫複製審查委員（tx 版，由 classify 使用以保證原子性）
@@ -873,6 +941,13 @@ impl AmendmentService {
         if req.to_status == AmendmentStatus::AdminApproved {
             return Err(AppError::BusinessRule(
                 "行政核准請使用「分類」並選擇次要變更".into(),
+            ));
+        }
+
+        // 分類會決定審查方式並檢查主要變更的次數上限，不能只改狀態跳過。
+        if req.to_status == AmendmentStatus::Classified {
+            return Err(AppError::BusinessRule(
+                "請使用「分類」選擇重大、主要或次要變更".into(),
             ));
         }
 

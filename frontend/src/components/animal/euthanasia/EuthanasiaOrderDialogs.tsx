@@ -7,6 +7,7 @@ import { Textarea } from '@/components/ui/textarea'
 import type { EuthanasiaDialogKind } from './EuthanasiaOrderActionBar'
 import { EuthanasiaReasonDialog } from './EuthanasiaReasonDialog'
 import { EuthanasiaSignDialog } from './EuthanasiaSignDialog'
+import { EuthanasiaWitnessField } from './EuthanasiaWitnessField'
 import type { useEuthanasiaActions } from './useEuthanasiaActions'
 
 interface EuthanasiaOrderDialogsProps {
@@ -46,15 +47,17 @@ export function EuthanasiaOrderDialogs({ dialog, onClose, mutations }: Euthanasi
   const { t } = useTranslation()
   const { approve, appeal, decide, execute, withdraw } = mutations
   const [comment, setComment] = useState('')
+  const [witnessId, setWitnessId] = useState('')
   const closeOnDismiss = (open: boolean) => {
     if (!open) onClose()
   }
   const deciding = dialog === 'decide-approve' || dialog === 'decide-reject'
   const decision = dialog === 'decide-approve' ? 'approve_appeal' : 'reject_appeal'
 
-  // 裁決說明跟著對話框走：換一個裁決或重新開啟都從空白開始
+  // 裁決說明與在場人員跟著對話框走：換一個動作或重新開啟都從空白開始
   useEffect(() => {
     setComment('')
+    setWitnessId('')
   }, [dialog])
 
   return (
@@ -114,8 +117,15 @@ export function EuthanasiaOrderDialogs({ dialog, onClose, mutations }: Euthanasi
         confirmLabel={t('animalActions.euthanasia.execute.confirm')}
         destructive
         isPending={execute.isPending}
-        onConfirm={(signature) => execute.mutate(signature)}
-      />
+        confirmDisabled={!witnessId}
+        onConfirm={(signature) => execute.mutate({ signature, witnessId })}
+      >
+        <EuthanasiaWitnessField
+          value={witnessId}
+          onChange={setWitnessId}
+          disabled={execute.isPending}
+        />
+      </EuthanasiaSignDialog>
 
       <EuthanasiaReasonDialog
         open={dialog === 'withdraw'}

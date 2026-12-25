@@ -6,7 +6,7 @@ import { createLabelMap, createLabelOptions } from '@/lib/i18nLabels'
 
 import type { PendingOwner } from './pendingOwner'
 
-export type AmendmentType = 'MAJOR' | 'MINOR' | 'PENDING'
+export type AmendmentType = 'MAJOR' | 'MINOR' | 'PENDING' | 'REAPPLY'
 export type AmendmentStatus =
     | 'DRAFT'
     | 'SUBMITTED'
@@ -53,7 +53,7 @@ export const amendmentStatusColors: Record<AmendmentStatus, 'default' | 'seconda
 /** 修正案類型名稱（getter 版；沿用 `amendments.types.*`） */
 export const amendmentTypeNames: Record<AmendmentType, string> = createLabelMap(
     'amendments.types',
-    ['MAJOR', 'MINOR', 'PENDING'],
+    ['MAJOR', 'MINOR', 'PENDING', 'REAPPLY'],
 )
 
 // 變更項目選項（多選）。`value` 是送後端的代碼；`label` 為 getter（沿用 `amendments.changeItemLabels.*`）。

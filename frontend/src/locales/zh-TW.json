@@ -2143,9 +2143,10 @@
       "EFFECTIVE": "已生效"
     },
     "types": {
-      "MAJOR": "重大變更",
-      "MINOR": "小變更",
-      "PENDING": "待分類"
+      "MAJOR": "主要變更",
+      "MINOR": "次要變更",
+      "PENDING": "待分類",
+      "REAPPLY": "重大變更"
     },
     "changeItemLabels": {
       "ANIMAL_COUNT": "動物數量",
@@ -2218,16 +2219,20 @@
       "history": {
         "empty": "尚無狀態歷程"
       },
+      "reapplyNotice": "這項變更屬於重大變更，不能用變更程序辦理，請重新申請新計畫。",
+      "reapplyReason": "原因：{{reason}}",
       "startReview": "開始審查",
       "startReviewSuccess": "已進入審查中",
       "startReviewFailed": "開始審查失敗",
       "classify": {
         "action": "分類",
         "title": "分類變更申請",
-        "desc": "判定本案為重大或小變更。",
+        "desc": "依 AD-04-01 §6.2 判定本案為重大、主要或次要變更。",
         "typeLabel": "變更類型",
-        "minorHint": "小變更：分類後立即行政核准（終態，一筆行政簽章），不需委員投票。",
-        "majorHint": "重大變更：分類後指派審查委員，須全體委員投票後才結算。",
+        "minorHint": "次要變更：分類後立即由執行秘書核可，不需委員投票，也不佔 R 編號。",
+        "majorHint": "主要變更：分類後指派審查委員，全體委員投票後才結算。核准後編為 R1、R2、R3，每份計畫最多三次。",
+        "reapplyHint": "重大變更：不能用變更程序辦理。分類後本申請會結束，申請人須重新申請新計畫。",
+        "reasonLabel": "重新申請的原因（必填）",
         "remarkLabel": "分類說明",
         "remarkPlaceholder": "請填寫分類理由（選填）",
         "confirm": "確認分類",
@@ -5048,8 +5053,8 @@
         "title": "變更標題 *",
         "titlePlaceholder": "例：延長試驗期程三個月",
         "type": "變更類型 *",
-        "typeMinor": "小變更（執秘審）",
-        "typeMajor": "重大變更（委員審）",
+        "typeMinor": "次要變更（執秘審）",
+        "typeMajor": "主要變更（委員審）",
         "submittedAt": "原始送件日",
         "classifiedAt": "原始分類日",
         "effectiveFrom": "原始生效日 *",
@@ -5728,6 +5733,12 @@
         "approveDescription": "同意後，開單獸醫即可執行安樂死。此操作會留下您的電子簽章。"
       },
       "execute": {
+        "witnessLabel": "另一位在場的執行人員（必填）",
+        "witnessPlaceholder": "請選擇人員",
+        "witnessHint": "執行安樂死至少要兩人在場。只列出獸醫師與可執行安樂死的試驗人員。",
+        "witnessLoadFailed": "名單載入失敗，請關閉後重試",
+        "record": "安樂死已執行：{{date}}，執行者 {{executor}}，在場人員 {{witness}}",
+        "noWitness": "未記錄",
         "action": "執行安樂死",
         "title": "確認執行安樂死",
         "description": "執行後動物狀態會改為已安樂死並移出欄位。此操作無法復原，會留下您的電子簽章。",
@@ -9553,8 +9564,9 @@
         "protocolSoftDeleted": "停用計畫書",
         "protocolPiProvisioned": "開通計畫主持人",
         "piInviteSend": "寄送主持人邀請",
-        "amendmentClassifyMinor": "判定為次要修正",
-        "amendmentClassifyMajor": "判定為重大修正",
+        "amendmentClassifyMinor": "判定為次要變更",
+        "amendmentClassifyMajor": "判定為主要變更",
+        "amendmentClassifyReapply": "判定為重大變更（須重新申請）",
         "amendmentRevisionRequired": "要求修正案補正",
         "amendmentApply": "套用修正案到計畫書",
         "amendmentEffective": "修正案生效",

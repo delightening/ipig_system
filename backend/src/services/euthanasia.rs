@@ -7,10 +7,11 @@ use crate::{
     middleware::{ActorContext, CurrentUser},
     models::{
         audit_diff::DataDiff, AnimalStatus, ChairDecisionRequest, CreateEuthanasiaAppealRequest,
-        CreateEuthanasiaOrderRequest, EuthanasiaAppeal, EuthanasiaAppealSummary, EuthanasiaOrder,
-        EuthanasiaOrderActions, EuthanasiaOrderDetail, EuthanasiaOrderResponse,
-        EuthanasiaOrderStatus, ExecuteEuthanasiaRequest, PiApproveEuthanasiaRequest,
-        WithdrawEuthanasiaOrderRequest, DECISION_APPROVE_APPEAL, DECISION_REJECT_APPEAL,
+        CreateEuthanasiaOrderRequest, EuthanasiaAppeal, EuthanasiaAppealSummary,
+        EuthanasiaExecutor, EuthanasiaOrder, EuthanasiaOrderActions, EuthanasiaOrderDetail,
+        EuthanasiaOrderResponse, EuthanasiaOrderStatus, ExecuteEuthanasiaRequest,
+        PiApproveEuthanasiaRequest, WithdrawEuthanasiaOrderRequest, DECISION_APPROVE_APPEAL,
+        DECISION_REJECT_APPEAL,
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
@@ -165,6 +166,44 @@ fn order_actions(
         can_execute: caps.can_execute && order.status == EuthanasiaOrderStatus::Approved,
         can_withdraw: pending_pi && (caps.is_admin || order.vet_user_id == caps.user_id),
     }
+}
+
+/// 合格執行人員：在職，且角色授予安樂死執行權限（獸醫師、試驗工作人員）。
+/// 只看實際授予的角色，不含 admin 的全權短路——系統管理員不等於訓練合格。
+const QUALIFIED_EXECUTORS_SQL: &str = "SELECT u.id, u.display_name FROM users u \
+     WHERE u.is_active AND EXISTS ( \
+         SELECT 1 FROM user_roles ur \
+         JOIN role_permissions rp ON rp.role_id = ur.role_id \
+         JOIN permissions p ON p.id = rp.permission_id \
+         JOIN roles r ON r.id = ur.role_id \
+         WHERE ur.user_id = u.id AND p.code = 'animal.euthanasia.execute' \
+           AND r.code NOT IN ('admin', 'SYSTEM_ADMIN')) \
+     ORDER BY u.display_name";
+
+/// 執行安樂死至少要兩人（AD-04-03 §6.4.1）：第二人必填、不得為執行者，且須為合格執行人員。
+async fn require_witness_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    executor_id: Uuid,
+    witness_id: Option<Uuid>,
+) -> Result<Uuid, AppError> {
+    let witness_id =
+        witness_id.ok_or_else(|| AppError::Validation("請選擇另一位在場的執行人員".to_string()))?;
+    if witness_id == executor_id {
+        return Err(AppError::Validation(
+            "在場人員不可以是執行者本人".to_string(),
+        ));
+    }
+    let qualified = sqlx::query_as::<_, EuthanasiaExecutor>(QUALIFIED_EXECUTORS_SQL)
+        .fetch_all(&mut **tx)
+        .await?
+        .iter()
+        .any(|person| person.id == witness_id);
+    if !qualified {
+        return Err(AppError::Validation(
+            "在場人員須為在職且可執行安樂死的人員".to_string(),
+        ));
+    }
+    Ok(witness_id)
 }
 
 pub struct EuthanasiaService;
@@ -347,11 +386,15 @@ impl EuthanasiaService {
                 p.ear_tag as animal_ear_tag,
                 p.iacuc_no as animal_iacuc_no,
                 uv.display_name as vet_name,
-                up.display_name as pi_name
+                up.display_name as pi_name,
+                ue.display_name as executed_by_name,
+                uw.display_name as witness_name
             FROM euthanasia_orders eo
             JOIN animals p ON eo.animal_id = p.id
             JOIN users uv ON eo.vet_user_id = uv.id
             JOIN users up ON eo.pi_user_id = up.id
+            LEFT JOIN users ue ON ue.id = eo.executed_by
+            LEFT JOIN users uw ON uw.id = eo.witness_user_id
             WHERE eo.id = $1
             "#,
         )
@@ -480,6 +523,8 @@ impl EuthanasiaService {
                 p.iacuc_no as animal_iacuc_no,
                 uv.display_name as vet_name,
                 up.display_name as pi_name,
+                ue.display_name as executed_by_name,
+                uw.display_name as witness_name,
                 (
                   eo.pi_user_id = $2
                   OR EXISTS (
@@ -505,6 +550,8 @@ impl EuthanasiaService {
             JOIN animals p ON eo.animal_id = p.id
             JOIN users uv ON eo.vet_user_id = uv.id
             JOIN users up ON eo.pi_user_id = up.id
+            LEFT JOIN users ue ON ue.id = eo.executed_by
+            LEFT JOIN users uw ON uw.id = eo.witness_user_id
             LEFT JOIN LATERAL (
                 SELECT a.id, a.reason, a.chair_user_id, a.chair_decision, a.chair_decided_at,
                        a.chair_deadline_at, a.created_at, a.version
@@ -525,6 +572,15 @@ impl EuthanasiaService {
         .fetch_all(pool)
         .await?;
         Ok(rows)
+    }
+
+    /// 可執行安樂死的在職人員（執行時選第二位在場人員用）。
+    pub async fn list_executors(pool: &PgPool) -> Result<Vec<EuthanasiaExecutor>, AppError> {
+        Ok(
+            sqlx::query_as::<_, EuthanasiaExecutor>(QUALIFIED_EXECUTORS_SQL)
+                .fetch_all(pool)
+                .await?,
+        )
     }
 
     /// 開單獸醫撤回安樂死單（PI 尚未回應前）。
@@ -1120,6 +1176,8 @@ impl EuthanasiaService {
             )));
         }
 
+        let witness_id = require_witness_tx(&mut tx, executor_id, req.witness_user_id).await?;
+
         // UPDATE order — version optimistic lock
         let after = sqlx::query_as::<_, EuthanasiaOrder>(
             r#"
@@ -1127,6 +1185,7 @@ impl EuthanasiaService {
             SET status = 'executed',
                 executed_at = NOW(),
                 executed_by = $1,
+                witness_user_id = $4,
                 updated_at = NOW(),
                 version = version + 1
             WHERE id = $2
@@ -1134,13 +1193,14 @@ impl EuthanasiaService {
               AND ($3::INT IS NULL OR version = $3)
             RETURNING id, animal_id, vet_user_id, pi_user_id, reason,
                       status,
-                      deadline_at, pi_responded_at, executed_at, executed_by,
+                      deadline_at, pi_responded_at, executed_at, executed_by, witness_user_id,
                       created_at, updated_at, version
             "#,
         )
         .bind(executor_id)
         .bind(order_id)
         .bind(req.version)
+        .bind(witness_id)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Conflict(CONFLICT_MSG.to_string()))?;
@@ -1193,7 +1253,8 @@ impl EuthanasiaService {
         )
         .await?;
 
-        let content = format!("euthanasia_execute:{order_id}");
+        // 在場人員一併進入簽章內容，事後改欄位就會與簽章不符
+        let content = format!("euthanasia_execute:{order_id}:witness:{witness_id}");
         SignatureService::sign_record_tx(
             &mut tx,
             pool,

@@ -27,7 +27,13 @@ import { getApiErrorMessage } from '@/lib/apiError'
 import { Loader2 } from 'lucide-react'
 import type { AmendmentType, ClassifyAmendmentRequest } from '@/types/amendment'
 
-type ClassifyType = 'MAJOR' | 'MINOR'
+type ClassifyType = 'MAJOR' | 'MINOR' | 'REAPPLY'
+
+const HINT_KEYS: Record<ClassifyType, string> = {
+  MAJOR: 'amendments.decision.classify.majorHint',
+  MINOR: 'amendments.decision.classify.minorHint',
+  REAPPLY: 'amendments.decision.classify.reapplyHint',
+}
 
 interface AmendmentClassifyDialogProps {
   amendmentId: string
@@ -38,13 +44,16 @@ interface AmendmentClassifyDialogProps {
 /**
  * 分類對話框（Phase 3）。POST /amendments/:id/classify。
  * MINOR → 立即 ADMIN_APPROVED（終態，一筆行政簽章）；
- * MAJOR → 指派審查委員、進入需全員投票的審查流程。
+ * MAJOR → 指派審查委員、進入需全員投票的審查流程；
+ * REAPPLY → 本申請結束，申請人須重新申請新計畫（原因必填）。
  */
 export function AmendmentClassifyDialog({ amendmentId, open, onOpenChange }: AmendmentClassifyDialogProps) {
   const { t } = useTranslation()
   const invalidateAmendment = useInvalidateAmendment(amendmentId)
   const [type, setType] = useState<ClassifyType>('MAJOR')
   const [remark, setRemark] = useState('')
+
+  const reasonRequired = type === 'REAPPLY'
 
   const reset = () => {
     setType('MAJOR')
@@ -90,18 +99,21 @@ export function AmendmentClassifyDialog({ amendmentId, open, onOpenChange }: Ame
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="REAPPLY">{t('amendments.types.REAPPLY')}</SelectItem>
                 <SelectItem value="MAJOR">{t('amendments.types.MAJOR')}</SelectItem>
                 <SelectItem value="MINOR">{t('amendments.types.MINOR')}</SelectItem>
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              {type === 'MINOR'
-                ? t('amendments.decision.classify.minorHint')
-                : t('amendments.decision.classify.majorHint')}
+              {t(HINT_KEYS[type])}
             </p>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="amendment-classify-remark">{t('amendments.decision.classify.remarkLabel')}</Label>
+            <Label htmlFor="amendment-classify-remark">
+              {t(reasonRequired
+                ? 'amendments.decision.classify.reasonLabel'
+                : 'amendments.decision.classify.remarkLabel')}
+            </Label>
             <Textarea
               id="amendment-classify-remark"
               value={remark}
@@ -115,7 +127,7 @@ export function AmendmentClassifyDialog({ amendmentId, open, onOpenChange }: Ame
           <Button variant="outline" onClick={() => { reset(); onOpenChange(false) }}>
             {t('common.cancel')}
           </Button>
-          <Button onClick={handleConfirm} disabled={mutation.isPending}>
+          <Button onClick={handleConfirm} disabled={mutation.isPending || (reasonRequired && !remark.trim())}>
             {mutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {t('amendments.decision.classify.confirm')}
           </Button>

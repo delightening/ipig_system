@@ -18,47 +18,6 @@ use crate::{
 use super::AmendmentService;
 
 impl AmendmentService {
-    /// 產生變更編號
-    /// 格式：{IACUC_NO}-R{序號:02}
-    /// 例如：PIG-114001-R01, PIG-114001-R02
-    pub async fn generate_amendment_no(pool: &PgPool, protocol_id: Uuid) -> Result<(String, i32)> {
-        let mut conn = pool.acquire().await?;
-        Self::generate_amendment_no_conn(&mut conn, protocol_id).await
-    }
-
-    /// `generate_amendment_no` 的連線版，供需要與後續寫入同屬一個交易的呼叫端使用
-    /// （`create` 要在同一 tx 內完成「重驗代理授權 → 取號 → INSERT」）。
-    pub(crate) async fn generate_amendment_no_conn(
-        conn: &mut sqlx::PgConnection,
-        protocol_id: Uuid,
-    ) -> Result<(String, i32)> {
-        // 取得原計畫的 IACUC NO
-        let protocol = sqlx::query!(
-            r#"SELECT iacuc_no FROM protocols WHERE id = $1"#,
-            protocol_id
-        )
-        .fetch_optional(&mut *conn)
-        .await?
-        .ok_or_else(|| AppError::NotFound("Protocol not found".into()))?;
-
-        let iacuc_no = protocol
-            .iacuc_no
-            .ok_or_else(|| AppError::BadRequest("Protocol has no IACUC number".into()))?;
-
-        // 取得目前最大的 revision_number
-        let max_revision = sqlx::query_scalar!(
-            r#"SELECT COALESCE(MAX(revision_number), 0) as "max!" FROM amendments WHERE protocol_id = $1"#,
-            protocol_id
-        )
-        .fetch_one(&mut *conn)
-        .await?;
-
-        let new_revision = max_revision + 1;
-        let amendment_no = format!("{}-R{:02}", iacuc_no, new_revision);
-
-        Ok((amendment_no, new_revision))
-    }
-
     /// 建立變更申請
     ///
     /// `created_delegation`：非 `None` 時代表 `created_by` 是依該筆
@@ -123,8 +82,8 @@ impl AmendmentService {
             .await?;
         }
 
-        let (amendment_no, revision_number) =
-            Self::generate_amendment_no_conn(&mut tx, protocol_id).await?;
+        // 建立時只有申請流水號；主要變更核准後才換發 R 編號（見 numbering.rs）
+        let amendment_no = Self::next_application_no(&mut tx, protocol_id).await?;
 
         let id = Uuid::new_v4();
 
@@ -151,7 +110,7 @@ impl AmendmentService {
             id,
             protocol_id,
             amendment_no,
-            revision_number,
+            0,
             req.title,
             req.description,
             req.change_items.as_deref(),

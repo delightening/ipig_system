@@ -5,7 +5,7 @@
 //! `finalize_historical`（DRAFT → EFFECTIVE，回填生效日）。
 //!
 //! 守衛：actor 不可 Anonymous；計劃須為「匯入計劃」（imported_at 非 NULL）且已核准；
-//! 編號沿用 `generate_amendment_no`（MAX+1），歷史佔前號、後續 live 自動接續。
+//! 編號見 `numbering.rs`：主要變更取下一個 R 編號、後續 live 自動接續；次要變更不佔 R 編號。
 //! 權限（計劃負責人 SD / admin）由 handler 層 `access::can_backfill_historical_amendment` 守。
 
 use chrono::Utc;
@@ -41,7 +41,10 @@ impl AmendmentService {
         let actor_id = Self::backfill_actor_id(actor)?;
 
         // 歷史變更必為已分類（MAJOR=委員審 / MINOR=執秘審），不可 PENDING
-        if req.amendment_type == AmendmentType::Pending {
+        if !matches!(
+            req.amendment_type,
+            AmendmentType::Major | AmendmentType::Minor
+        ) {
             return Err(AppError::BadRequest(
                 "補登歷史變更須指定 MAJOR 或 MINOR 分類".into(),
             ));
@@ -63,11 +66,17 @@ impl AmendmentService {
             return Err(AppError::BusinessRule("僅已核准計劃可補登歷史變更".into()));
         }
 
-        let (amendment_no, revision_number) =
-            Self::generate_amendment_no(pool, req.protocol_id).await?;
         let id = Uuid::new_v4();
 
         let mut tx = pool.begin().await?;
+        let (amendment_no, revision_number) = if req.amendment_type == AmendmentType::Major {
+            Self::next_revision_no(&mut tx, req.protocol_id).await?
+        } else {
+            (
+                Self::next_application_no(&mut tx, req.protocol_id).await?,
+                0,
+            )
+        };
 
         // created_by / classified_by = 補登者（actor_id）；submitted_by 留 NULL（原始送件者
         // 多為非系統使用者）。回填原始 submitted_at / classified_at。

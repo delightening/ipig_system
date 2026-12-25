@@ -28,6 +28,8 @@ interface EuthanasiaSignDialogProps {
   /** 危險動作（執行、駁回暫緩）用紅色確認鈕 */
   destructive?: boolean
   isPending: boolean
+  /** 額外欄位還沒填好時，確認鈕不能按 */
+  confirmDisabled?: boolean
   /** 簽章欄位上方的額外內容（例如主席的裁決說明） */
   children?: ReactNode
   onConfirm: (signature: EuthanasiaSignature) => void
@@ -47,6 +49,7 @@ export function EuthanasiaSignDialog({
   confirmLabel,
   destructive = false,
   isPending,
+  confirmDisabled = false,
   children,
   onConfirm,
 }: EuthanasiaSignDialogProps) {
@@ -64,7 +67,7 @@ export function EuthanasiaSignDialog({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!password) return
+    if (!password || confirmDisabled) return
     onConfirm({
       password,
       ...(signature?.svg
@@ -123,7 +126,7 @@ export function EuthanasiaSignDialog({
             <Button
               type="submit"
               variant={destructive ? 'destructive' : 'default'}
-              disabled={isPending || !password}
+              disabled={isPending || !password || confirmDisabled}
             >
               {isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               {confirmLabel}
