@@ -11,11 +11,18 @@ use crate::{
 
 use super::AmendmentService;
 
-/// staff 需要動手的變更申請狀態（待分類 SUBMITTED/RESUBMITTED + 待審查 CLASSIFIED/UNDER_REVIEW）。
+/// 審查方需要動手的變更申請狀態（待分類 SUBMITTED/RESUBMITTED、獸醫審查 VET_REVIEW、
+/// 待審查 CLASSIFIED/UNDER_REVIEW、待召集人簽核 PENDING_CHAIR）。
 /// 抽為單一常數供 `get_pending_count` 與 `get_pending_count_for_user` 共用其共同部分，
-/// 防兩者在這四個狀態上定義分歧（CodeRabbit #772）。
-const PENDING_AMENDMENT_STATUSES_STAFF: [&str; 4] =
-    ["SUBMITTED", "RESUBMITTED", "CLASSIFIED", "UNDER_REVIEW"];
+/// 防兩者在這些狀態上定義分歧（CodeRabbit #772）。
+const PENDING_AMENDMENT_STATUSES_STAFF: [&str; 6] = [
+    "SUBMITTED",
+    "RESUBMITTED",
+    "VET_REVIEW",
+    "CLASSIFIED",
+    "UNDER_REVIEW",
+    "PENDING_CHAIR",
+];
 
 /// 申請人角度多出來的待處理狀態：`REVISION_REQUIRED`。
 ///
@@ -25,7 +32,7 @@ const PENDING_AMENDMENT_STATUSES_STAFF: [&str; 4] =
 /// 沒算進去的話申請人自己的 badge 會漏算自己被退回補件的案子。
 ///
 /// `get_pending_count_for_user` 用 `PENDING_AMENDMENT_STATUSES_STAFF` 加這一個
-/// 組成自己的清單（見下方），不是重新打一份四個狀態——共同的四個永遠只有一份
+/// 組成自己的清單（見下方），不是重新打一份——共同的狀態永遠只有一份
 /// 定義，不會重蹈 #772（兩份各自維護、在共同狀態上分歧）的覆轍。
 const PENDING_AMENDMENT_STATUS_REVISION_REQUIRED: &str = "REVISION_REQUIRED";
 
@@ -80,7 +87,7 @@ impl AmendmentService {
         Ok(amendments)
     }
 
-    /// 批次補上「卡在誰」。只送待分類 / 已分類待送審那幾筆進解析器。
+    /// 批次補上「卡在誰」。只送審查中那幾筆進解析器。
     async fn attach_pending_owners(
         pool: &PgPool,
         amendments: &mut [AmendmentListItem],
@@ -94,7 +101,9 @@ impl AmendmentService {
                     AmendmentStatus::Submitted
                         | AmendmentStatus::Resubmitted
                         | AmendmentStatus::Classified
+                        | AmendmentStatus::VetReview
                         | AmendmentStatus::UnderReview
+                        | AmendmentStatus::PendingChair
                         | AmendmentStatus::RevisionRequired
                 )
             })

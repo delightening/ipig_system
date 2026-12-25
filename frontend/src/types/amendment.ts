@@ -10,8 +10,10 @@ export type AmendmentType = 'MAJOR' | 'MINOR' | 'PENDING' | 'REAPPLY'
 export type AmendmentStatus =
     | 'DRAFT'
     | 'SUBMITTED'
+    | 'VET_REVIEW'
     | 'CLASSIFIED'
     | 'UNDER_REVIEW'
+    | 'PENDING_CHAIR'
     | 'REVISION_REQUIRED'
     | 'RESUBMITTED'
     | 'APPROVED'
@@ -25,8 +27,10 @@ export const amendmentStatusNames: Record<AmendmentStatus, string> = createLabel
     [
         'DRAFT',
         'SUBMITTED',
+        'VET_REVIEW',
         'CLASSIFIED',
         'UNDER_REVIEW',
+        'PENDING_CHAIR',
         'REVISION_REQUIRED',
         'RESUBMITTED',
         'APPROVED',
@@ -41,7 +45,9 @@ export const amendmentStatusColors: Record<AmendmentStatus, 'default' | 'seconda
     DRAFT: 'secondary',
     SUBMITTED: 'default',
     CLASSIFIED: 'warning',
+    VET_REVIEW: 'warning',
     UNDER_REVIEW: 'outline',
+    PENDING_CHAIR: 'warning',
     REVISION_REQUIRED: 'destructive',
     RESUBMITTED: 'default',
     APPROVED: 'success',
@@ -118,7 +124,7 @@ export interface AmendmentListItem extends Amendment {
     protocol_title?: string
     submitted_by_name?: string
     classified_by_name?: string
-    /** 這件現在卡在誰手上；僅待分類 / 已分類待送審有值 */
+    /** 這件現在卡在誰手上；審查中各關有值 */
     pending_owner?: PendingOwner
 }
 
@@ -153,6 +159,21 @@ export interface ChangeAmendmentStatusRequest {
 export interface RecordAmendmentDecisionRequest {
     decision: 'APPROVE' | 'REJECT' | 'REVISION'
     comment?: string
+}
+
+/** 獸醫師審查主要變更（POST /amendments/:id/vet-review）；要求修訂時意見必填 */
+export interface AmendmentVetReviewRequest {
+    decision: 'APPROVE' | 'REVISION'
+    comment?: string
+}
+
+/** 召集人簽核審查同意書（POST /amendments/:id/chair-decision）；核准須密碼簽章，退回須填原因 */
+export interface AmendmentChairDecisionRequest {
+    decision: 'APPROVE' | 'RETURN'
+    comment?: string
+    password?: string
+    handwriting_svg?: string
+    stroke_data?: object[]
 }
 
 export interface AmendmentVersion {

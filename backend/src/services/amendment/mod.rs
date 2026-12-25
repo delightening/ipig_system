@@ -4,6 +4,7 @@ mod crud;
 mod import_backfill;
 mod numbering;
 mod query;
+mod signoff;
 mod workflow;
 
 pub struct AmendmentService;

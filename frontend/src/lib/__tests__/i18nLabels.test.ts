@@ -145,8 +145,10 @@ describe('types 對照表（沿用既有語言包鍵）', () => {
       {
         DRAFT: '草稿',
         SUBMITTED: '已提交',
+        VET_REVIEW: '獸醫審查',
         CLASSIFIED: '已分類',
         UNDER_REVIEW: '審查中',
+        PENDING_CHAIR: '待召集人簽核',
         REVISION_REQUIRED: '需修訂',
         RESUBMITTED: '已重送',
         APPROVED: '已核准',

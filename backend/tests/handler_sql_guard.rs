@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 /// **這個名單只能變短、數字只能變小。** 下沉某個檔之後請把它的數字調低，
 /// 清到 0 就整行刪掉。
 const BASELINE: &[(&str, usize)] = &[
-    ("amendment.rs", 5),
+    ("amendment.rs", 2),
     ("animal/animal_core.rs", 1),
     ("animal/care_record.rs", 1),
     ("animal/dashboard.rs", 1),
