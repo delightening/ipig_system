@@ -284,61 +284,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # migration-down-guard 需要 git diff base...HEAD，fetch-depth: 0 取整段歷史
+          # 後面的守門需要 git diff base...HEAD，fetch-depth: 0 取整段歷史
           fetch-depth: 0
 
       - name: "🔄 Migration down.sql 配對 (R30-26)"
-        # 規則：本 PR 新增的 backend/migrations/NNN_xxx.sql（NNN ≥ 041）必須同步附
-        #       backend/migrations/down/NNN_xxx.sql。既有 001-040 在 ignore list。
-        # 撰寫規範：見 backend/migrations/down/README.md
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
+        # 規則與撰寫規範：見 backend/migrations/down/README.md。
+        # 退回檔實際能不能用，由 backend-test 的「退回檔往返測試」驗證。
         run: |
           set -euo pipefail
-          # ⚠️ 這裡刻意不加 `--depth=1`：本 job 的 checkout 已設 `fetch-depth: 0`，
-          #    再用淺層 fetch 會把 repo **重新變成 shallow**，把剛取回的祖先鏈截斷，
-          #    之後所有 `A...HEAD`（三點＝需要 merge base）都會 `fatal: no merge base`。
-          #    2026-08-23 實測：連續合併四支 PR、CI 排隊 23 分鐘期間 main 前進，
-          #    `origin/main` 與 HEAD 已非同一 commit，加上淺層截斷即整批紅。
-          BASE="$(bash scripts/ci/resolve-diff-base.sh)"
-          if [ -z "$BASE" ]; then
-            echo "⏭  取不到 diff 基準，跳過（fail-open）"
-            exit 0
-          fi
-
-          MIN_NEW_VERSION=41
-          ADDED=$(git diff --name-only --diff-filter=A "${BASE}...HEAD" \
-                  | grep -E '^backend/migrations/[0-9]+_[^/]+\.sql$' || true)
-
-          if [ -z "$ADDED" ]; then
-            echo "✅ 本 PR 未新增 migration，跳過"
-            exit 0
-          fi
-
-          MISSING=""
-          for up in $ADDED; do
-            base=$(basename "$up" .sql)
-            version=$(echo "$base" | grep -oE '^[0-9]+' | sed 's/^0*//')
-            if [ -z "$version" ] || [ "$version" -lt "$MIN_NEW_VERSION" ]; then
-              echo "⏭  $up (version=$version < $MIN_NEW_VERSION) 為既有 migration 範圍，豁免"
-              continue
-            fi
-            down="backend/migrations/down/${base}.sql"
-            if [ ! -f "$down" ]; then
-              MISSING="${MISSING}${down}\n"
-            else
-              echo "✅ $up → $down 配對 OK"
-            fi
-          done
-
-          if [ -n "$MISSING" ]; then
-            echo "::error::新 migration 缺少對應的 down.sql："
-            printf '::error::  - %b' "$MISSING"
-            echo "::error::撰寫規範：backend/migrations/down/README.md"
-            echo "::error::範本：backend/migrations/down/TEMPLATE.sql"
-            exit 1
-          fi
-          echo "✅ 所有新 migration 皆附 down.sql"
+          bash scripts/ci/test-check-migration-down.sh
+          bash scripts/ci/check-migration-down.sh
 
       - name: "🛑 動態 SQL 必須附理由 (AssertSqlSafe / QueryBuilder)"
         # 取代舊的逐行 grep `format!(... SELECT`：它漏掉所有多行寫法，實際命中數一直是 0。
@@ -592,6 +547,12 @@ jobs:
 
       - name: 執行資料庫遷移
         run: sqlx migrate run
+
+      - name: Migration 退回檔往返測試
+        run: |
+          set -euo pipefail
+          psql "$DATABASE_URL" -Xqc 'CREATE DATABASE migration_down_test'
+          bash ../scripts/ci/test-migration-down.sh "${DATABASE_URL%/*}/migration_down_test"
 
       # 不帶 --verbose：它會把每一支 binary 的完整 rustc 指令列印出來，而 runner 把 job log
       # 同步寫進 `_diag/Worker_*.log`——上述 ENOSPC 正是在寫那個檔時炸的，等於自己加速把磁碟寫滿。

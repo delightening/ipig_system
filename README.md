@@ -331,7 +331,7 @@ pnpm run dev
 - `cargo audit`（CVE）+ `cargo deny`
 - `pnpm exec eslint` / `pnpm exec vitest run` / `pnpm run test:e2e`
 - `Trivy` 容器掃描
-- `down.sql guard`：新增的 migration（編號 ≥ 041）必須附對稱的 `down/<id>.sql`
+- `down.sql guard`：編號 030 以後的 migration 必須附同名的退回檔，見 [規範](backend/migrations/down/README.md)
 
 ### Service-driven Audit Pattern（新功能必遵守）
 寫任何 mutation handler 前，先讀：
