@@ -1,4 +1,4 @@
-// QA 計畫管理 Handlers（稽查報告、不符合事項、SOP 文件、稽查排程）
+// QA 計畫管理 Handlers（稽查報告、不符合事項、稽查排程）
 
 use axum::{
     extract::{Path, Query, State},
@@ -11,9 +11,8 @@ use crate::{
     middleware::{ActorContext, CurrentUser},
     models::{
         CreateCapaRequest, CreateInspectionRequest, CreateNcRequest, CreateScheduleRequest,
-        CreateSopRequest, InspectionQuery, NcQuery, ScheduleQuery, SopQuery, UpdateCapaRequest,
-        UpdateInspectionRequest, UpdateNcRequest, UpdateScheduleItemRequest, UpdateScheduleRequest,
-        UpdateSopRequest,
+        InspectionQuery, NcQuery, ScheduleQuery, UpdateCapaRequest, UpdateInspectionRequest,
+        UpdateNcRequest, UpdateScheduleItemRequest, UpdateScheduleRequest,
     },
     require_permission,
     services::QaPlanService,
@@ -174,70 +173,6 @@ pub async fn update_capa(
     )
     .await?;
     Ok(Json(serde_json::json!(capa)))
-}
-
-// ============================================================
-// SOP 文件
-// ============================================================
-
-pub async fn list_sop_documents(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Query(params): Query<SopQuery>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "qau.sop.view");
-
-    let items = QaPlanService::list_sop_documents(&state.db, &params, current_user.id).await?;
-
-    Ok(Json(serde_json::json!({ "data": items })))
-}
-
-pub async fn get_sop_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "qau.sop.view");
-
-    let doc = QaPlanService::get_sop_document(&state.db, id, current_user.id).await?;
-    Ok(Json(serde_json::json!(doc)))
-}
-
-pub async fn create_sop_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Json(payload): Json<CreateSopRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>)> {
-    require_permission!(current_user, "qau.sop.manage");
-
-    let doc =
-        QaPlanService::create_sop(&state.db, &ActorContext::User(current_user), &payload).await?;
-    Ok((StatusCode::CREATED, Json(serde_json::json!(doc))))
-}
-
-pub async fn update_sop_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-    Json(payload): Json<UpdateSopRequest>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "qau.sop.manage");
-
-    let doc = QaPlanService::update_sop(&state.db, &ActorContext::User(current_user), id, &payload)
-        .await?;
-    Ok(Json(serde_json::json!(doc)))
-}
-
-pub async fn acknowledge_sop(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(id): Path<Uuid>,
-) -> Result<Json<serde_json::Value>> {
-    require_permission!(current_user, "qau.sop.view");
-
-    let doc =
-        QaPlanService::acknowledge_sop(&state.db, &ActorContext::User(current_user), id).await?;
-    Ok(Json(serde_json::json!(doc)))
 }
 
 // ============================================================

@@ -13,7 +13,10 @@ use crate::{
     error::AppError,
     middleware::{ActorContext, CurrentUser},
     require_permission,
-    services::{access, AttachmentService, FileCategory, FileService, QaPlanService, UploadResult},
+    services::{
+        access, AttachmentService, ControlledDocumentService, FileCategory, FileService,
+        UploadResult,
+    },
     AppState, Result,
 };
 
@@ -589,30 +592,23 @@ pub async fn delete_attachment(
 }
 
 // ─────────────────────────────────────────────────────────────────
-// SOP 文件上傳 / 下載
+// 受控文件上傳
 // ─────────────────────────────────────────────────────────────────
 
-/// 上傳 SOP 文件（PDF / Word），寫入檔案系統並更新 qa_sop_documents.file_path
+/// 上傳受控文件（PDF / Word）的檔案，寫入編輯中的版次。
 ///
-/// R110-3（2026-08-24 查證結案）：`qa_sop_documents` 沒有物件層授權，這是**刻意的**，
-/// 不是漏檢。查過 schema（`002_schema.sql`）——該表沒有 `protocol_id`／`department_id`
-/// 之類的歸屬欄位，`category` 只是自由文字標籤。SOP 文件是全域 QAU 資源，不屬於
-/// 任何特定計畫，`qau.sop.manage` 這個全域權限就是正確且完整的授權模型。
-/// 下次稽核上傳端點時不必再把這個列進可疑清單。
-pub async fn upload_sop_document(
+/// R110-3（2026-08-24 查證結案）：受控文件沒有物件層授權，這是**刻意的**，不是漏檢。
+/// 該表沒有 `protocol_id`／`department_id` 之類的歸屬欄位，屬全域資源，
+/// `dms.document.manage` 這個全域權限就是完整的授權模型；另只允許草稿換檔。
+pub async fn upload_controlled_document(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
-    Path(sop_id): Path<Uuid>,
+    Path(document_id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<Json<UploadResponse>> {
-    require_permission!(current_user, "qau.sop.manage");
+    require_permission!(current_user, "dms.document.manage");
 
-    // 確認 SOP 記錄存在
-    let exists = AttachmentService::sop_document_exists(&state.db, sop_id).await?;
-
-    if !exists {
-        return Err(AppError::NotFound("SOP document not found".to_string()));
-    }
+    ControlledDocumentService::ensure_file_editable(&state.db, document_id).await?;
 
     let category = FileCategory::SopDocument;
     let max_size = category.max_file_size();
@@ -661,59 +657,21 @@ pub async fn upload_sop_document(
         &file_name,
         &content_type,
         &data,
-        Some(&sop_id.to_string()),
+        Some(&document_id.to_string()),
     )
     .await?;
 
-    // H3 (GLP)：寫入檔案路徑失敗，或 SOP 在檢查後被刪除（回 NotFound）→ unlink 上傳檔避免孤兒。
-    let update_result = QaPlanService::set_sop_file_path(
+    // H3 (GLP)：寫入檔案路徑失敗，或文件在檢查後已送審→ unlink 上傳檔避免孤兒。
+    let update_result = ControlledDocumentService::set_file(
         &state.db,
         &ActorContext::User(current_user),
-        sop_id,
+        document_id,
         &upload_result.file_path,
     )
     .await;
     if let Err(err) = update_result {
-        cleanup_orphan_upload(&upload_result.file_path, "sop upload").await;
+        cleanup_orphan_upload(&upload_result.file_path, "controlled document upload").await;
         return Err(err);
     }
     Ok(Json(UploadResponse::from(upload_result)))
-}
-
-/// 下載 SOP 文件
-pub async fn download_sop_document(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(sop_id): Path<Uuid>,
-) -> Result<Response> {
-    require_permission!(current_user, "qau.sop.view");
-
-    let row = AttachmentService::find_sop_document_file(&state.db, sop_id).await?;
-
-    let (file_path, title) =
-        row.ok_or_else(|| AppError::NotFound("SOP document not found".to_string()))?;
-
-    let file_path =
-        file_path.ok_or_else(|| AppError::NotFound("No file uploaded for this SOP".to_string()))?;
-
-    let (data, mime_type) = FileService::read(&file_path).await?;
-
-    // 從 file_path 取得副檔名
-    let ext = std::path::Path::new(&file_path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("pdf");
-    let download_name = format!("{}.{}", title, ext);
-
-    let response = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime_type)
-        .header(
-            header::CONTENT_DISPOSITION,
-            crate::utils::http::content_disposition_header(&download_name),
-        )
-        .body(Body::from(data))
-        .map_err(|e| AppError::Internal(format!("Failed to build response: {e}")))?;
-
-    Ok(response)
 }

@@ -128,23 +128,6 @@ pub fn routes() -> Router<AppState> {
             "/qau/non-conformances/{nc_id}/capa/{capa_id}",
             put(handlers::qa_plan::update_capa),
         )
-        // QA SOP 文件
-        .route(
-            "/qau/sop",
-            get(handlers::qa_plan::list_sop_documents).post(handlers::qa_plan::create_sop_document),
-        )
-        .route(
-            "/qau/sop/{id}",
-            get(handlers::qa_plan::get_sop_document).put(handlers::qa_plan::update_sop_document),
-        )
-        .route(
-            "/qau/sop/{id}/acknowledge",
-            post(handlers::qa_plan::acknowledge_sop),
-        )
-        .route(
-            "/qau/sop/{id}/download",
-            get(handlers::download_sop_document),
-        )
         // QA 稽查排程
         .route(
             "/qau/schedules",
@@ -238,25 +221,38 @@ pub fn routes() -> Router<AppState> {
         // Controlled Documents (文件控制)
         .route(
             "/admin/documents",
-            get(handlers::glp_compliance::list_controlled_documents)
-                .post(handlers::glp_compliance::create_controlled_document),
+            get(handlers::controlled_documents::list_controlled_documents)
+                .post(handlers::controlled_documents::create_controlled_document),
         )
         .route(
             "/admin/documents/{id}",
-            get(handlers::glp_compliance::get_controlled_document)
-                .put(handlers::glp_compliance::update_controlled_document),
+            get(handlers::controlled_documents::get_controlled_document)
+                .put(handlers::controlled_documents::update_controlled_document),
         )
         .route(
             "/admin/documents/{id}/approve",
-            post(handlers::glp_compliance::approve_controlled_document),
+            post(handlers::controlled_documents::approve_controlled_document),
         )
         .route(
             "/admin/documents/{id}/revisions",
-            post(handlers::glp_compliance::create_revision),
+            post(handlers::controlled_documents::create_revision),
         )
         .route(
-            "/admin/documents/{id}/acknowledge",
-            post(handlers::glp_compliance::acknowledge_document),
+            "/admin/documents/{id}/revisions/{version}/download",
+            get(handlers::controlled_documents::download_revision),
+        )
+        // 同仁閱讀與簽閱已發行的文件
+        .route(
+            "/released-documents",
+            get(handlers::controlled_documents::list_released_documents),
+        )
+        .route(
+            "/released-documents/{id}/download",
+            get(handlers::controlled_documents::download_released_document),
+        )
+        .route(
+            "/released-documents/{id}/acknowledge",
+            post(handlers::controlled_documents::acknowledge_document),
         )
         // Management Reviews (管理審查)
         .route(

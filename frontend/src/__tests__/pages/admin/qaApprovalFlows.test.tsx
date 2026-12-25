@@ -14,7 +14,7 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: () => {} },
 }))
 
-const { qaPlan, glp, apiGet } = vi.hoisted(() => ({
+const { qaPlan, documents, glp, apiGet } = vi.hoisted(() => ({
   qaPlan: {
     listNonConformances: vi.fn(),
     getNonConformance: vi.fn(),
@@ -23,12 +23,12 @@ const { qaPlan, glp, apiGet } = vi.hoisted(() => ({
     createCapa: vi.fn(),
     updateCapa: vi.fn(),
   },
-  glp: {
+  documents: {
     listControlledDocuments: vi.fn(),
-    createControlledDocument: vi.fn(),
     updateControlledDocument: vi.fn(),
     approveControlledDocument: vi.fn(),
-    acknowledgeDocument: vi.fn(),
+  },
+  glp: {
     listChangeRequests: vi.fn(),
     createChangeRequest: vi.fn(),
     updateChangeRequest: vi.fn(),
@@ -38,6 +38,7 @@ const { qaPlan, glp, apiGet } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/api/qaPlan', () => qaPlan)
+vi.mock('@/lib/api/controlledDocuments', async (importOriginal) => ({ ...(await importOriginal<object>()), ...documents }))
 vi.mock('@/lib/api/glpCompliance', () => glp)
 vi.mock('@/lib/api', () => ({ default: { get: apiGet } }))
 vi.mock('@/stores/auth', () => ({ useAuthHasPermission: () => () => true }))
@@ -97,7 +98,7 @@ describe.each([
   {
     name: '受控文件',
     page: <DocumentControlPage />,
-    list: glp.listControlledDocuments, update: glp.updateControlledDocument, approve: glp.approveControlledDocument,
+    list: documents.listControlledDocuments, update: documents.updateControlledDocument, approve: documents.approveControlledDocument,
     submittedStatus: 'under_review',
   },
   {

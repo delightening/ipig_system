@@ -187,8 +187,10 @@ pub use geoip::GeoIpService;
 mod balance_expiration;
 pub use balance_expiration::BalanceExpirationJob;
 
+pub mod controlled_documents;
 mod glp_compliance;
 mod invitation;
+pub use controlled_documents::ControlledDocumentService;
 pub use glp_compliance::GlpComplianceService;
 mod data_export;
 pub(crate) mod data_import;

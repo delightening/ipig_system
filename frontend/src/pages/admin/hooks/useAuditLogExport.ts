@@ -8,6 +8,7 @@ import { logger } from '@/lib/logger'
 import type { UserActivityLog } from '@/types/hr'
 
 import { getCategoryLabel, getEventTypeConfig } from '../constants/auditLogs'
+import { parseFilenameFromContentDisposition } from '@/lib/download'
 
 interface ExportParams {
   dateFrom: string
@@ -67,26 +68,6 @@ async function fetchExportLogs(params: ExportParams): Promise<UserActivityLog[]>
     `/admin/audit/activities/export?${buildExportQueryString(params)}`
   )
   return response.data
-}
-
-/**
- * 從 Content-Disposition header 解析下載檔名（RFC 6266）。
- * 優先 `filename*=UTF-8''<percent-encoded>`（中文用），回退 `filename="..."`。
- * 解析失敗回 null，由 caller 提供 fallback。
- */
-function parseFilenameFromContentDisposition(header: string | undefined): string | null {
-  if (!header) return null
-  // RFC 5987：filename*=UTF-8''%E6%93%8D...
-  const star = header.match(/filename\*\s*=\s*(?:UTF-8'[^']*')?([^;]+)/i)
-  if (star?.[1]) {
-    try {
-      return decodeURIComponent(star[1].trim().replace(/^"|"$/g, ''))
-    } catch {
-      // 落到 plain filename 路徑
-    }
-  }
-  const plain = header.match(/filename\s*=\s*"?([^";]+)"?/i)
-  return plain?.[1]?.trim() || null
 }
 
 export function useAuditLogExport(params: ExportParams) {

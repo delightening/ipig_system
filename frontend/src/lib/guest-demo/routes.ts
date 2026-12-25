@@ -34,12 +34,12 @@ import {
 import { DEMO_QAU_DASHBOARD } from './qau'
 import {
   DEMO_USERS, DEMO_ROLES, DEMO_PERMISSIONS, DEMO_AUDIT_LOGS,
-  DEMO_QAU_INSPECTIONS, DEMO_QAU_NCS, DEMO_QAU_SOPS,
+  DEMO_QAU_INSPECTIONS, DEMO_QAU_NCS,
   DEMO_TRAINING_RECORDS,
 } from './admin'
 import { DEMO_THREAD_LIST, DEMO_THREAD_DETAILS } from './messaging'
 import {
-  DEMO_CONTROLLED_DOCUMENTS, DEMO_CHANGE_REQUESTS, DEMO_RISKS,
+  DEMO_CONTROLLED_DOCUMENTS, DEMO_RELEASED_DOCUMENTS, DEMO_CHANGE_REQUESTS, DEMO_RISKS,
   DEMO_MANAGEMENT_REVIEWS, DEMO_FORMULATION_RECORDS, DEMO_COMPETENCY_ASSESSMENTS,
   DEMO_STUDY_REPORTS, DEMO_MONITORING_POINTS, DEMO_ENVIRONMENT_READINGS,
 } from './glp'
@@ -290,7 +290,6 @@ const exactRoutes: Record<string, unknown> = {
   // 後端路由 /qau/* (非 /admin/qau/*)；list 端點回傳 { "data": [...] }，前端取 res.data.data
   '/qau/inspections': DEMO_QAU_INSPECTIONS,
   '/qau/non-conformances': DEMO_QAU_NCS,
-  '/qau/sop': DEMO_QAU_SOPS,
   // /qau/schedules 後端回 { data: [...] }，前端取 res.data.data
   '/qau/schedules': { data: DEMO_QA_SCHEDULES },
   // QAU Dashboard 使用 useGuestQuery 自帶 fallback，不依賴此 interceptor，仍設定以防萬一
@@ -299,6 +298,7 @@ const exactRoutes: Record<string, unknown> = {
   '/admin/audit/alerts/recent': DEMO_SECURITY_ALERTS.data,
 
   // === GLP 合規（8 頁；list 端點回傳 { data: [...] }，前端取 res.data.data） ===
+  '/released-documents': { data: DEMO_RELEASED_DOCUMENTS },
   '/admin/documents': { data: DEMO_CONTROLLED_DOCUMENTS },
   '/admin/change-requests': { data: DEMO_CHANGE_REQUESTS },
   '/admin/risks': { data: DEMO_RISKS },

@@ -427,6 +427,8 @@ const ENTITY_TYPE_LABEL_KEYS: Record<string, string> = {
   // GLP 合規
   reference_standard: 'adminUsers.audit.entityType.referenceStandard',
   document_revision: 'adminUsers.audit.entityType.documentRevision',
+  controlled_document: 'adminUsers.audit.entityType.controlledDocument',
+  document_acknowledgment: 'adminUsers.audit.entityType.documentAcknowledgment',
   risk_entry: 'adminUsers.audit.entityType.riskEntry',
   change_request: 'adminUsers.audit.entityType.changeRequest',
   monitoring_point: 'adminUsers.audit.entityType.monitoringPoint',

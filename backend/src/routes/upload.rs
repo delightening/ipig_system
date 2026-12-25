@@ -31,7 +31,10 @@ pub fn routes() -> Router<AppState> {
             "/animals/import/weights",
             post(handlers::import_weight_data),
         )
-        .route("/qau/sop/{id}/upload", post(handlers::upload_sop_document))
+        .route(
+            "/admin/documents/{id}/upload",
+            post(handlers::upload_controlled_document),
+        )
         // 資安稽核 L-4：訊息附件上傳自 routes/messaging.rs 移入，改套 upload_rate_limit。
         .route(
             "/messages/attachments",

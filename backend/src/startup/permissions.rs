@@ -118,8 +118,6 @@ pub async fn ensure_required_permissions(pool: &sqlx::PgPool) -> Result<()> {
         ("qau.inspection.manage", "QAU 管理稽查報告", "qau", "建立、編輯、關閉稽查報告"),
         ("qau.nc.view", "QAU 檢視不符合事項", "qau", "查看 NC 與 CAPA 列表"),
         ("qau.nc.manage", "QAU 管理不符合事項", "qau", "建立、指派、結案不符合事項"),
-        ("qau.sop.view", "QAU 檢視 SOP", "qau", "查看 SOP 文件列表"),
-        ("qau.sop.manage", "QAU 管理 SOP", "qau", "建立、版本控制 SOP 文件"),
         ("qau.schedule.view", "QAU 檢視稽查排程", "qau", "查看年度稽查計畫"),
         ("qau.schedule.manage", "QAU 管理稽查排程", "qau", "建立、維護年度稽查計畫"),
         // 全庫 IDXF 匯出/匯入（一鍵輸出/匯入整個資料庫）
@@ -148,6 +146,7 @@ pub async fn ensure_required_permissions(pool: &sqlx::PgPool) -> Result<()> {
         ("glp.management_review.manage", "管理管理審查", "glp", "建立、編輯管理審查"),
         // 文件控制系統 (DMS)
         ("dms.document.view", "查看受控文件", "dms", "檢視受控文件列表與詳情"),
+        ("dms.document.read", "閱讀已發行文件", "dms", "閱讀、下載並簽閱已核准發行的 SOP；看不到草稿、審查中與已廢止的文件"),
         ("dms.document.manage", "管理受控文件", "dms", "建立、編輯、審核受控文件"),
         ("dms.document.approve", "核准受控文件", "dms", "核准受控文件發行"),
         // 風險管理
@@ -912,6 +911,9 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
                 // 第二個可執行者」，而不是把它變成日常操作——本碼的說明文字
                 // （`003_seed.sql:329`）本來就寫著「僅供稀有／緊急情境使用」。
                 "signature.invalidate",
+                // 受控文件核准：QA-01-00-00 §4.2「機構負責人：負責各階文件核准」
+                "dms.document.view",
+                "dms.document.approve",
                 // Dashboard
                 "dashboard.view",
             ],
@@ -931,8 +933,8 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
                 "qau.inspection.manage",
                 "qau.nc.view",
                 "qau.nc.manage",
-                "qau.sop.view",
-                "qau.sop.manage",
+                "dms.document.view",
+                "dms.document.manage",
                 "qau.schedule.view",
                 "qau.schedule.manage",
                 // 2026-09-06（P0-1，使用者裁定）：撤銷電子簽章。
@@ -1098,6 +1100,35 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         ON CONFLICT DO NOTHING
     "#,
     )
+    .execute(pool)
+    .await?;
+
+    // 已發行 SOP 開放機構內同仁閱讀與簽閱（使用者 2026-12-24 決定）。
+    // 委託人、計畫主持人與審查委員可能是外部人員，不預設開放。
+    let document_read_roles = [
+        "admin",
+        "SYSTEM_ADMIN",
+        "DIRECTOR",
+        "VET",
+        "ADMIN_STAFF",
+        "EXPERIMENT_STAFF",
+        "INTERN",
+        "PURCHASING",
+        "WAREHOUSE_MANAGER",
+        "EQUIPMENT_MAINTENANCE",
+        "IACUC_STAFF",
+        "QAU",
+    ];
+    sqlx::query(
+        r#"
+        INSERT INTO role_permissions (role_id, permission_id)
+        SELECT r.id, p.id
+        FROM roles r CROSS JOIN permissions p
+        WHERE r.code = ANY($1::text[]) AND p.code = 'dms.document.read'
+        ON CONFLICT DO NOTHING
+    "#,
+    )
+    .bind(&document_read_roles[..])
     .execute(pool)
     .await?;
 

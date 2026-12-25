@@ -63,7 +63,7 @@ const TrainingRecordsPage = lazy(() => import('@/pages/admin/TrainingRecordsPage
 const QAUDashboardPage = lazy(() => import('@/pages/admin/QAUDashboardPage').then(m => ({ default: m.QAUDashboardPage })))
 const QAInspectionPage = lazy(() => import('@/pages/admin/QAInspectionPage').then(m => ({ default: m.QAInspectionPage })))
 const QANonConformancePage = lazy(() => import('@/pages/admin/QANonConformancePage').then(m => ({ default: m.QANonConformancePage })))
-const QASopPage = lazy(() => import('@/pages/admin/QASopPage').then(m => ({ default: m.QASopPage })))
+const SopReadingPage = lazy(() => import('@/pages/documents/SopReadingPage').then(m => ({ default: m.SopReadingPage })))
 const QASchedulePage = lazy(() => import('@/pages/admin/QASchedulePage').then(m => ({ default: m.QASchedulePage })))
 // GLP Compliance Pages
 const DocumentControlPage = lazy(() => import('@/pages/admin/DocumentControlPage').then(m => ({ default: m.DocumentControlPage })))
@@ -423,17 +423,19 @@ function App() {
                         <QANonConformancePage />
                       </RequirePermission>
                     } />
-                    <Route path="/admin/qau/sop" element={
-                      <RequirePermission permission="qau.sop.view">
-                        <QASopPage />
-                      </RequirePermission>
-                    } />
+                    {/* 品保 SOP 清單已併入受控文件；保留舊網址供既有書籤使用 */}
+                    <Route path="/admin/qau/sop" element={<Navigate to="/admin/document-control" replace />} />
                     <Route path="/admin/qau/schedules" element={
                       <RequirePermission permission="qau.schedule.view">
                         <QASchedulePage />
                       </RequirePermission>
                     } />
                     {/* GLP Compliance Pages */}
+                    <Route path="/sop-reading" element={
+                      <RequirePermission permission="dms.document.read">
+                        <SopReadingPage />
+                      </RequirePermission>
+                    } />
                     <Route path="/admin/document-control" element={
                       <RequirePermission permission="dms.document.view">
                         <DocumentControlPage />

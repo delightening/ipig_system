@@ -7,6 +7,7 @@ mod application_notice;
 mod audit;
 pub mod audit_diff;
 mod calendar;
+pub mod controlled_documents;
 mod document;
 mod equipment;
 mod euthanasia;

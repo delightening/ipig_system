@@ -9,7 +9,6 @@
  * 型別定義來源：`@/lib/api/glpCompliance`。
  */
 import type {
-  ControlledDocument,
   ChangeRequest,
   RiskEntry,
   ManagementReview,
@@ -19,6 +18,7 @@ import type {
   MonitoringPoint,
   EnvironmentReading,
 } from '@/lib/api/glpCompliance'
+import type { ControlledDocument, ReleasedDocument } from '@/lib/api/controlledDocuments'
 
 // ============================================================
 // 文件控制（Controlled Documents）— GET /admin/documents
@@ -31,7 +31,13 @@ export const DEMO_CONTROLLED_DOCUMENTS: ControlledDocument[] = [
     title: '範例品質手冊（示範資料）',
     doc_type: 'quality_manual',
     category: '品質系統',
+    description: null,
     current_version: 3,
+    version_label: 'C',
+    released_version: 3,
+    released_version_label: 'C',
+    has_file: true,
+    ack_count: 6,
     status: 'active',
     effective_date: '2025-01-01',
     review_due_date: '2026-01-01',
@@ -49,7 +55,13 @@ export const DEMO_CONTROLLED_DOCUMENTS: ControlledDocument[] = [
     title: '範例動物飼育標準作業程序（示範資料）',
     doc_type: 'sop',
     category: '動物照護',
+    description: null,
     current_version: 2,
+    version_label: 'B',
+    released_version: 2,
+    released_version_label: 'B',
+    has_file: true,
+    ack_count: 6,
     status: 'active',
     effective_date: '2025-02-15',
     review_due_date: '2026-02-15',
@@ -67,7 +79,13 @@ export const DEMO_CONTROLLED_DOCUMENTS: ControlledDocument[] = [
     title: '範例試驗物質配製標準作業程序（示範資料）',
     doc_type: 'sop',
     category: '試驗操作',
+    description: null,
     current_version: 1,
+    version_label: 'A',
+    released_version: null,
+    released_version_label: null,
+    has_file: true,
+    ack_count: 0,
     status: 'under_review',
     effective_date: null,
     review_due_date: null,
@@ -85,7 +103,13 @@ export const DEMO_CONTROLLED_DOCUMENTS: ControlledDocument[] = [
     title: '範例環境監控紀錄表（示範資料）',
     doc_type: 'form',
     category: '設施環境',
+    description: null,
     current_version: 1,
+    version_label: 'A',
+    released_version: null,
+    released_version_label: null,
+    has_file: true,
+    ack_count: 0,
     status: 'draft',
     effective_date: null,
     review_due_date: null,
@@ -98,6 +122,23 @@ export const DEMO_CONTROLLED_DOCUMENTS: ControlledDocument[] = [
     updated_at: '2025-03-18T00:00:00Z',
   },
 ]
+
+// 同仁閱讀與簽閱 — GET /released-documents
+export const DEMO_RELEASED_DOCUMENTS: ReleasedDocument[] = DEMO_CONTROLLED_DOCUMENTS
+  .filter((doc) => doc.released_version !== null && doc.doc_type === 'sop')
+  .map((doc) => ({
+    id: doc.id,
+    doc_number: doc.doc_number,
+    title: doc.title,
+    doc_type: doc.doc_type,
+    category: doc.category,
+    version: doc.current_version,
+    version_label: doc.version_label,
+    change_summary: '年度審查修訂（示範資料）',
+    approved_at: doc.approved_at,
+    has_file: true,
+    my_acknowledged_at: null,
+  }))
 
 // ============================================================
 // 變更控制（Change Requests）— GET /admin/change-requests

@@ -140,26 +140,4 @@ impl AttachmentService {
             .await?;
         Ok(id)
     }
-
-    /// SOP 記錄是否存在。
-    pub async fn sop_document_exists(pool: &PgPool, sop_id: Uuid) -> Result<bool> {
-        let exists =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM qa_sop_documents WHERE id = $1)")
-                .bind(sop_id)
-                .fetch_one(pool)
-                .await?;
-        Ok(exists)
-    }
-
-    /// SOP 文件的 `(file_path, title)`；記錄不存在時回 `None`。
-    pub async fn find_sop_document_file(
-        pool: &PgPool,
-        sop_id: Uuid,
-    ) -> Result<Option<(Option<String>, String)>> {
-        let row = sqlx::query_as("SELECT file_path, title FROM qa_sop_documents WHERE id = $1")
-            .bind(sop_id)
-            .fetch_optional(pool)
-            .await?;
-        Ok(row)
-    }
 }
