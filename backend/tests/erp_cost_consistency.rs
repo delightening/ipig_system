@@ -13,7 +13,7 @@ use uuid::Uuid;
 
 use erp_backend::middleware::CurrentUser;
 use erp_backend::models::{CreateDocumentRequest, DocType, DocumentLineInput, StockLedgerQuery};
-use erp_backend::services::report::{ReportQuery, ReportService};
+use erp_backend::services::report::{PurchaseSalesCategorySummary, ReportQuery, ReportService};
 use erp_backend::services::{DocumentService, StockService};
 use erp_backend::{ActorContext, SYSTEM_USER_ID};
 
@@ -408,4 +408,82 @@ async fn a_receipt_that_cannot_be_posted_is_not_approved() {
     .await
     .expect("document");
     assert_eq!((status.as_str(), movements), ("submitted", 0));
+}
+
+/// 分類彙總：類別取自品項的 SKU 類別，銷貨成本與總帳 5200 相同，沖銷後歸零。
+#[tokio::test]
+#[serial]
+async fn category_summary_uses_the_posted_cost_and_the_sku_category() {
+    let f = setup().await;
+    // 每次執行用自己的類別，避免同一測試庫的其他品項混進來
+    let code: String = sqlx::query_scalar(
+        "SELECT c FROM (SELECT 'Z' || chr(65 + a) || chr(65 + b) AS c \
+           FROM generate_series(0, 25) a, generate_series(0, 25) b) t \
+         WHERE NOT EXISTS (SELECT 1 FROM sku_categories s WHERE s.code = t.c) LIMIT 1",
+    )
+    .fetch_one(&f.pool)
+    .await
+    .expect("free category code");
+    let name = format!("成本測試類別 {code}");
+    sqlx::query("INSERT INTO sku_categories (code, name) VALUES ($1, $2)")
+        .bind(&code)
+        .bind(&name)
+        .execute(&f.pool)
+        .await
+        .expect("seed category");
+    sqlx::query("UPDATE products SET category_code = $2 WHERE id = $1")
+        .bind(f.product)
+        .bind(&code)
+        .execute(&f.pool)
+        .await
+        .expect("set category");
+
+    f.approved(DocType::GRN, 2, "盒", Some(500)).await;
+    let issue = f.approved(DocType::SO, 1, "盒", None).await;
+
+    let row = category_row(&f, &name).await;
+    assert_eq!(row.purchase_amount, Decimal::from(1000));
+    assert_eq!(row.cogs_amount, Decimal::from(500));
+    assert_eq!(row.cogs_amount, f.posted_cogs(issue).await);
+    assert_eq!(row.gross_profit, row.sales_amount - row.cogs_amount);
+
+    // 其他帶類別的報表也要顯示同一個類別
+    let on_hand = ReportService::stock_on_hand(&f.pool, &f.query())
+        .await
+        .expect("stock_on_hand");
+    assert!(!on_hand.is_empty());
+    assert!(on_hand
+        .iter()
+        .all(|r| r.category_name.as_deref() == Some(&name)));
+    let costs = ReportService::cost_summary(&f.pool, &f.query())
+        .await
+        .expect("cost_summary");
+    let cost = costs.iter().find(|r| r.product_id == f.product);
+    assert_eq!(
+        cost.and_then(|r| r.category_name.as_deref()),
+        Some(name.as_str())
+    );
+    let used = ReportService::protocol_consumption(&f.pool, &f.query())
+        .await
+        .expect("protocol_consumption");
+    assert_eq!(used[0].category_name.as_deref(), Some(name.as_str()));
+
+    f.reverse(issue).await;
+    let row = category_row(&f, &name).await;
+    assert_eq!(row.cogs_amount, Decimal::ZERO, "領用沖銷後成本應抵銷");
+    assert_eq!(row.purchase_amount, Decimal::from(1000));
+}
+
+async fn category_row(f: &Fixture, name: &str) -> PurchaseSalesCategorySummary {
+    let query = ReportQuery {
+        product_id: None,
+        protocol_id: None,
+        ..f.query()
+    };
+    ReportService::purchase_sales_by_category(&f.pool, &query)
+        .await
+        .expect("by category")
+        .into_iter()
+        .find(|r| r.category_name == name)
+        .expect("類別應出現在彙總中")
 }

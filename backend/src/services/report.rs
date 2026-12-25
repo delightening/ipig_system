@@ -5,7 +5,9 @@ use uuid::Uuid;
 
 use crate::{
     repositories::{
-        accounting::PRODUCT_AVG_COST_SQL, product::THRESHOLDS_IN_BASE_SQL, push_taiwan_date_range,
+        accounting::PRODUCT_AVG_COST_SQL,
+        product::{CATEGORY_NAME_SQL, THRESHOLDS_IN_BASE_SQL},
+        push_taiwan_date_range,
     },
     Result,
 };
@@ -201,7 +203,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<StockOnHandReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL 與 CATEGORY_NAME_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             WITH inventory AS (
@@ -222,7 +224,7 @@ impl ReportService {
                 p.id as product_id,
                 p.sku as product_sku,
                 p.name as product_name,
-                pc.name as category_name,
+                {CATEGORY_NAME_SQL} as category_name,
                 p.base_uom,
                 COALESCE(i.qty_on_hand, 0) as qty_on_hand,
                 pac.avg_cost,
@@ -232,7 +234,6 @@ impl ReportService {
             CROSS JOIN products p
             LEFT JOIN inventory i ON w.id = i.warehouse_id AND p.id = i.product_id
             LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
-            LEFT JOIN product_categories pc ON p.category_id = pc.id
             WHERE w.is_active = true AND p.is_active = true
             "#
         ));
@@ -483,7 +484,7 @@ impl ReportService {
         pool: &PgPool,
         query: &ReportQuery,
     ) -> Result<Vec<ProtocolConsumptionReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL 與 CATEGORY_NAME_SQL，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
@@ -494,7 +495,7 @@ impl ReportService {
                 p.id as product_id,
                 p.sku as product_sku,
                 p.name as product_name,
-                pc.name as category_name,
+                {CATEGORY_NAME_SQL} as category_name,
                 p.base_uom,
                 SUM(CASE WHEN sl.direction = 'out' THEN sl.qty_base ELSE -sl.qty_base END)
                     as qty_base,
@@ -509,7 +510,6 @@ impl ReportService {
             INNER JOIN documents d ON d.id = sl.doc_id
             INNER JOIN protocols pr ON pr.id = d.protocol_id
             INNER JOIN products p ON p.id = sl.product_id
-            LEFT JOIN product_categories pc ON pc.id = p.category_id
             LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
             WHERE sl.doc_type = 'SO'
             "#
@@ -538,7 +538,7 @@ impl ReportService {
         qb.push(
             r#"
             GROUP BY d.protocol_id, pr.protocol_no, pr.iacuc_no, pr.title,
-                     p.id, p.sku, p.name, pc.name, p.base_uom
+                     p.id, p.sku, p.name, p.base_uom
             "#,
         );
         // 淨額為 0 = 領了又整筆沖掉，對「消耗了多少」這個問題沒有資訊，只會佔版面。
@@ -569,7 +569,7 @@ impl ReportService {
         pool: &PgPool,
         _query: &ReportQuery,
     ) -> Result<Vec<CostSummaryReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，本查詢沒有使用者輸入
+        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL 與 CATEGORY_NAME_SQL，本查詢沒有使用者輸入
         let results = sqlx::query_as::<_, CostSummaryReport>(sqlx::AssertSqlSafe(format!(
             r#"
             WITH inventory AS (
@@ -594,7 +594,7 @@ impl ReportService {
                 p.id as product_id,
                 p.sku as product_sku,
                 p.name as product_name,
-                pc.name as category_name,
+                {CATEGORY_NAME_SQL} as category_name,
                 i.qty_on_hand,
                 pac.avg_cost,
                 i.qty_on_hand * COALESCE(pac.avg_cost, 0) as total_value
@@ -602,7 +602,6 @@ impl ReportService {
             INNER JOIN warehouses w ON i.warehouse_id = w.id
             INNER JOIN products p ON i.product_id = p.id
             LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = p.id
-            LEFT JOIN product_categories pc ON p.category_id = pc.id
             ORDER BY w.code, p.sku
             "#
         )))
@@ -884,40 +883,76 @@ impl ReportService {
     ) -> Result<Vec<PurchaseSalesCategorySummary>> {
         let mut qb = sqlx::QueryBuilder::new(
             r#"
-            SELECT
-                COALESCE(pc.name, '未分類') as category_name,
+            WITH amounts AS (
                 -- 沖銷互抵：已核准的沖銷單（REV）依原單類型、以負值計入（見 purchase_sales_monthly）。
-                COALESCE(SUM((CASE WHEN COALESCE(od.doc_type, d.doc_type) = 'GRN' THEN dl.qty * COALESCE(dl.unit_price, 0) WHEN COALESCE(od.doc_type, d.doc_type) = 'PR' THEN -(dl.qty * COALESCE(dl.unit_price, 0)) ELSE 0 END) * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END)), 0) as purchase_amount,
-                -- R84-13：SR/RTN 已封鎖新建（業務上不存在銷貨退貨），sales_amount 不再需要扣減分支。
-                COALESCE(SUM(CASE WHEN COALESCE(od.doc_type, d.doc_type) = 'SO' THEN dl.qty * COALESCE(dl.unit_price, 0) * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END) ELSE 0 END), 0) as sales_amount,
-                0::NUMERIC(18,4) as cogs_amount,
-                COALESCE(SUM(CASE WHEN COALESCE(od.doc_type, d.doc_type) = 'SO' THEN dl.qty * COALESCE(dl.unit_price, 0) * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END) ELSE 0 END), 0) as gross_profit
-            FROM documents d
-            LEFT JOIN documents od ON od.id = d.reverses_doc_id
-            INNER JOIN document_lines dl ON d.id = dl.document_id
-            INNER JOIN products p ON dl.product_id = p.id
-            LEFT JOIN product_categories pc ON p.category_id = pc.id
-            WHERE d.status = 'approved'
-              AND COALESCE(od.doc_type, d.doc_type) IN ('GRN', 'PR', 'SO')
+                -- R84-13：SR/RTN 已封鎖新建（業務上不存在銷貨退貨），sales 不需要扣減分支。
+                SELECT
+                    dl.product_id,
+                    CASE COALESCE(od.doc_type, d.doc_type) WHEN 'GRN' THEN v.amount WHEN 'PR' THEN -v.amount ELSE 0 END as purchase,
+                    CASE COALESCE(od.doc_type, d.doc_type) WHEN 'SO' THEN v.amount ELSE 0 END as sales,
+                    0::NUMERIC as cogs
+                FROM documents d
+                LEFT JOIN documents od ON od.id = d.reverses_doc_id
+                INNER JOIN document_lines dl ON d.id = dl.document_id
+                CROSS JOIN LATERAL (
+                    SELECT dl.qty * COALESCE(dl.unit_price, 0) * (CASE WHEN d.doc_type = 'REV' THEN -1 ELSE 1 END) as amount
+                ) v
+                WHERE d.status = 'approved'
+                  AND COALESCE(od.doc_type, d.doc_type) IN ('GRN', 'PR', 'SO')
             "#,
         );
-
-        if let Some(df) = query.date_from {
-            qb.push(" AND d.doc_date >= ");
-            qb.push_bind(df);
-        }
-        if let Some(dt) = query.date_to {
-            qb.push(" AND d.doc_date <= ");
-            qb.push_bind(dt);
-        }
-
-        qb.push(" GROUP BY pc.name ORDER BY purchase_amount DESC");
+        push_doc_date_range(&mut qb, query);
+        // 銷貨成本取自核准時寫入流水的成本，與總帳 5200 同源（見 accounting::sum_issued_cost）；
+        // 早期沒有記成本的流水以目前平均成本估計，與計畫消耗報表一致。
+        qb.push(
+            r#"
+                UNION ALL
+                SELECT
+                    sl.product_id, 0, 0,
+                    ROUND(sl.qty_base * COALESCE(sl.unit_cost, pac.avg_cost, 0), 4)
+                        * (CASE WHEN sl.direction = 'out' THEN 1 ELSE -1 END)
+                FROM stock_ledger sl
+                INNER JOIN documents d ON d.id = sl.doc_id
+                LEFT JOIN documents od ON od.id = d.reverses_doc_id
+                LEFT JOIN ("#,
+        );
+        // SQL-SAFE: PRODUCT_AVG_COST_SQL 是編譯期常數，不含使用者輸入
+        qb.push(PRODUCT_AVG_COST_SQL);
+        qb.push(
+            r#") pac ON pac.product_id = sl.product_id
+                WHERE d.status = 'approved'
+                  AND COALESCE(od.doc_type, d.doc_type) = 'SO'
+            "#,
+        );
+        push_doc_date_range(&mut qb, query);
+        qb.push(") SELECT COALESCE(").push(CATEGORY_NAME_SQL).push(
+            r#", '未分類') as category_name,
+                SUM(a.purchase) as purchase_amount,
+                SUM(a.sales) as sales_amount,
+                SUM(a.cogs) as cogs_amount,
+                SUM(a.sales) - SUM(a.cogs) as gross_profit
+            FROM amounts a
+            INNER JOIN products p ON p.id = a.product_id
+            GROUP BY 1
+            ORDER BY purchase_amount DESC, category_name
+            "#,
+        );
 
         let results = qb
             .build_query_as::<PurchaseSalesCategorySummary>()
             .fetch_all(pool)
             .await?;
         Ok(results)
+    }
+}
+
+/// 依單據日期篩選（SQL 中的單據必須以 `d` 為別名）。
+fn push_doc_date_range(qb: &mut sqlx::QueryBuilder<sqlx::Postgres>, query: &ReportQuery) {
+    if let Some(from) = query.date_from {
+        qb.push(" AND d.doc_date >= ").push_bind(from);
+    }
+    if let Some(to) = query.date_to {
+        qb.push(" AND d.doc_date <= ").push_bind(to);
     }
 }
 

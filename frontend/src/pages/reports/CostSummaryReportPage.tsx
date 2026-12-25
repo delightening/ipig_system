@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import api, { CostSummaryReport } from '@/lib/api'
-import { formatNumber } from '@/lib/utils'
+import { cn, formatNumber } from '@/lib/utils'
 import { useTableSort } from '@/hooks/useTableSort'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/ui/page-header'
@@ -15,8 +16,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Download, DollarSign } from 'lucide-react'
+import { AlertTriangle, Download, DollarSign, Package } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
+import { countProducts, isMissingCost, summarizeByWarehouse } from './inventoryValue'
 
 export function CostSummaryReportPage() {
   const { t } = useTranslation()
@@ -28,10 +30,13 @@ export function CostSummaryReportPage() {
     },
   })
 
-  const { sortedData, sort, toggleSort } = useTableSort(report)
+  const [onlyMissing, setOnlyMissing] = useState(false)
+  const missing = report?.filter(isMissingCost) ?? []
+  const missingCount = countProducts(missing)
+  const { sortedData, sort, toggleSort } = useTableSort(onlyMissing ? missing : report)
+  const warehouses = summarizeByWarehouse(report ?? [])
 
   const totalValue = report?.reduce((sum, r) => sum + parseFloat(r.total_value || '0'), 0) || 0
-  const totalQty = report?.reduce((sum, r) => sum + parseFloat(r.qty_on_hand || '0'), 0) || 0
 
   const exportToCSV = () => {
     if (!report) return
@@ -85,23 +90,54 @@ export function CostSummaryReportPage() {
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t('reportsPages.costSummary.totalQtyOnHand')}</CardTitle>
-            <DollarSign className="h-4 w-4 text-primary" />
+            <CardTitle className="text-sm font-medium">{t('reportsPages.costSummary.itemCount')}</CardTitle>
+            <Package className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{formatNumber(totalQty, 0)}</div>
+            <div className="text-2xl font-bold">{countProducts(report ?? [])}</div>
           </CardContent>
         </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">{t('reportsPages.costSummary.itemCount')}</CardTitle>
-            <DollarSign className="h-4 w-4 text-status-purple-text" />
+            <CardTitle className="text-sm font-medium">{t('reportsPages.costSummary.missingCostCount')}</CardTitle>
+            <AlertTriangle className="h-4 w-4 text-status-warning-text" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{report?.length || 0}</div>
+            <div className="text-2xl font-bold">{missingCount}</div>
           </CardContent>
         </Card>
       </div>
+
+      {missingCount > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-status-warning-border bg-status-warning-bg px-4 py-2.5 text-sm text-status-warning-text">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span className="flex-1">{t('reportsPages.costSummary.missingCostHint', { count: missingCount })}</span>
+          <Button variant="outline" size="sm" onClick={() => setOnlyMissing((v) => !v)}>
+            {t(onlyMissing ? 'reportsPages.costSummary.showAll' : 'reportsPages.costSummary.showMissing')}
+          </Button>
+        </div>
+      )}
+
+      {warehouses.length > 0 && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium">{t('reportsPages.costSummary.byWarehouse')}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y">
+              {warehouses.map((w) => (
+                <li key={w.warehouse_id} className="flex items-baseline gap-4 py-2 text-sm">
+                  <span className="font-medium">{w.warehouse_name}</span>
+                  <span className="ml-auto text-muted-foreground">
+                    {t('reportsPages.costSummary.warehouseItems', { count: w.itemCount })}
+                  </span>
+                  <span className="w-32 text-right font-medium tabular-nums">${formatNumber(w.value, 2)}</span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="rounded-lg border bg-card overflow-hidden">
         <Table>
@@ -141,8 +177,8 @@ export function CostSummaryReportPage() {
                   <TableCell className="text-right">
                     {row.avg_cost ? `$${formatNumber(row.avg_cost, 2)}` : '-'}
                   </TableCell>
-                  <TableCell className="text-right font-medium text-status-success-text">
-                    {row.total_value ? `$${formatNumber(row.total_value, 2)}` : '-'}
+                  <TableCell className={cn('text-right font-medium', isMissingCost(row) ? 'text-status-warning-text' : 'text-status-success-text')}>
+                    {isMissingCost(row) ? t('reportsPages.costSummary.noCost') : `$${formatNumber(row.total_value ?? 0, 2)}`}
                   </TableCell>
                 </TableRow>
               ))
