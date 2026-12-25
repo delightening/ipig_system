@@ -7,11 +7,12 @@ use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
-    constants::ROLE_IACUC_STAFF,
+    constants::{ROLE_IACUC_CHAIR, ROLE_IACUC_STAFF},
     middleware::{ActorContext, CurrentUser},
     models::{
-        Amendment, AmendmentListItem, AmendmentQuery, AmendmentReviewAssignmentResponse,
-        AmendmentStatusHistory, AmendmentVersion, ApplyAmendmentRequest,
+        Amendment, AmendmentChairDecisionRequest, AmendmentListItem, AmendmentQuery,
+        AmendmentReviewAssignmentResponse, AmendmentStatus, AmendmentStatusHistory,
+        AmendmentVersion, AmendmentVetReviewRequest, ApplyAmendmentRequest,
         ChangeAmendmentStatusRequest, ClassifyAmendmentRequest, CreateAmendmentRequest,
         CreateHistoricalAmendmentRequest, FinalizeHistoricalAmendmentRequest,
         MarkAmendmentEffectiveRequest, PendingCountResponse, ProtocolVersion,
@@ -21,6 +22,42 @@ use crate::{
     services::{access, AmendmentService, NotificationService},
     AppError, AppState, Result,
 };
+
+/// 背景發送變更申請的狀態通知；失敗只記錄，不影響已完成的操作。
+fn spawn_amendment_notice(
+    state: &AppState,
+    amendment: &Amendment,
+    operator_id: Uuid,
+    reason: Option<String>,
+) {
+    let db = state.db.clone();
+    let config = state.config.clone();
+    let amendment = amendment.clone();
+    tokio::spawn(async move {
+        let protocol_no: Option<String> =
+            sqlx::query_scalar("SELECT protocol_no FROM protocols WHERE id = $1")
+                .bind(amendment.protocol_id)
+                .fetch_optional(&db)
+                .await
+                .ok()
+                .flatten();
+        if let Err(e) = NotificationService::new(db)
+            .notify_amendment_progress(
+                amendment.id,
+                amendment.protocol_id,
+                &protocol_no.unwrap_or_default(),
+                &amendment.title,
+                &amendment.status.as_str().to_lowercase(),
+                operator_id,
+                reason.as_deref(),
+                Some(&config),
+            )
+            .await
+        {
+            tracing::warn!("發送修正案進度通知失敗: {e}");
+        }
+    });
+}
 
 /// 建立變更申請
 /// POST /amendments
@@ -196,41 +233,7 @@ pub async fn submit_amendment(
     let amendment =
         AmendmentService::submit(&state.db, scope, id, current_user.id, delegation).await?;
 
-    // 非同步通知 IACUC_STAFF
-    let db = state.db.clone();
-    let amendment_id = amendment.id;
-    let protocol_id = amendment.protocol_id;
-    let amendment_title = amendment.title.clone();
-    let operator_id = current_user.id;
-    let config = state.config.clone();
-    tokio::spawn(async move {
-        // 查 protocol_no
-        let protocol_no: Option<String> =
-            sqlx::query_scalar("SELECT protocol_no FROM protocols WHERE id = $1")
-                .bind(protocol_id)
-                .fetch_optional(&db)
-                .await
-                .ok()
-                .flatten();
-        let protocol_no = protocol_no.unwrap_or_default();
-
-        let svc = NotificationService::new(db);
-        if let Err(e) = svc
-            .notify_amendment_progress(
-                amendment_id,
-                protocol_id,
-                &protocol_no,
-                &amendment_title,
-                "submitted",
-                operator_id,
-                None,
-                Some(&config),
-            )
-            .await
-        {
-            tracing::warn!("發送修正案進度通知失敗: {e}");
-        }
-    });
+    spawn_amendment_notice(&state, &amendment, current_user.id, None);
 
     Ok(Json(amendment))
 }
@@ -248,6 +251,48 @@ pub async fn classify_amendment(
 
     let actor = ActorContext::User(current_user.clone());
     let amendment = AmendmentService::classify(&state.db, &actor, id, &req).await?;
+    spawn_amendment_notice(&state, &amendment, current_user.id, req.remark);
+    Ok(Json(amendment))
+}
+
+/// 獸醫師審查主要變更
+/// POST /amendments/:id/vet-review
+pub async fn vet_review_amendment(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AmendmentVetReviewRequest>,
+) -> Result<Json<Amendment>> {
+    require_permission!(current_user, "aup.protocol.vet_review");
+    req.validate()?;
+    let amendment = AmendmentService::get_by_id(&state.db, id).await?;
+    check_amendment_access(&state.db, id, amendment.protocol_id, &current_user).await?;
+
+    let actor = ActorContext::User(current_user.clone());
+    let amendment = AmendmentService::vet_review(&state.db, &actor, id, &req).await?;
+    spawn_amendment_notice(&state, &amendment, current_user.id, req.comment);
+    Ok(Json(amendment))
+}
+
+/// 召集人簽核審查同意書（AD-04-01-05），或退回補正
+/// POST /amendments/:id/chair-decision
+pub async fn decide_amendment_as_chair(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<AmendmentChairDecisionRequest>,
+) -> Result<Json<Amendment>> {
+    // 執行秘書也有 change_status，不能用該權限放行；審查同意書只能由召集人簽
+    if !current_user.is_admin() && !current_user.roles.iter().any(|r| r == ROLE_IACUC_CHAIR) {
+        return Err(AppError::Forbidden("只有召集人可以簽核審查同意書".into()));
+    }
+    req.validate()?;
+    let amendment = AmendmentService::get_by_id(&state.db, id).await?;
+    check_amendment_access(&state.db, id, amendment.protocol_id, &current_user).await?;
+
+    let actor = ActorContext::User(current_user.clone());
+    let amendment = AmendmentService::chair_decide(&state.db, &actor, id, &req).await?;
+    spawn_amendment_notice(&state, &amendment, current_user.id, req.comment);
     Ok(Json(amendment))
 }
 
@@ -264,40 +309,7 @@ pub async fn start_amendment_review(
 
     let amendment = AmendmentService::start_review(&state.db, id, current_user.id).await?;
 
-    // 非同步通知審查委員
-    let db = state.db.clone();
-    let amendment_id = amendment.id;
-    let protocol_id = amendment.protocol_id;
-    let amendment_title = amendment.title.clone();
-    let operator_id = current_user.id;
-    let config = state.config.clone();
-    tokio::spawn(async move {
-        let protocol_no: Option<String> =
-            sqlx::query_scalar("SELECT protocol_no FROM protocols WHERE id = $1")
-                .bind(protocol_id)
-                .fetch_optional(&db)
-                .await
-                .ok()
-                .flatten();
-        let protocol_no = protocol_no.unwrap_or_default();
-
-        let svc = NotificationService::new(db);
-        if let Err(e) = svc
-            .notify_amendment_progress(
-                amendment_id,
-                protocol_id,
-                &protocol_no,
-                &amendment_title,
-                "under_review",
-                operator_id,
-                None,
-                Some(&config),
-            )
-            .await
-        {
-            tracing::warn!("發送修正案進度通知失敗: {e}");
-        }
-    });
+    spawn_amendment_notice(&state, &amendment, current_user.id, None);
 
     Ok(Json(amendment))
 }
@@ -337,6 +349,12 @@ pub async fn record_amendment_decision(
     let actor = ActorContext::User(current_user.clone());
     let assignment = AmendmentService::record_decision(&state.db, &actor, id, &req).await?;
 
+    // 最後一位委員決定後狀態才會改變，這時才通知下一關或申請人
+    let amendment = AmendmentService::get_by_id(&state.db, id).await?;
+    if amendment.status != AmendmentStatus::UnderReview {
+        spawn_amendment_notice(&state, &amendment, current_user.id, None);
+    }
+
     // 返回完整資訊
     let assignments = AmendmentService::get_review_assignments(&state.db, id).await?;
     let result = assignments
@@ -363,42 +381,7 @@ pub async fn change_amendment_status(
     let actor = ActorContext::User(current_user.clone());
     let amendment = AmendmentService::change_status(&state.db, &actor, id, &req).await?;
 
-    // 非同步通知
-    let db = state.db.clone();
-    let amendment_id = amendment.id;
-    let protocol_id = amendment.protocol_id;
-    let amendment_title = amendment.title.clone();
-    let new_status = amendment.status.as_str().to_lowercase();
-    let operator_id = current_user.id;
-    let remark = req.remark.clone();
-    let config = state.config.clone();
-    tokio::spawn(async move {
-        let protocol_no: Option<String> =
-            sqlx::query_scalar("SELECT protocol_no FROM protocols WHERE id = $1")
-                .bind(protocol_id)
-                .fetch_optional(&db)
-                .await
-                .ok()
-                .flatten();
-        let protocol_no = protocol_no.unwrap_or_default();
-
-        let svc = NotificationService::new(db);
-        if let Err(e) = svc
-            .notify_amendment_progress(
-                amendment_id,
-                protocol_id,
-                &protocol_no,
-                &amendment_title,
-                &new_status,
-                operator_id,
-                remark.as_deref(),
-                Some(&config),
-            )
-            .await
-        {
-            tracing::warn!("發送修正案進度通知失敗: {e}");
-        }
-    });
+    spawn_amendment_notice(&state, &amendment, current_user.id, req.remark);
 
     Ok(Json(amendment))
 }
@@ -451,42 +434,7 @@ pub async fn mark_amendment_effective(
     let actor = ActorContext::User(current_user.clone());
     let amendment = AmendmentService::mark_effective(&state.db, &actor, id, &req).await?;
 
-    // 非同步通知（與 change_amendment_status 行為對齊）
-    let db = state.db.clone();
-    let amendment_id = amendment.id;
-    let protocol_id = amendment.protocol_id;
-    let amendment_title = amendment.title.clone();
-    let new_status = amendment.status.as_str().to_lowercase();
-    let operator_id = current_user.id;
-    let remark = req.remark.clone();
-    let config = state.config.clone();
-    tokio::spawn(async move {
-        let protocol_no: Option<String> =
-            sqlx::query_scalar("SELECT protocol_no FROM protocols WHERE id = $1")
-                .bind(protocol_id)
-                .fetch_optional(&db)
-                .await
-                .ok()
-                .flatten();
-        let protocol_no = protocol_no.unwrap_or_default();
-
-        let svc = NotificationService::new(db);
-        if let Err(e) = svc
-            .notify_amendment_progress(
-                amendment_id,
-                protocol_id,
-                &protocol_no,
-                &amendment_title,
-                &new_status,
-                operator_id,
-                remark.as_deref(),
-                Some(&config),
-            )
-            .await
-        {
-            tracing::warn!("發送修正案進度通知失敗: {e}");
-        }
-    });
+    spawn_amendment_notice(&state, &amendment, current_user.id, req.remark);
 
     Ok(Json(amendment))
 }

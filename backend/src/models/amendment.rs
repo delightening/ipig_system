@@ -13,7 +13,7 @@ use crate::models::audit_diff::AuditRedact;
 pub enum AmendmentType {
     /// 主要變更：送委員審查（AD-04-01 §6.2.2.1）
     Major,
-    /// 次要變更：執行秘書核可（AD-04-01 §6.2.2.2）
+    /// 次要變更：執行秘書核可後由召集人簽核（AD-04-01 §6.2.2.2）
     Minor,
     Pending, // 待分類
     /// 重大變更：不得以變更程序進行，須重新申請新計畫（AD-04-01 §6.2.1）
@@ -47,8 +47,12 @@ impl AmendmentType {
 pub enum AmendmentStatus {
     Draft,
     Submitted,
+    /// 主要變更分類後，由獸醫師先審查（AD-04-01 圖 5.2）
+    VetReview,
     Classified,
     UnderReview,
+    /// 委員全部同意（主要）或執行秘書核可（次要）後，等召集人簽核審查同意書
+    PendingChair,
     RevisionRequired,
     Resubmitted,
     Approved,
@@ -64,8 +68,10 @@ impl AmendmentStatus {
         match self {
             AmendmentStatus::Draft => "DRAFT",
             AmendmentStatus::Submitted => "SUBMITTED",
+            AmendmentStatus::VetReview => "VET_REVIEW",
             AmendmentStatus::Classified => "CLASSIFIED",
             AmendmentStatus::UnderReview => "UNDER_REVIEW",
+            AmendmentStatus::PendingChair => "PENDING_CHAIR",
             AmendmentStatus::RevisionRequired => "REVISION_REQUIRED",
             AmendmentStatus::Resubmitted => "RESUBMITTED",
             AmendmentStatus::Approved => "APPROVED",
@@ -79,8 +85,10 @@ impl AmendmentStatus {
         match self {
             AmendmentStatus::Draft => "草稿",
             AmendmentStatus::Submitted => "已提交",
+            AmendmentStatus::VetReview => "獸醫審查",
             AmendmentStatus::Classified => "已分類",
             AmendmentStatus::UnderReview => "審查中",
+            AmendmentStatus::PendingChair => "待召集人簽核",
             AmendmentStatus::RevisionRequired => "需修訂",
             AmendmentStatus::Resubmitted => "已重送",
             AmendmentStatus::Approved => "已核准",
@@ -105,6 +113,9 @@ impl AmendmentStatus {
     /// 泛型 change_status 允許的狀態轉移（CSO #3：原本零驗證 → 終態可被退回重開）。
     /// 僅允許審查工作流的前進 / 修訂往返；一律禁止由終態退回。
     /// EFFECTIVE 為目標時由 change_status 另行拒絕（需專屬生效流程）。
+    ///
+    /// 獸醫審查與召集人簽核各有專屬端點（`services/amendment/signoff.rs`），核准只能由
+    /// 召集人簽署產生；補件後重送只能走「提交」，才會回到要求補件的那一關並留下版本快照。
     pub fn can_transition_to(&self, to: AmendmentStatus) -> bool {
         use AmendmentStatus::*;
         // 終態不可再經泛型端點變更
@@ -120,13 +131,12 @@ impl AmendmentStatus {
             (Draft, Submitted)
                 | (Submitted, Classified)
                 | (Submitted, Rejected)
+                | (VetReview, Rejected)
                 | (Classified, UnderReview)
                 | (Classified, Rejected)
                 | (UnderReview, RevisionRequired)
-                | (UnderReview, Approved)
-                | (UnderReview, AdminApproved)
+                | (UnderReview, PendingChair)
                 | (UnderReview, Rejected)
-                | (RevisionRequired, Resubmitted)
                 | (RevisionRequired, Rejected)
                 | (Resubmitted, UnderReview)
                 | (Resubmitted, Rejected)
@@ -237,6 +247,39 @@ pub struct UpdateAmendmentRequest {
 pub struct ClassifyAmendmentRequest {
     pub amendment_type: AmendmentType,
     pub remark: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AmendmentVetDecision {
+    Approve,
+    Revision,
+}
+
+/// 獸醫師審查主要變更（AD-04-01 圖 5.2）。要求修訂時意見必填。
+#[derive(Debug, Deserialize, Validate)]
+pub struct AmendmentVetReviewRequest {
+    pub decision: AmendmentVetDecision,
+    #[validate(length(max = 1000, message = "審查意見不可超過 1000 字"))]
+    pub comment: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum AmendmentChairDecision {
+    Approve,
+    Return,
+}
+
+/// 召集人簽核審查同意書（AD-04-01-05）。核准須輸入密碼簽署；退回須填原因。
+#[derive(Debug, Deserialize, Validate)]
+pub struct AmendmentChairDecisionRequest {
+    pub decision: AmendmentChairDecision,
+    #[validate(length(max = 1000, message = "說明不可超過 1000 字"))]
+    pub comment: Option<String>,
+    pub password: Option<String>,
+    pub handwriting_svg: Option<String>,
+    pub stroke_data: Option<serde_json::Value>,
 }
 
 /// 變更狀態請求
@@ -365,7 +408,7 @@ pub struct AmendmentListItem {
     pub submitted_by_name: Option<String>,
     #[sqlx(default)]
     pub classified_by_name: Option<String>,
-    /// 這件現在卡在誰手上（目前僅待分類 / 已分類待送審兩關有值）。
+    /// 這件現在卡在誰手上（審查中各關有值）。
     /// `skip` 而非 `default` 的理由同 `DocumentListItem::pending_owner`：
     /// `PendingOwner` 不是 DB 型別、沒有 `Decode`。
     #[sqlx(skip)]
@@ -421,9 +464,9 @@ mod tests {
         assert!(Draft.can_transition_to(Submitted));
         assert!(Submitted.can_transition_to(Classified));
         assert!(Classified.can_transition_to(UnderReview));
-        assert!(UnderReview.can_transition_to(Approved));
+        assert!(UnderReview.can_transition_to(PendingChair));
+        assert!(VetReview.can_transition_to(Rejected));
         assert!(UnderReview.can_transition_to(RevisionRequired));
-        assert!(RevisionRequired.can_transition_to(Resubmitted));
         assert!(Resubmitted.can_transition_to(UnderReview));
     }
 
@@ -433,6 +476,15 @@ mod tests {
         assert!(!Submitted.can_transition_to(UnderReview));
         // 跳過審查直接核准
         assert!(!Draft.can_transition_to(Approved));
+        // 核准只能由召集人簽署產生，不可用狀態選單
+        for from in [Submitted, VetReview, Classified, UnderReview, PendingChair] {
+            assert!(!from.can_transition_to(Approved), "{from:?}");
+            assert!(!from.can_transition_to(AdminApproved), "{from:?}");
+        }
+        // 不可跳過獸醫審查；重送只能走「提交」
+        assert!(!VetReview.can_transition_to(Classified));
+        assert!(!VetReview.can_transition_to(UnderReview));
+        assert!(!RevisionRequired.can_transition_to(Resubmitted));
         // 自我轉移
         assert!(!UnderReview.can_transition_to(UnderReview));
         // EFFECTIVE 由專屬流程處理，泛型不可達（且來源非終態時也不在白名單）

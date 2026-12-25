@@ -9,6 +9,8 @@
 //! | 計畫委員會審查（`UNDER_REVIEW`） | `review_assignments`（`review.rs:119`）；**僅 IACUC 行政方可見** | Role |
 //! | 計畫需修正（`*_REVISION_REQUIRED`） | 球在申請人身上 | Applicant |
 //! | 變更申請待分類（`SUBMITTED` / `RESUBMITTED`） | `aup.amendment.classify`（`handlers/amendment.rs:235`） | Role |
+//! | 變更申請獸醫審查（`VET_REVIEW`） | `aup.protocol.vet_review` | Role |
+//! | 變更申請待召集人簽核（`PENDING_CHAIR`） | 角色 `IACUC_CHAIR` | Role |
 //! | 變更申請已分類待送審（`CLASSIFIED`） | `aup.protocol.change_status`（`handlers/amendment.rs:347`、`:405`） | Role |
 //! | 變更申請委員會審查（`UNDER_REVIEW`） | `amendment_review_assignments`；**僅 IACUC 行政方可見** | Role |
 //! | 變更申請需修正（`REVISION_REQUIRED`） | 球在申請人身上 | Applicant |
@@ -48,6 +50,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::constants::ROLE_IACUC_CHAIR;
 use crate::error::AppError;
 use crate::middleware::CurrentUser;
 use crate::models::{PendingOwner, PendingOwnerKind};
@@ -59,6 +62,8 @@ const STAGE_PROTOCOL_VET_REVIEW: &str = "aup_protocol_vet_review";
 const STAGE_PROTOCOL_UNDER_REVIEW: &str = "aup_protocol_under_review";
 const STAGE_PROTOCOL_REVISION: &str = "aup_protocol_revision";
 const STAGE_AMENDMENT_CLASSIFY: &str = "aup_amendment_classify";
+const STAGE_AMENDMENT_VET_REVIEW: &str = "aup_amendment_vet_review";
+const STAGE_AMENDMENT_CHAIR_SIGN: &str = "aup_amendment_chair_sign";
 const STAGE_AMENDMENT_TO_REVIEW: &str = "aup_amendment_to_review";
 const STAGE_AMENDMENT_UNDER_REVIEW: &str = "aup_amendment_under_review";
 const STAGE_AMENDMENT_REVISION: &str = "aup_amendment_revision";
@@ -301,7 +306,7 @@ struct AmendmentStageRow {
     updated_at: DateTime<Utc>,
 }
 
-/// 變更申請：待分類與已分類待送審兩關。
+/// 變更申請：待分類、獸醫審查、已分類待送審、待召集人簽核，以及委員會與申請人兩關。
 pub async fn resolve_for_amendments(
     pool: &PgPool,
     amendment_ids: &[Uuid],
@@ -315,7 +320,8 @@ pub async fn resolve_for_amendments(
         r#"
         SELECT id, status::text AS status, submitted_at, classified_at, updated_at
         FROM amendments
-        WHERE id = ANY($1) AND status::text IN ('SUBMITTED', 'RESUBMITTED', 'CLASSIFIED')
+        WHERE id = ANY($1) AND status::text IN
+              ('SUBMITTED', 'RESUBMITTED', 'VET_REVIEW', 'CLASSIFIED', 'PENDING_CHAIR')
         "#,
     )
     .bind(amendment_ids)
@@ -347,6 +353,20 @@ pub async fn resolve_for_amendments(
         .map(since_classified)
         .collect();
 
+    // 這兩關期間不能編輯，最後一次寫入就是進入該關的時間
+    let entered_at_update = |status: &str| -> Vec<PendingRow> {
+        rows.iter()
+            .filter(|r| r.status == status)
+            .map(|r| PendingRow {
+                id: r.id,
+                excluded: None,
+                since: Some(r.updated_at),
+            })
+            .collect()
+    };
+    let vet_review = entered_at_update("VET_REVIEW");
+    let chair_sign = entered_at_update("PENDING_CHAIR");
+
     let mut result = resolve_single_stage(
         pool,
         STAGE_AMENDMENT_CLASSIFY,
@@ -363,6 +383,27 @@ pub async fn resolve_for_amendments(
             None,
             CandidateSource::Permission(PERMISSION_CHANGE_STATUS),
             &to_review,
+        )
+        .await?,
+    );
+
+    result.extend(
+        resolve_single_stage(
+            pool,
+            STAGE_AMENDMENT_VET_REVIEW,
+            None,
+            CandidateSource::Permission("aup.protocol.vet_review"),
+            &vet_review,
+        )
+        .await?,
+    );
+    result.extend(
+        resolve_single_stage(
+            pool,
+            STAGE_AMENDMENT_CHAIR_SIGN,
+            None,
+            CandidateSource::AnyRole(&[ROLE_IACUC_CHAIR]),
+            &chair_sign,
         )
         .await?,
     );
