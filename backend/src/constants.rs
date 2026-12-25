@@ -163,6 +163,8 @@ pub const REFRESH_TOKEN_REVOKED_ADMIN_LOGOUT: &str = "admin_logout";
 pub const REFRESH_TOKEN_REVOKED_IDLE_TIMEOUT: &str = "idle_timeout";
 /// SEC-AUDIT-009: refresh 時 token family 自登入起算超過絕對上限時的撤銷 reason
 pub const REFRESH_TOKEN_REVOKED_ABSOLUTE_TIMEOUT: &str = "absolute_timeout";
+/// SEC-28: 同時登入裝置超過上限，最久沒活動的裝置被登出時的撤銷 reason
+pub const REFRESH_TOKEN_REVOKED_SESSION_LIMIT: &str = "session_limit";
 /// SEC-AUDIT-009: 絕對 session 上限（分鐘）。自登入起算，不因活動或 token rotation 延長。
 ///
 /// 2026-05-18: 480 (8h) → 1440 (24h)。原值 8h 與 idle timeout (8h) 重疊，違反
