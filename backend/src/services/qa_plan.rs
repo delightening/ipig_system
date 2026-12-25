@@ -12,8 +12,8 @@ use crate::{
         CreateCapaRequest, CreateInspectionRequest, CreateNcRequest, CreateScheduleRequest,
         CreateSopRequest, InspectionQuery, NcDetail, NcQuery, QaAuditSchedule, QaCapa,
         QaInspection, QaInspectionAudit, QaInspectionDetail, QaInspectionWithInspector,
-        QaNonConformanceWithDetails, QaScheduleDetail, QaSopDocumentWithAck, ScheduleQuery,
-        SopQuery, UpdateCapaRequest, UpdateInspectionRequest, UpdateNcRequest,
+        QaNonConformance, QaNonConformanceWithDetails, QaScheduleDetail, QaSopDocumentWithAck,
+        ScheduleQuery, SopQuery, UpdateCapaRequest, UpdateInspectionRequest, UpdateNcRequest,
         UpdateScheduleItemRequest, UpdateScheduleRequest, UpdateSopRequest,
     },
     repositories::qa_plan as repo,
@@ -207,8 +207,7 @@ impl QaPlanService {
     ) -> Result<NcDetail> {
         let created_by = actor.require_user()?.id;
         let mut tx = pool.begin().await?;
-        let number = Self::generate_nc_number(&mut tx).await?;
-        let nc = repo::insert_non_conformance(&mut *tx, &number, payload, created_by).await?;
+        let nc = Self::insert_nc_tx(&mut tx, payload, None, created_by).await?;
         log_qa_tx(
             &mut tx,
             actor,
@@ -221,6 +220,18 @@ impl QaPlanService {
         tx.commit().await?;
 
         Self::get_non_conformance(pool, nc.id).await
+    }
+
+    /// 取號並寫入不符合事項；供其他模組在自己的 tx 內開立（例如校正不合格）。
+    pub(crate) async fn insert_nc_tx(
+        conn: &mut sqlx::PgConnection,
+        payload: &CreateNcRequest,
+        related_calibration_id: Option<Uuid>,
+        created_by: Uuid,
+    ) -> Result<QaNonConformance> {
+        let number = Self::generate_nc_number(conn).await?;
+        repo::insert_non_conformance(conn, &number, payload, related_calibration_id, created_by)
+            .await
     }
 
     pub async fn update_non_conformance(

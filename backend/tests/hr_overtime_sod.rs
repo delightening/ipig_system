@@ -7,8 +7,9 @@
 //
 // 規則對齊請假模組（services/hr/leave.rs）：
 //   - 不可審核自己：任何關卡、任何角色皆不放寬。
-//   - 兩關不得同人：僅在「確實無其他合格終審者」時放寬代批，
-//     否則單一審批人組織會把加班單卡死。
+//   - 送出後直接由負責人（DIRECTOR）核准；沒有合格負責人時才由管理員代批
+//     （使用者 2026-12-24 決定，取代「行政 → 管理員」兩關）。
+//   - 仍停在行政關的既有單據照走兩關，且兩關不得同人。
 
 use chrono::{NaiveDate, NaiveTime};
 use serial_test::serial;
@@ -16,7 +17,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use erp_backend::constants::{
-    ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF, ROLE_EXPERIMENT_STAFF, ROLE_SYSTEM_ADMIN,
+    ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF, ROLE_DIRECTOR, ROLE_EXPERIMENT_STAFF,
 };
 use erp_backend::middleware::{ActorContext, CurrentUser};
 use erp_backend::models::CreateOvertimeRequest;
@@ -97,11 +98,12 @@ fn payload(day: u32) -> CreateOvertimeRequest {
         // `services/hr/overtime.rs` 的 `OVERTIME_TYPE_WEEKDAY`（平日加班）；
         // 該常數所在的 `services::hr` 是私有模組，整合測試取不到，故寫字面值。
         overtime_type: "A".to_string(),
+        work_kind: None,
         reason: "SoD 測試".to_string(),
     }
 }
 
-/// 建立並送出一張加班單，回傳其 id（狀態為 pending_admin_staff）。
+/// 建立並送出一張加班單，回傳其 id（狀態為 pending_admin，待負責人）。
 async fn submitted_record(pool: &PgPool, applicant: Uuid, day: u32) -> Uuid {
     let actor = ActorContext::User(cur(applicant, &[ROLE_EXPERIMENT_STAFF]));
     let created = HrService::create_overtime(pool, &actor, &payload(day))
@@ -113,21 +115,32 @@ async fn submitted_record(pool: &PgPool, applicant: Uuid, day: u32) -> Uuid {
     created.id
 }
 
-/// 不可審核自己的加班單——這是本次修復的核心，先前直接呼叫服務即可繞過。
+/// 把單退回行政關，模擬規則更改前已送出的單據。
+async fn move_to_staff_stage(pool: &PgPool, id: Uuid) {
+    sqlx::query("UPDATE overtime_records SET status = 'pending_admin_staff' WHERE id = $1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .expect("move to staff stage");
+}
+
+async fn mk_with_role(pool: &PgPool, label: &str, role: &str) -> (Uuid, ActorContext) {
+    let id = mk_user(pool, &format!("{label}-{}@t.com", Uuid::new_v4())).await;
+    grant_role(pool, id, role).await;
+    (id, ActorContext::User(cur(id, &[role])))
+}
+
+/// 不可審核自己的加班單——即使本人就是負責人兼管理員。
 #[tokio::test]
 #[serial]
 async fn cannot_approve_own_overtime() {
     let pool = pool().await;
-    let s = Uuid::new_v4();
-    // 申請人本身具備行政與 admin 權限（最寬鬆情境），仍不得自審
-    let applicant = mk_user(&pool, &format!("selfapp-{s}@t.com")).await;
-    grant_role(&pool, applicant, ROLE_ADMIN_STAFF).await;
+    let (applicant, _) = mk_with_role(&pool, "selfapp", ROLE_DIRECTOR).await;
     grant_role(&pool, applicant, ROLE_ADMIN_LEGACY).await;
-
     let id = submitted_record(&pool, applicant, 6).await;
 
-    let actor = ActorContext::User(cur(applicant, &[ROLE_ADMIN_STAFF, ROLE_ADMIN_LEGACY]));
-    let err = HrService::approve_overtime(&pool, &actor, id, "admin_staff")
+    let actor = ActorContext::User(cur(applicant, &[ROLE_DIRECTOR, ROLE_ADMIN_LEGACY]));
+    let err = HrService::approve_overtime(&pool, &actor, id, "admin")
         .await
         .expect_err("自審應被擋下");
     assert!(
@@ -136,103 +149,94 @@ async fn cannot_approve_own_overtime() {
     );
 }
 
-/// 兩關不得同人：有其他合格終審者時，批過第一關者不得再批終審。
+/// 送出後直接到負責人；行政與管理員都不能核准或駁回，負責人核准一次即完成。
 #[tokio::test]
 #[serial]
-async fn same_person_cannot_approve_both_stages_when_another_admin_exists() {
+async fn director_confirms_in_one_step() {
     let pool = pool().await;
-    let s = Uuid::new_v4();
-    let applicant = mk_user(&pool, &format!("app-{s}@t.com")).await;
-    let admin_a = mk_user(&pool, &format!("admina-{s}@t.com")).await;
-    let admin_b = mk_user(&pool, &format!("adminb-{s}@t.com")).await;
-    grant_role(&pool, admin_a, ROLE_ADMIN_LEGACY).await;
-    grant_role(&pool, admin_b, ROLE_ADMIN_LEGACY).await;
-
+    let applicant = mk_user(&pool, &format!("one-{}@t.com", Uuid::new_v4())).await;
+    let (_, director) = mk_with_role(&pool, "dir", ROLE_DIRECTOR).await;
+    let (_, staff) = mk_with_role(&pool, "staff", ROLE_ADMIN_STAFF).await;
+    let (_, admin) = mk_with_role(&pool, "adm", ROLE_ADMIN_LEGACY).await;
     let id = submitted_record(&pool, applicant, 7).await;
-    let a = ActorContext::User(cur(admin_a, &[ROLE_ADMIN_LEGACY]));
 
-    HrService::approve_overtime(&pool, &a, id, "admin_staff")
-        .await
-        .expect("第一關應可核准");
+    for other in [&staff, &admin] {
+        let err = HrService::approve_overtime(&pool, other, id, "admin")
+            .await
+            .expect_err("有負責人時其他角色不得終審");
+        assert!(format!("{err}").contains("負責人"), "實際：{err}");
+        HrService::reject_overtime(&pool, other, id, "x")
+            .await
+            .expect_err("駁回與核准同一組判準");
+    }
 
-    // admin_b 尚未參與本單 → 存在其他合格終審者 → SoD 應收緊
-    let err = HrService::approve_overtime(&pool, &a, id, "admin")
+    let approved = HrService::approve_overtime(&pool, &director, id, "admin")
         .await
-        .expect_err("同一人不得包辦兩關");
-    assert!(
-        format!("{err}").contains("職責分離"),
-        "錯誤訊息應指出職責分離，實際：{err}"
-    );
-
-    // 換另一位負責人終審 → 應成功
-    let b = ActorContext::User(cur(admin_b, &[ROLE_ADMIN_LEGACY]));
-    let approved = HrService::approve_overtime(&pool, &b, id, "admin")
-        .await
-        .expect("其他負責人終審應成功");
+        .expect("負責人核准");
     assert_eq!(approved.status, "approved");
 }
 
-/// 代批放寬：確實沒有其他合格終審者時，同一人可完成兩關，
-/// 否則單一審批人組織的加班單會永久卡住。
-///
-/// ⚠️ 本例必須營造「全庫只剩一位合格終審者」，而
-/// `final_stage_has_other_approver` 是**全域**查詢，因此無可避免要暫時停用
-/// 其他 admin。為了不把共用測試 DB 留在髒狀態（會讓平行執行的其他測試
-/// 隨機失敗），這裡：
-///   1. 先記下被動到的 user id；
-///   2. 兩次核准都用 `Result` 承接、**不在中途 panic**；
-///   3. 還原 `is_active` 之後才做斷言；
-///   4. 本檔三例皆掛 `#[serial]`——否則本例的停用會與
-///      `same_person_cannot_approve_both_stages_*`（需要 admin_b 保持啟用）
-///      在同一 binary 內對撞，變成間歇性紅燈。
-///
-/// ⚠️ 殘留風險：`#[serial]` 只序列化**同一測試 binary 內**的案例，擋不住
-/// cargo 平行執行的其他 binary。上面第 1–3 點把窗口壓到最小，但要根治得等
-/// 測試 DB 改成每個 binary 獨立（另案）。
+/// 既有單據仍走兩關；批過行政關的負責人，在還有其他負責人時不得再終審。
 #[tokio::test]
 #[serial]
-async fn sole_admin_may_approve_both_stages() {
+async fn legacy_two_stage_record_needs_two_people() {
     let pool = pool().await;
-    let s = Uuid::new_v4();
-    let applicant = mk_user(&pool, &format!("app2-{s}@t.com")).await;
-    let admin = mk_user(&pool, &format!("solo-{s}@t.com")).await;
-    grant_role(&pool, admin, ROLE_ADMIN_LEGACY).await;
-
+    let applicant = mk_user(&pool, &format!("two-{}@t.com", Uuid::new_v4())).await;
+    let (both, _) = mk_with_role(&pool, "both", ROLE_DIRECTOR).await;
+    grant_role(&pool, both, ROLE_ADMIN_STAFF).await;
+    let both = ActorContext::User(cur(both, &[ROLE_DIRECTOR, ROLE_ADMIN_STAFF]));
+    let (_, other) = mk_with_role(&pool, "other", ROLE_DIRECTOR).await;
     let id = submitted_record(&pool, applicant, 8).await;
+    move_to_staff_stage(&pool, id).await;
 
-    // 先取出「除了本例的 admin 之外、目前仍啟用」的合格終審者
-    let others: Vec<(Uuid,)> = sqlx::query_as(
-        "SELECT DISTINCT u.id FROM users u \
-         JOIN user_roles ur ON ur.user_id = u.id \
-         JOIN roles r ON r.id = ur.role_id \
-         WHERE r.code IN ($1, $2) AND u.is_active = true AND u.id <> $3",
+    HrService::approve_overtime(&pool, &both, id, "admin_staff")
+        .await
+        .expect("行政關");
+    let err = HrService::approve_overtime(&pool, &both, id, "admin")
+        .await
+        .expect_err("同一人不得包辦兩關");
+    assert!(format!("{err}").contains("職責分離"), "實際：{err}");
+
+    let approved = HrService::approve_overtime(&pool, &other, id, "admin")
+        .await
+        .expect("其他負責人終審");
+    assert_eq!(approved.status, "approved");
+}
+
+/// 負責人自己的加班單、且沒有其他負責人時，由管理員代批，否則會永久卡住。
+///
+/// 必須營造「全庫沒有其他在職負責人」，而名單是全域查詢，故暫時停用其他負責人：
+/// 中途以 `Result` 承接、還原後才斷言，避免把共用測試庫留在髒狀態。
+#[tokio::test]
+#[serial]
+async fn admin_covers_when_the_only_director_is_the_applicant() {
+    let pool = pool().await;
+    let (applicant, _) = mk_with_role(&pool, "solo", ROLE_DIRECTOR).await;
+    let (admin_id, admin) = mk_with_role(&pool, "cover", ROLE_ADMIN_LEGACY).await;
+    let id = submitted_record(&pool, applicant, 9).await;
+
+    let others: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE users SET is_active = false WHERE is_active AND id <> $1 AND id IN ( \
+             SELECT ur.user_id FROM user_roles ur JOIN roles r ON r.id = ur.role_id \
+             WHERE r.code = $2) \
+         RETURNING id",
     )
-    .bind(ROLE_SYSTEM_ADMIN)
-    .bind(ROLE_ADMIN_LEGACY)
-    .bind(admin)
+    .bind(applicant)
+    .bind(ROLE_DIRECTOR)
     .fetch_all(&pool)
     .await
-    .expect("query other admins");
-    let other_ids: Vec<Uuid> = others.into_iter().map(|(id,)| id).collect();
+    .expect("deactivate other directors");
 
-    sqlx::query("UPDATE users SET is_active = false WHERE id = ANY($1)")
-        .bind(&other_ids)
-        .execute(&pool)
-        .await
-        .expect("deactivate other admins");
-
-    // 中途不 panic，確保底下的還原一定會執行
-    let a = ActorContext::User(cur(admin, &[ROLE_ADMIN_LEGACY]));
-    let first = HrService::approve_overtime(&pool, &a, id, "admin_staff").await;
-    let second = HrService::approve_overtime(&pool, &a, id, "admin").await;
+    let notified = HrService::current_overtime_stage_approvers(&pool, id).await;
+    let result = HrService::approve_overtime(&pool, &admin, id, "admin").await;
 
     sqlx::query("UPDATE users SET is_active = true WHERE id = ANY($1)")
-        .bind(&other_ids)
+        .bind(&others)
         .execute(&pool)
         .await
-        .expect("restore other admins");
+        .expect("restore directors");
 
-    first.expect("第一關應可核准");
-    let approved = second.expect("無其他合格終審者時應放寬代批");
-    assert_eq!(approved.status, "approved");
+    let notified = notified.expect("resolve approvers");
+    assert!(notified.contains(&admin_id) && !notified.contains(&applicant));
+    assert_eq!(result.expect("管理員代批").status, "approved");
 }

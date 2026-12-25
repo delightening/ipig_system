@@ -15,9 +15,9 @@ use serial_test::serial;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use erp_backend::constants::{ROLE_ADMIN_LEGACY, ROLE_EXPERIMENT_STAFF};
+use erp_backend::constants::{ROLE_DIRECTOR, ROLE_EXPERIMENT_STAFF};
 use erp_backend::middleware::{ActorContext, CurrentUser};
-use erp_backend::models::CreateOvertimeRequest;
+use erp_backend::models::{CreateOvertimeRequest, UpdateOvertimeRequest};
 use erp_backend::services::{AuditService, HrService};
 
 #[path = "common/test_db.rs"]
@@ -90,34 +90,34 @@ fn payload(day: u32, overtime_type: &str) -> CreateOvertimeRequest {
         start_time: NaiveTime::from_hms_opt(18, 0, 0).expect("valid time"),
         end_time: NaiveTime::from_hms_opt(20, 0, 0).expect("valid time"),
         overtime_type: overtime_type.to_string(),
+        work_kind: None,
         reason: "防重／作廢測試".to_string(),
     }
 }
 
-/// 建單 → 送審 → 兩關核准（兩位不同負責人，避開 SoD），回傳加班單 id。
-async fn approved_record(
+/// 建單 → 送審 → 負責人核准，回傳加班單 id。
+async fn approved_record(pool: &PgPool, applicant: Uuid, director: Uuid, day: u32) -> Uuid {
+    approve_payload(pool, applicant, director, &payload(day, "C")).await
+}
+
+async fn approve_payload(
     pool: &PgPool,
     applicant: Uuid,
-    admin_a: Uuid,
-    admin_b: Uuid,
-    day: u32,
+    director: Uuid,
+    payload: &CreateOvertimeRequest,
 ) -> Uuid {
     let actor = ActorContext::User(cur(applicant, &[ROLE_EXPERIMENT_STAFF]));
-    let created = HrService::create_overtime(pool, &actor, &payload(day, "C"))
+    let created = HrService::create_overtime(pool, &actor, payload)
         .await
         .expect("create overtime");
     HrService::submit_overtime(pool, &actor, created.id)
         .await
         .expect("submit overtime");
 
-    let a = ActorContext::User(cur(admin_a, &[ROLE_ADMIN_LEGACY]));
-    HrService::approve_overtime(pool, &a, created.id, "admin_staff")
+    let director = ActorContext::User(cur(director, &[ROLE_DIRECTOR]));
+    let approved = HrService::approve_overtime(pool, &director, created.id, "admin")
         .await
-        .expect("第一關核准");
-    let b = ActorContext::User(cur(admin_b, &[ROLE_ADMIN_LEGACY]));
-    let approved = HrService::approve_overtime(pool, &b, created.id, "admin")
-        .await
-        .expect("終審核准");
+        .expect("負責人核准");
     assert_eq!(approved.status, "approved");
     created.id
 }
@@ -183,7 +183,7 @@ async fn rejected_record_does_not_block_recreate() {
     let s = Uuid::new_v4();
     let applicant = mk_user(&pool, &format!("rej-{s}@t.com")).await;
     let admin = mk_user(&pool, &format!("rejadm-{s}@t.com")).await;
-    grant_role(&pool, admin, ROLE_ADMIN_LEGACY).await;
+    grant_role(&pool, admin, ROLE_DIRECTOR).await;
 
     let actor = ActorContext::User(cur(applicant, &[ROLE_EXPERIMENT_STAFF]));
     let first = HrService::create_overtime(&pool, &actor, &payload(11, "A"))
@@ -192,7 +192,7 @@ async fn rejected_record_does_not_block_recreate() {
     HrService::submit_overtime(&pool, &actor, first.id)
         .await
         .expect("送審");
-    let admin_actor = ActorContext::User(cur(admin, &[ROLE_ADMIN_LEGACY]));
+    let admin_actor = ActorContext::User(cur(admin, &[ROLE_DIRECTOR]));
     HrService::reject_overtime(&pool, &admin_actor, first.id, "時段填錯")
         .await
         .expect("駁回");
@@ -210,14 +210,12 @@ async fn void_marks_record_and_releases_comp_time() {
     let s = Uuid::new_v4();
     let applicant = mk_user(&pool, &format!("void-{s}@t.com")).await;
     let admin_a = mk_user(&pool, &format!("voida-{s}@t.com")).await;
-    let admin_b = mk_user(&pool, &format!("voidb-{s}@t.com")).await;
-    grant_role(&pool, admin_a, ROLE_ADMIN_LEGACY).await;
-    grant_role(&pool, admin_b, ROLE_ADMIN_LEGACY).await;
+    grant_role(&pool, admin_a, ROLE_DIRECTOR).await;
 
-    let id = approved_record(&pool, applicant, admin_a, admin_b, 12).await;
+    let id = approved_record(&pool, applicant, admin_a, 12).await;
     assert_eq!(comp_time_rows(&pool, id).await, 1, "核准後應授出補休");
 
-    let admin_actor = ActorContext::User(cur(admin_a, &[ROLE_ADMIN_LEGACY]));
+    let admin_actor = ActorContext::User(cur(admin_a, &[ROLE_DIRECTOR]));
     let voided = HrService::void_overtime(&pool, &admin_actor, id, "  補登重跑造成的重複單  ")
         .await
         .expect("作廢應成功");
@@ -245,18 +243,16 @@ async fn cannot_void_when_comp_time_already_used() {
     let s = Uuid::new_v4();
     let applicant = mk_user(&pool, &format!("used-{s}@t.com")).await;
     let admin_a = mk_user(&pool, &format!("useda-{s}@t.com")).await;
-    let admin_b = mk_user(&pool, &format!("usedb-{s}@t.com")).await;
-    grant_role(&pool, admin_a, ROLE_ADMIN_LEGACY).await;
-    grant_role(&pool, admin_b, ROLE_ADMIN_LEGACY).await;
+    grant_role(&pool, admin_a, ROLE_DIRECTOR).await;
 
-    let id = approved_record(&pool, applicant, admin_a, admin_b, 13).await;
+    let id = approved_record(&pool, applicant, admin_a, 13).await;
     sqlx::query("UPDATE comp_time_balances SET used_hours = 4 WHERE overtime_record_id = $1")
         .bind(id)
         .execute(&pool)
         .await
         .expect("mark comp time used");
 
-    let admin_actor = ActorContext::User(cur(admin_a, &[ROLE_ADMIN_LEGACY]));
+    let admin_actor = ActorContext::User(cur(admin_a, &[ROLE_DIRECTOR]));
     let err = HrService::void_overtime(&pool, &admin_actor, id, "想作廢")
         .await
         .expect_err("補休已使用應擋下");
@@ -275,14 +271,12 @@ async fn cannot_void_own_overtime() {
     let s = Uuid::new_v4();
     let owner_admin = mk_user(&pool, &format!("own-{s}@t.com")).await;
     let admin_a = mk_user(&pool, &format!("owna-{s}@t.com")).await;
-    let admin_b = mk_user(&pool, &format!("ownb-{s}@t.com")).await;
-    grant_role(&pool, owner_admin, ROLE_ADMIN_LEGACY).await;
-    grant_role(&pool, admin_a, ROLE_ADMIN_LEGACY).await;
-    grant_role(&pool, admin_b, ROLE_ADMIN_LEGACY).await;
+    grant_role(&pool, owner_admin, ROLE_DIRECTOR).await;
+    grant_role(&pool, admin_a, ROLE_DIRECTOR).await;
 
-    let id = approved_record(&pool, owner_admin, admin_a, admin_b, 14).await;
+    let id = approved_record(&pool, owner_admin, admin_a, 14).await;
 
-    let actor = ActorContext::User(cur(owner_admin, &[ROLE_ADMIN_LEGACY]));
+    let actor = ActorContext::User(cur(owner_admin, &[ROLE_DIRECTOR]));
     let err = HrService::void_overtime(&pool, &actor, id, "自己作廢自己")
         .await
         .expect_err("不得作廢自己的單");
@@ -300,11 +294,9 @@ async fn void_requires_admin_and_reason() {
     let s = Uuid::new_v4();
     let applicant = mk_user(&pool, &format!("perm-{s}@t.com")).await;
     let admin_a = mk_user(&pool, &format!("perma-{s}@t.com")).await;
-    let admin_b = mk_user(&pool, &format!("permb-{s}@t.com")).await;
-    grant_role(&pool, admin_a, ROLE_ADMIN_LEGACY).await;
-    grant_role(&pool, admin_b, ROLE_ADMIN_LEGACY).await;
+    grant_role(&pool, admin_a, ROLE_DIRECTOR).await;
 
-    let id = approved_record(&pool, applicant, admin_a, admin_b, 15).await;
+    let id = approved_record(&pool, applicant, admin_a, 15).await;
 
     let staff = ActorContext::User(cur(applicant, &[ROLE_EXPERIMENT_STAFF]));
     let err = HrService::void_overtime(&pool, &staff, id, "沒有權限")
@@ -315,7 +307,7 @@ async fn void_requires_admin_and_reason() {
         "錯誤訊息應指出權限不足，實際：{err}"
     );
 
-    let admin_actor = ActorContext::User(cur(admin_a, &[ROLE_ADMIN_LEGACY]));
+    let admin_actor = ActorContext::User(cur(admin_a, &[ROLE_DIRECTOR]));
     let err = HrService::void_overtime(&pool, &admin_actor, id, "   ")
         .await
         .expect_err("空白理由應被擋下");
@@ -324,4 +316,96 @@ async fn void_requires_admin_and_reason() {
         "錯誤訊息應指出理由必填，實際：{err}"
     );
     assert_eq!(comp_time_rows(&pool, id).await, 1, "擋下時不得動到餘額");
+}
+
+/// 國定假日上午值班、下午加班：各記實際起訖，補休合計只給一天；
+/// 作廢持有補休的那筆時，補休移給同日另一筆。
+#[tokio::test]
+#[serial]
+async fn duty_and_overtime_on_one_holiday_share_one_comp_day() {
+    let pool = pool().await;
+    let s = Uuid::new_v4();
+    let applicant = mk_user(&pool, &format!("duty-{s}@t.com")).await;
+    let director = mk_user(&pool, &format!("dutydir-{s}@t.com")).await;
+    grant_role(&pool, director, ROLE_DIRECTOR).await;
+
+    let t = |h, m| NaiveTime::from_hms_opt(h, m, 0).expect("valid time");
+    let mut duty = payload(16, "C");
+    duty.work_kind = Some("duty".into());
+    (duty.start_time, duty.end_time) = (t(8, 30), t(12, 10));
+    let mut overtime = payload(16, "C");
+    (overtime.start_time, overtime.end_time) = (t(13, 0), t(15, 25));
+
+    let duty_id = approve_payload(&pool, applicant, director, &duty).await;
+    let ot_id = approve_payload(&pool, applicant, director, &overtime).await;
+
+    type Row = (String, f64, f64, f64, f64);
+    let load = |id: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_as::<_, Row>(
+                "SELECT o.work_kind, o.hours::float8, o.weighted_hours::float8, \
+                        o.comp_time_hours::float8, b.original_hours::float8 \
+                 FROM overtime_records o JOIN comp_time_balances b ON b.overtime_record_id = o.id \
+                 WHERE o.id = $1",
+            )
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("load record")
+        }
+    };
+    assert_eq!(load(duty_id).await, ("duty".into(), 3.6667, 0.0, 8.0, 8.0));
+    assert_eq!(
+        load(ot_id).await,
+        ("overtime".into(), 2.4167, 4.8333, 0.0, 0.0),
+        "同日第二筆不得再給一天補休"
+    );
+
+    let actor = ActorContext::User(cur(director, &[ROLE_DIRECTOR]));
+    HrService::void_overtime(&pool, &actor, duty_id, "登錄錯誤")
+        .await
+        .expect("作廢值班");
+    let moved = load(ot_id).await;
+    assert_eq!((moved.3, moved.4), (8.0, 8.0), "補休應移給仍有效的加班");
+}
+
+/// 改草稿的時間或性質時，時數與倍率要一起重算。
+#[tokio::test]
+#[serial]
+async fn updating_a_draft_recalculates_hours() {
+    let pool = pool().await;
+    let applicant = mk_user(&pool, &format!("upd-{}@t.com", Uuid::new_v4())).await;
+    let actor = ActorContext::User(cur(applicant, &[ROLE_EXPERIMENT_STAFF]));
+    let draft = HrService::create_overtime(&pool, &actor, &payload(17, "A"))
+        .await
+        .expect("建立");
+
+    let updated = HrService::update_overtime(
+        &pool,
+        &actor,
+        draft.id,
+        &UpdateOvertimeRequest {
+            start_time: None,
+            end_time: NaiveTime::from_hms_opt(18, 25, 0),
+            overtime_type: None,
+            work_kind: None,
+            reason: None,
+        },
+    )
+    .await
+    .expect("修改");
+    assert_eq!(updated.hours.to_string(), "0.4167", "25 分鐘不得捨入");
+    assert_eq!(updated.start_time.time(), payload(17, "A").start_time);
+
+    let to_duty = UpdateOvertimeRequest {
+        start_time: None,
+        end_time: None,
+        overtime_type: None,
+        work_kind: Some("duty".into()),
+        reason: None,
+    };
+    HrService::update_overtime(&pool, &actor, draft.id, &to_duty)
+        .await
+        .expect_err("平日不能改成值班");
 }

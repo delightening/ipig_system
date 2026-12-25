@@ -28,13 +28,15 @@ function getStatusBadge(t: TFunction, status: string) {
 
 interface TodayClockTabProps {
     todayAttendance: AttendanceWithUser | null | undefined
+    /** 昨天上班、還沒下班的跨夜紀錄；有值時下班卡打在這一筆 */
+    openShift: AttendanceWithUser | null | undefined
     clockInPending: boolean
     clockOutPending: boolean
     onClockIn: () => void
     onClockOut: () => void
 }
 
-export function TodayClockTab({ todayAttendance, clockInPending, clockOutPending, onClockIn, onClockOut }: TodayClockTabProps) {
+export function TodayClockTab({ todayAttendance, openShift, clockInPending, clockOutPending, onClockIn, onClockOut }: TodayClockTabProps) {
     const { t } = useTranslation()
     // R49 follow-up：guest 看到完整頁面 + 按鈕，但按鈕 disabled 並提示 demo 限制。
     // 採 Gemini review：() 寫在 selector 內讓 Zustand 訂閱 boolean 結果而非函式 ref，
@@ -48,6 +50,14 @@ export function TodayClockTab({ todayAttendance, clockInPending, clockOutPending
                 <CardDescription>{t('hrPages.attendance.today.statusDescription')}</CardDescription>
             </CardHeader>
             <CardContent className="space-y-6">
+                {openShift?.clock_in_time && (
+                    <p className="rounded-lg bg-status-warning-bg p-3 text-sm text-status-warning-text" role="status">
+                        {t('hrPages.attendance.today.openShiftNotice', {
+                            date: openShift.work_date,
+                            time: formatTime(openShift.clock_in_time),
+                        })}
+                    </p>
+                )}
                 <div className="grid gap-4 md:grid-cols-2">
                     <Card>
                         <CardContent className="pt-6">
@@ -93,7 +103,7 @@ export function TodayClockTab({ todayAttendance, clockInPending, clockOutPending
                                     className="w-full"
                                     disabled={
                                         isGuest ||
-                                        !todayAttendance?.clock_in_time ||
+                                        !(openShift ?? todayAttendance)?.clock_in_time ||
                                         !!todayAttendance?.clock_out_time ||
                                         clockOutPending
                                     }

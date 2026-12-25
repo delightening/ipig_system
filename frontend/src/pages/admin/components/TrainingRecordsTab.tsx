@@ -11,7 +11,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
-import { Pencil, Trash2, Search, User } from 'lucide-react'
+import { Lock, Pencil, ShieldCheck, Search, User } from 'lucide-react'
 import { format } from 'date-fns'
 import { getDateFnsLocale } from '@/lib/utils'
 import type { TrainingRecordWithUser, TrainingUser } from '../types/training'
@@ -24,6 +24,7 @@ interface TrainingRecordsTabProps {
   canManage: boolean
   canManageAll: boolean
   isGuestUser?: boolean
+  currentUserId?: string
   records: TrainingRecordWithUser[]
   isLoading: boolean
   totalPages: number
@@ -37,7 +38,7 @@ interface TrainingRecordsTabProps {
   setKeyword: (keyword: string) => void
   filteredUsers: TrainingUser[]
   onEdit: (record: TrainingRecordWithUser) => void
-  onDelete: (record: TrainingRecordWithUser) => void
+  onVerify: (record: TrainingRecordWithUser) => void
 }
 
 export function TrainingRecordsTab({
@@ -56,11 +57,14 @@ export function TrainingRecordsTab({
   setKeyword,
   filteredUsers,
   onEdit,
-  onDelete,
+  onVerify,
   isGuestUser = false,
+  currentUserId,
 }: TrainingRecordsTabProps) {
   const { t } = useTranslation()
   const { sortedData, sort, toggleSort } = useTableSort(records)
+  const canEdit = (r: TrainingRecordWithUser) =>
+    isGuestUser || (!r.verified_at && (canManageAll || (canManage && r.user_id === currentUserId)))
 
   return (
     <Card>
@@ -130,14 +134,15 @@ export function TrainingRecordsTab({
                     <SortableTableHead sortKey="completed_at" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort}>{t('admin.trainingRecordsTab.colCompletedAt')}</SortableTableHead>
                     <SortableTableHead sortKey="expires_at" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort}>{t('admin.trainingRecordsTab.colExpiresAt')}</SortableTableHead>
                     <TableHead>{t('admin.trainingRecordsTab.colNotes')}</TableHead>
+                    <TableHead>{t('admin.trainingRecordsTab.colVerification')}</TableHead>
                     <TableHead className="w-[100px] text-right">{t('common.actions')}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {isLoading ? (
-                    <TableRow><TableCell colSpan={6} className="p-0"><TableSkeleton rows={8} cols={6} /></TableCell></TableRow>
+                    <TableRow><TableCell colSpan={7} className="p-0"><TableSkeleton rows={8} cols={7} /></TableCell></TableRow>
                   ) : records.length === 0 ? (
-                    <TableEmptyRow colSpan={6} icon={FileText} title={t('admin.trainingRecordsTab.empty')} />
+                    <TableEmptyRow colSpan={7} icon={FileText} title={t('admin.trainingRecordsTab.empty')} />
                   ) : (
                     (sortedData ?? records).map((r) => (
                     <TableRow key={r.id}>
@@ -158,24 +163,34 @@ export function TrainingRecordsTab({
                         {r.notes || '\u2014'}
                       </TableCell>
                       <TableCell>
-                        {(canManage || isGuestUser) && (
-                          <div className="flex items-center justify-end gap-1">
+                        {r.verified_at ? (
+                          <div className="flex items-start gap-1 text-sm">
+                            <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                            <span>
+                              {t('admin.trainingRecordsTab.verifiedBy', {
+                                name: r.verified_by_name ?? '\u2014',
+                                date: format(new Date(r.verified_at), 'yyyy/MM/dd', { locale: getDateFnsLocale() }),
+                              })}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-sm text-muted-foreground">{t('admin.trainingRecordsTab.unverified')}</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-1">
+                          {r.can_verify && (
+                            <Button variant="outline" size="sm" onClick={() => onVerify(r)}>
+                              <ShieldCheck className="h-4 w-4 mr-1" />
+                              {t('adminUsers.trainingRecords.verifyButton')}
+                            </Button>
+                          )}
+                          {canEdit(r) && (
                             <Button variant="ghost" size="icon" onClick={isGuestUser ? undefined : () => onEdit(r)} disabled={isGuestUser} aria-label={t('common.edit')} title={isGuestUser ? t('admin.trainingRecordsTab.guestMode') : undefined}>
                               <Pencil className="h-4 w-4" />
                             </Button>
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              onClick={isGuestUser ? undefined : () => onDelete(r)}
-                              disabled={isGuestUser}
-                              className="text-destructive hover:text-destructive"
-                              aria-label={t('common.delete')}
-                              title={isGuestUser ? t('admin.trainingRecordsTab.guestMode') : undefined}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </TableCell>
                     </TableRow>
                   )))}

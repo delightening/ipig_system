@@ -36,16 +36,19 @@ pub async fn list_overtime(
         }
     } else if query.pending_approval.unwrap_or(false) {
         let is_admin = current_user.is_admin();
-        let is_admin_staff = current_user
-            .roles
-            .contains(&crate::constants::ROLE_ADMIN_STAFF.to_string());
-        if is_admin {
-            query.status = Some("pending_admin_staff,pending_admin".to_string());
-        } else if is_admin_staff {
-            query.status = Some("pending_admin_staff".to_string());
-        } else {
-            query.status = Some("__none__".to_string());
+        let has_role = |code: &str| current_user.roles.iter().any(|r| r == code);
+        let mut stages = Vec::new();
+        if is_admin || has_role(crate::constants::ROLE_ADMIN_STAFF) {
+            stages.push("pending_admin_staff");
         }
+        if is_admin || has_role(crate::constants::ROLE_DIRECTOR) {
+            stages.push("pending_admin");
+        }
+        query.status = Some(if stages.is_empty() {
+            "__none__".to_string()
+        } else {
+            stages.join(",")
+        });
         query.user_id = None;
     } else {
         query.user_id = Some(current_user.id);
@@ -107,6 +110,12 @@ pub async fn submit_overtime(
 ) -> Result<Json<OvertimeWithUser>> {
     let actor = ActorContext::User(current_user.clone());
     let record = HrService::submit_overtime(&state.db, &actor, id).await?;
+    notify_overtime_reviewers(&state, &record);
+    Ok(Json(record))
+}
+
+/// 背景通知目前這一關的審核人（收件人由通知路由依單據狀態決定）。
+fn notify_overtime_reviewers(state: &AppState, record: &OvertimeWithUser) {
     let db = state.db.clone();
     let applicant_name = record.user_name.clone();
     let overtime_date = record.overtime_date.to_string();
@@ -121,7 +130,6 @@ pub async fn submit_overtime(
             tracing::warn!("發送加班申請通知失敗: {e}");
         }
     });
-    Ok(Json(record))
 }
 
 /// 核准加班申請
@@ -130,45 +138,14 @@ pub async fn approve_overtime(
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<OvertimeWithUser>> {
-    let is_admin = current_user.is_admin();
-    let is_admin_staff = current_user
-        .roles
-        .contains(&crate::constants::ROLE_ADMIN_STAFF.to_string());
-    if !is_admin && !is_admin_staff {
-        return Err(crate::error::AppError::Forbidden(
-            "僅行政或負責人可審核加班申請".to_string(),
-        ));
-    }
-    let current: (String, uuid::Uuid) =
-        sqlx::query_as("SELECT status, user_id FROM overtime_records WHERE id = $1")
-            .bind(id)
-            .fetch_one(&state.db)
-            .await?;
-    if current.1 == current_user.id {
-        return Err(crate::error::AppError::BusinessRule(
-            "不可審核自己的加班申請".to_string(),
-        ));
-    }
-    let (status, _applicant_id) = current;
+    // 誰能審、能不能自審由 service 在鎖定該列後判定；這裡只由目前狀態決定是哪一關。
+    let status: String = sqlx::query_scalar("SELECT status FROM overtime_records WHERE id = $1")
+        .bind(id)
+        .fetch_one(&state.db)
+        .await?;
     let approval_level = match status.as_str() {
-        "pending_admin_staff" => {
-            if is_admin_staff || is_admin {
-                "admin_staff"
-            } else {
-                return Err(crate::error::AppError::Forbidden(
-                    "此階段需要行政審核".to_string(),
-                ));
-            }
-        }
-        "pending_admin" => {
-            if is_admin {
-                "admin"
-            } else {
-                return Err(crate::error::AppError::Forbidden(
-                    "此階段需要負責人審核".to_string(),
-                ));
-            }
-        }
+        "pending_admin_staff" => "admin_staff",
+        "pending_admin" => "admin",
         _ => {
             return Err(crate::error::AppError::Validation(format!(
                 "無法審核狀態為 {} 的加班申請",
@@ -178,6 +155,9 @@ pub async fn approve_overtime(
     };
     let actor = ActorContext::User(current_user.clone());
     let record = HrService::approve_overtime(&state.db, &actor, id, approval_level).await?;
+    if record.status == "pending_admin" {
+        notify_overtime_reviewers(&state, &record);
+    }
     // R72-3：最終核准（approved）後通知申請人（中間階段不發）
     if record.status == "approved" {
         let db = state.db.clone();
@@ -268,15 +248,6 @@ pub async fn reject_overtime(
     Path(id): Path<Uuid>,
     Json(payload): Json<RejectOvertimeRequest>,
 ) -> Result<Json<OvertimeWithUser>> {
-    let can_reject = current_user.is_admin()
-        || current_user
-            .roles
-            .contains(&crate::constants::ROLE_ADMIN_STAFF.to_string());
-    if !can_reject {
-        return Err(crate::error::AppError::Forbidden(
-            "僅行政或負責人可駁回加班申請".to_string(),
-        ));
-    }
     let actor = ActorContext::User(current_user.clone());
     let record = HrService::reject_overtime(&state.db, &actor, id, &payload.reason).await?;
     Ok(Json(record))

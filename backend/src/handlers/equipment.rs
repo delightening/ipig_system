@@ -170,7 +170,12 @@ pub async fn create_calibration(
     Extension(current_user): Extension<CurrentUser>,
     Json(payload): Json<CreateCalibrationRequest>,
 ) -> Result<(StatusCode, Json<EquipmentCalibration>)> {
-    let record = EquipmentService::create_calibration(&state.db, &payload, &current_user).await?;
+    let record = EquipmentService::create_calibration(
+        &state.db,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -180,8 +185,13 @@ pub async fn update_calibration(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateCalibrationRequest>,
 ) -> Result<Json<EquipmentCalibration>> {
-    let record =
-        EquipmentService::update_calibration(&state.db, id, &payload, &current_user).await?;
+    let record = EquipmentService::update_calibration(
+        &state.db,
+        id,
+        &payload,
+        &ActorContext::User(current_user),
+    )
+    .await?;
     Ok(Json(record))
 }
 
@@ -190,7 +200,7 @@ pub async fn delete_calibration(
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
 ) -> Result<StatusCode> {
-    EquipmentService::delete_calibration(&state.db, id, &current_user).await?;
+    EquipmentService::delete_calibration(&state.db, id, &ActorContext::User(current_user)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

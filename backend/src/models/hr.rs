@@ -165,17 +165,19 @@ pub struct OvertimeRecord {
     pub end_time: DateTime<Utc>,
     pub hours: Decimal,
     pub overtime_type: String,
+    /// 工作性質：`overtime`（加班）或 `duty`（值班，僅假日）
+    pub work_kind: String,
     pub multiplier: Decimal,
     pub comp_time_hours: Decimal,
     pub comp_time_expires_at: NaiveDate,
     pub comp_time_used_hours: Decimal,
     /// 計費單位：hour=平日按時數分段(A)；day=值班按天(B/C/D)
     pub calc_unit: String,
-    /// 平日加班前 2 小時時數（×1.33）
+    /// 平日加班前 2 小時時數（×4/3）
     pub tier1_hours: Decimal,
-    /// 平日加班超過 2 小時時數（×1.66）
+    /// 平日加班超過 2 小時時數（×5/3）
     pub tier2_hours: Decimal,
-    /// 加權係數時數 = tier1×1.33 + tier2×1.66（供薪資模組換算加班費）
+    /// 加權係數時數 = tier1×4/3 + tier2×5/3，假日加班為時數×2，值班為 0（供薪資模組換算加班費）
     pub weighted_hours: Decimal,
     /// 值班天數（calc_unit=day 時使用，B/C/D）
     pub day_count: Decimal,
@@ -207,6 +209,8 @@ pub struct OvertimeWithUser {
     pub end_time: DateTime<Utc>,
     pub hours: Decimal,
     pub overtime_type: String,
+    /// 工作性質：`overtime`（加班）或 `duty`（值班，僅假日）
+    pub work_kind: String,
     pub multiplier: Decimal,
     pub comp_time_hours: Decimal,
     pub comp_time_expires_at: NaiveDate,
@@ -244,6 +248,8 @@ pub struct CreateOvertimeRequest {
     pub start_time: NaiveTime,
     pub end_time: NaiveTime,
     pub overtime_type: String,
+    /// `overtime`（預設）或 `duty`（值班，僅假日）
+    pub work_kind: Option<String>,
     pub reason: String,
 }
 
@@ -252,6 +258,7 @@ pub struct UpdateOvertimeRequest {
     pub start_time: Option<NaiveTime>,
     pub end_time: Option<NaiveTime>,
     pub overtime_type: Option<String>,
+    pub work_kind: Option<String>,
     pub reason: Option<String>,
 }
 

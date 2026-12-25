@@ -1,20 +1,29 @@
 // 校正 / 確效 / 查核（calibrations）
 
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 use validator::Validate;
 
 use crate::{
     error::AppError,
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     models::{
-        CalibrationQuery, CalibrationWithEquipment, CreateCalibrationRequest, EquipmentCalibration,
+        audit_diff::DataDiff, CalibrationQuery, CalibrationWithEquipment, CreateCalibrationRequest,
+        CreateNcRequest, Equipment, EquipmentCalibration, EquipmentStatus, NcSeverity, NcSource,
         PaginatedResponse, UpdateCalibrationRequest,
     },
-    repositories, Result,
+    repositories,
+    services::{
+        audit::{ActivityLogEntry, AuditEntity},
+        AuditService, QaPlanService,
+    },
+    Result,
 };
 
-use super::{check_manage_permission, check_view_permission, EquipmentService};
+use super::{
+    check_manage_permission, check_view_permission, lock_equipment, log_equipment_tx,
+    EquipmentService,
+};
 
 impl EquipmentService {
     pub async fn list_calibrations(
@@ -87,15 +96,14 @@ impl EquipmentService {
     pub async fn create_calibration(
         pool: &PgPool,
         payload: &CreateCalibrationRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<EquipmentCalibration> {
+        let current_user = actor.require_user()?;
         check_manage_permission(current_user)?;
         payload.validate()?;
 
-        // 取得設備序號
-        let equipment = repositories::equipment::find_equipment_by_id(pool, payload.equipment_id)
-            .await?
-            .ok_or_else(|| AppError::NotFound("設備不存在".into()))?;
+        let mut tx = pool.begin().await?;
+        let equipment = lock_equipment(&mut tx, payload.equipment_id).await?;
 
         let record = sqlx::query_as::<_, EquipmentCalibration>(
             r#"
@@ -124,8 +132,21 @@ impl EquipmentService {
         .bind(&payload.measurement_uncertainty)
         .bind(&payload.validation_phase)
         .bind(&payload.protocol_number)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+        log_calibration(
+            &mut tx,
+            actor,
+            "CALIBRATION_CREATE",
+            &equipment,
+            None,
+            Some(&record),
+        )
+        .await?;
+        if is_failed_result(record.result.as_deref()) {
+            handle_failed_calibration(&mut tx, actor, current_user.id, equipment, &record).await?;
+        }
+        tx.commit().await?;
 
         Ok(record)
     }
@@ -134,14 +155,15 @@ impl EquipmentService {
         pool: &PgPool,
         id: Uuid,
         payload: &UpdateCalibrationRequest,
-        current_user: &CurrentUser,
+        actor: &ActorContext,
     ) -> Result<EquipmentCalibration> {
+        let current_user = actor.require_user()?;
         check_manage_permission(current_user)?;
         payload.validate()?;
 
-        let existing = repositories::equipment::find_equipment_calibration_by_id(pool, id)
-            .await?
-            .ok_or_else(|| AppError::NotFound("校準紀錄不存在".into()))?;
+        let mut tx = pool.begin().await?;
+        let existing = lock_calibration(&mut tx, id).await?;
+        let equipment = lock_equipment(&mut tx, existing.equipment_id).await?;
 
         let cal_type = payload
             .calibration_type
@@ -226,25 +248,209 @@ impl EquipmentService {
         .bind(measurement_uncertainty)
         .bind(validation_phase)
         .bind(protocol_number)
-        .fetch_one(pool)
+        .fetch_one(&mut *tx)
         .await?;
+        log_calibration(
+            &mut tx,
+            actor,
+            "CALIBRATION_UPDATE",
+            &equipment,
+            Some(&existing),
+            Some(&record),
+        )
+        .await?;
+        // 只有「改成不合格」才觸發：不合格的舊紀錄補填備註，不該再次停用已恢復的設備。
+        if is_failed_result(record.result.as_deref())
+            && !is_failed_result(existing.result.as_deref())
+        {
+            handle_failed_calibration(&mut tx, actor, current_user.id, equipment, &record).await?;
+        }
+        tx.commit().await?;
 
         Ok(record)
     }
 
-    pub async fn delete_calibration(
-        pool: &PgPool,
-        id: Uuid,
-        current_user: &CurrentUser,
-    ) -> Result<()> {
+    pub async fn delete_calibration(pool: &PgPool, id: Uuid, actor: &ActorContext) -> Result<()> {
+        let current_user = actor.require_user()?;
         check_manage_permission(current_user)?;
-        let result = sqlx::query("DELETE FROM equipment_calibrations WHERE id = $1")
-            .bind(id)
-            .execute(pool)
-            .await?;
-        if result.rows_affected() == 0 {
-            return Err(AppError::NotFound("校準紀錄不存在".into()));
+        let mut tx = pool.begin().await?;
+        let existing = lock_calibration(&mut tx, id).await?;
+        let nc_number: Option<String> = sqlx::query_scalar(
+            "SELECT nc_number FROM qa_non_conformances WHERE related_calibration_id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(nc_number) = nc_number {
+            return Err(AppError::Conflict(format!(
+                "此校正紀錄已開立不符合事項 {nc_number}，不能刪除"
+            )));
         }
+        let equipment = lock_equipment(&mut tx, existing.equipment_id).await?;
+        sqlx::query("DELETE FROM equipment_calibrations WHERE id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        log_calibration(
+            &mut tx,
+            actor,
+            "CALIBRATION_DELETE",
+            &equipment,
+            Some(&existing),
+            None,
+        )
+        .await?;
+        tx.commit().await?;
         Ok(())
+    }
+}
+
+/// 結果是否為不合格。畫面以選單送出「不合格」；其餘寫法供既有資料與 API 呼叫端。
+/// 刻意整串比對：「無不合格項目」這類說明文字不能被當成不合格。
+fn is_failed_result(result: Option<&str>) -> bool {
+    let Some(result) = result else { return false };
+    matches!(
+        result.trim().to_lowercase().as_str(),
+        "不合格" | "未通過" | "不通過" | "不符合" | "fail" | "failed"
+    )
+}
+
+async fn lock_calibration(conn: &mut PgConnection, id: Uuid) -> Result<EquipmentCalibration> {
+    sqlx::query_as::<_, EquipmentCalibration>(
+        "SELECT * FROM equipment_calibrations WHERE id = $1 FOR UPDATE",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?
+    .ok_or_else(|| AppError::NotFound("校準紀錄不存在".into()))
+}
+
+async fn log_calibration(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    event_type: &'static str,
+    equipment: &Equipment,
+    before: Option<&EquipmentCalibration>,
+    after: Option<&EquipmentCalibration>,
+) -> Result<()> {
+    let Some(record) = after.or(before) else {
+        return Ok(());
+    };
+    let display = format!("{} {}", equipment.name, record.calibrated_at);
+    log_equipment_tx(
+        tx,
+        actor,
+        event_type,
+        AuditEntity::new("equipment_calibration", record.id, &display),
+        before,
+        after,
+    )
+    .await
+}
+
+/// 校正不合格：使用中的設備暫停使用，並開立不符合事項（同一筆校正只開一張）。
+/// 維修中、已停用或已報廢的設備本來就不能使用，維持原狀態。
+async fn handle_failed_calibration(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    user_id: Uuid,
+    equipment: Equipment,
+    calibration: &EquipmentCalibration,
+) -> Result<()> {
+    let already_reported: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM qa_non_conformances WHERE related_calibration_id = $1)",
+    )
+    .bind(calibration.id)
+    .fetch_one(&mut **tx)
+    .await?;
+
+    if !already_reported {
+        let serial = equipment.serial_number.as_deref().unwrap_or("未填");
+        let title: String = format!("設備校正不合格：{}", equipment.name)
+            .chars()
+            .take(255)
+            .collect();
+        let nc = QaPlanService::insert_nc_tx(
+            tx,
+            &CreateNcRequest {
+                title,
+                description: format!(
+                    "設備「{}」（序號：{}）於 {} 的校正、確效或查核結果為不合格，由系統自動開立。\n報告編號：{}\n備註：{}",
+                    equipment.name,
+                    serial,
+                    calibration.calibrated_at,
+                    calibration.report_number.as_deref().unwrap_or("未填"),
+                    calibration.notes.as_deref().unwrap_or("無"),
+                ),
+                severity: NcSeverity::Major,
+                source: NcSource::SelfReport,
+                related_inspection_id: None,
+                assignee_id: None,
+                due_date: None,
+            },
+            Some(calibration.id),
+            user_id,
+        )
+        .await?;
+        AuditService::log_activity_tx(
+            tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "QA",
+                event_type: "NC_AUTO_CREATE",
+                entity: Some(AuditEntity::new("qa_non_conformance", nc.id, &nc.nc_number)),
+                data_diff: Some(DataDiff::create_only(&nc)),
+                request_context: None,
+            },
+        )
+        .await?;
+    }
+
+    if equipment.status != EquipmentStatus::Active {
+        return Ok(());
+    }
+    let after = sqlx::query_as::<_, Equipment>(
+        "UPDATE equipment SET status = $2, is_active = false, updated_at = NOW() \
+         WHERE id = $1 RETURNING *",
+    )
+    .bind(equipment.id)
+    .bind(EquipmentStatus::Inactive)
+    .fetch_one(&mut **tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO equipment_status_logs (equipment_id, old_status, new_status, changed_by, reason) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(equipment.id)
+    .bind(&equipment.status)
+    .bind(&after.status)
+    .bind(user_id)
+    .bind("校正不合格，暫停使用")
+    .execute(&mut **tx)
+    .await?;
+    log_equipment_tx(
+        tx,
+        actor,
+        "EQUIPMENT_SUSPEND",
+        AuditEntity::new("equipment", after.id, &after.name),
+        Some(&equipment),
+        Some(&after),
+    )
+    .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_failed_result;
+
+    #[test]
+    fn failed_result_matches_whole_value_only() {
+        for failed in ["不合格", " 不合格 ", "Fail", "未通過"] {
+            assert!(is_failed_result(Some(failed)), "{failed}");
+        }
+        for ok in ["合格", "無不合格項目", "pass", ""] {
+            assert!(!is_failed_result(Some(ok)), "{ok}");
+        }
+        assert!(!is_failed_result(None));
     }
 }

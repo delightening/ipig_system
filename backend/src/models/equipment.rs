@@ -169,6 +169,8 @@ pub struct UpdateEquipmentRequest {
 
 // ========== Calibrations (校正/確效/查核) ==========
 
+impl crate::models::audit_diff::AuditRedact for EquipmentCalibration {}
+
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct EquipmentCalibration {
     pub id: Uuid,

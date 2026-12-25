@@ -26,9 +26,8 @@ use serial_test::serial;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// 管理員在 `roles` 表裡的真實代碼——是 `admin` 不是 `SYSTEM_ADMIN`。
-/// （`RULES_BACKEND.md` §7.1 記載過這個坑；`constants.rs` 兩個都定義，DB 只有這個。）
-const ADMIN_ROLE: &str = "admin";
+/// 終審關的核准人是負責人；沒有合格負責人時才輪到管理員。
+const FINAL_ROLE: &str = "DIRECTOR";
 
 async fn seed_user_with_role(pool: &PgPool, label: &str, role_code: &str) -> Uuid {
     let id = Uuid::new_v4();
@@ -99,13 +98,13 @@ async fn record_approval(pool: &PgPool, overtime_id: Uuid, approver: Uuid, level
     .expect("record approval");
 }
 
-/// 目前在職、非申請人的管理員（不論批過與否）。終審關「代批」時的完整名單。
+/// 目前在職、非申請人的負責人與管理員（不論批過與否）。終審關「代批」時的完整名單。
 async fn all_admins_except(pool: &PgPool, applicant: Uuid) -> Vec<Uuid> {
     sqlx::query_scalar::<_, Uuid>(
         "SELECT DISTINCT u.id FROM users u \
          JOIN user_roles ur ON ur.user_id = u.id \
          JOIN roles r ON r.id = ur.role_id \
-         WHERE r.code IN ('SYSTEM_ADMIN', 'admin') \
+         WHERE r.code IN ('DIRECTOR', 'SYSTEM_ADMIN', 'admin') \
            AND u.is_active = true AND u.deleted_at IS NULL AND u.id <> $1",
     )
     .bind(applicant)
@@ -127,8 +126,8 @@ async fn eligible_approvers_exclude_whoever_already_approved() {
     let pool = &app.db_pool;
 
     let applicant = seed_user_with_role(pool, "ot-applicant", "EXPERIMENT_STAFF").await;
-    let admin_a = seed_user_with_role(pool, "ot-admin-a", ADMIN_ROLE).await;
-    let admin_b = seed_user_with_role(pool, "ot-admin-b", ADMIN_ROLE).await;
+    let admin_a = seed_user_with_role(pool, "ot-admin-a", FINAL_ROLE).await;
+    let admin_b = seed_user_with_role(pool, "ot-admin-b", FINAL_ROLE).await;
     let ot = seed_pending_admin_overtime(pool, applicant, 1).await;
 
     let before = HrService::final_stage_eligible_approvers(pool, &[ot])
@@ -167,8 +166,8 @@ async fn final_stage_candidates_drop_the_prior_approver() {
     let pool = &app.db_pool;
 
     let applicant = seed_user_with_role(pool, "ot2-applicant", "EXPERIMENT_STAFF").await;
-    let admin_a = seed_user_with_role(pool, "ot2-admin-a", ADMIN_ROLE).await;
-    seed_user_with_role(pool, "ot2-admin-b", ADMIN_ROLE).await;
+    let admin_a = seed_user_with_role(pool, "ot2-admin-a", FINAL_ROLE).await;
+    seed_user_with_role(pool, "ot2-admin-b", FINAL_ROLE).await;
     let ot = seed_pending_admin_overtime(pool, applicant, 2).await;
 
     let before = resolve_for_overtime(pool, &[ot]).await.expect("resolve");
@@ -203,7 +202,7 @@ async fn final_stage_restores_candidates_when_nobody_else_can_sign() {
     // 自己建足前提，不依賴種子資料裡剛好有管理員（CodeRabbit 於 #30 指出）。
     // 原本是斷言「測試庫有管理員」——那不會假綠，但 fixture 一改就會紅在錯的地方，
     // 讀的人會以為是 resolver 壞了。
-    let seeded_admin = seed_user_with_role(pool, "ot3-admin", ADMIN_ROLE).await;
+    let seeded_admin = seed_user_with_role(pool, "ot3-admin", FINAL_ROLE).await;
     let ot = seed_pending_admin_overtime(pool, applicant, 3).await;
 
     let admins = all_admins_except(pool, applicant).await;

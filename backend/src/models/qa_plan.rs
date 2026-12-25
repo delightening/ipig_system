@@ -294,6 +294,8 @@ pub struct QaNonConformance {
     pub severity: NcSeverity,
     pub source: NcSource,
     pub related_inspection_id: Option<Uuid>,
+    /// 由校正不合格自動開立時的來源校正紀錄
+    pub related_calibration_id: Option<Uuid>,
     pub assignee_id: Option<Uuid>,
     pub due_date: Option<NaiveDate>,
     pub status: NcStatus,
