@@ -310,6 +310,18 @@ pub const WAREHOUSE_CODE_LOCK_KEY: &str = "warehouse_code_gen";
 /// `pg_advisory_xact_lock(hashtext($1))` by `partner.rs::acquire_code_lock`.
 pub const PARTNER_CODE_LOCK_KEY: &str = "partner_code_gen";
 
+/// 不符合事項編號（`qa_non_conformances.nc_number`，`NC-{年}-{:04}`）生成鎖。
+/// `pg_advisory_xact_lock(hashtext($1))` by `qa_plan.rs::generate_nc_number`.
+pub const NC_NUMBERING_LOCK_KEY: &str = "qa_nc_number_gen";
+
+/// 稽查報告編號（`qa_inspections.inspection_number`，`QAI-{年}-{:04}`）生成鎖。
+/// `pg_advisory_xact_lock(hashtext($1))` by `qa_plan.rs::generate_inspection_number`.
+pub const QA_INSPECTION_NUMBERING_LOCK_KEY: &str = "qa_inspection_number_gen";
+
+/// 品保 SOP 編號（`qa_sop_documents.document_number`，`SOP-{:04}`）生成鎖。
+/// `pg_advisory_xact_lock(hashtext($1))` by `qa_plan.rs::generate_sop_number`.
+pub const QA_SOP_NUMBERING_LOCK_KEY: &str = "qa_sop_number_gen";
+
 /// 關卡待辦同步鎖（`services/notification/stages.rs::sync_stage_todos_tx`）。
 ///
 /// ⚠️ **這是本表唯一的「前綴」而非完整 key**：實際 key 為

@@ -10,7 +10,22 @@ mod disposal;
 mod idle;
 mod maintenance;
 
-use crate::{error::AppError, middleware::CurrentUser, models::EquipmentStatus, Result};
+use sqlx::{PgConnection, Postgres, Transaction};
+use uuid::Uuid;
+
+use crate::{
+    error::AppError,
+    middleware::{ActorContext, CurrentUser},
+    models::{
+        audit_diff::{AuditRedact, DataDiff},
+        Equipment, EquipmentStatus,
+    },
+    services::{
+        audit::{ActivityLogEntry, AuditEntity},
+        AuditService,
+    },
+    Result,
+};
 
 pub struct EquipmentService;
 
@@ -27,6 +42,39 @@ fn check_manage_permission(current_user: &CurrentUser) -> Result<()> {
     if !current_user.has_permission("equipment.manage") {
         return Err(AppError::Forbidden("無權管理設備".into()));
     }
+    Ok(())
+}
+
+/// 鎖定設備列並讀取目前內容，供更新與操作紀錄比對。
+async fn lock_equipment(conn: &mut PgConnection, id: Uuid) -> Result<Equipment> {
+    sqlx::query_as::<_, Equipment>("SELECT * FROM equipment WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_optional(conn)
+        .await?
+        .ok_or_else(|| AppError::NotFound("設備不存在".into()))
+}
+
+/// 寫入一筆設備操作紀錄；與資料變更同一個 tx，兩者一起成功或一起取消。
+async fn log_equipment_tx<T: serde::Serialize + AuditRedact>(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    event_type: &'static str,
+    entity: AuditEntity<'_>,
+    before: Option<&T>,
+    after: Option<&T>,
+) -> Result<()> {
+    AuditService::log_activity_tx(
+        tx,
+        actor,
+        ActivityLogEntry {
+            event_category: "EQUIPMENT",
+            event_type,
+            entity: Some(entity),
+            data_diff: Some(DataDiff::compute(before, after)),
+            request_context: None,
+        },
+    )
+    .await?;
     Ok(())
 }
 

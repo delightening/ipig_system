@@ -3116,7 +3116,7 @@
       "statusFilterLabel": "依狀態篩選",
       "emptyTitle": "尚無設備",
       "overdue": "逾期",
-      "requestIdle": "申請閒置",
+      "requestIdle": "申請閒置（停用）",
       "requestRestore": "申請恢復",
       "requestRestoreTitle": "申請恢復啟用",
       "columns": {
@@ -9053,7 +9053,6 @@
         "annualPlan": "年度計畫"
       },
       "confirm": {
-        "deleteEquipment": "確定要刪除設備「{{name}}」嗎？",
         "deleteRecord": "確定要刪除此紀錄嗎？",
         "restoreEquipment": "確定要恢復此設備為啟用狀態？",
         "approveIdle": "確定核准此閒置申請？"
@@ -9070,7 +9069,6 @@
         "fullHistory": "完整履歷"
       },
       "toast": {
-        "equipmentDeleted": "已刪除設備",
         "recordCreated": "已新增紀錄",
         "recordUpdated": "已更新紀錄",
         "recordDeleted": "已刪除紀錄",
@@ -9502,6 +9500,7 @@
         "hr": "人員管理",
         "messaging": "站內信",
         "plannedExperiment": "試驗規劃",
+        "qa": "品保",
         "protocolTemplate": "計畫書範本",
         "security": "安全"
       },
@@ -9705,6 +9704,25 @@
         "disposalApproverSignature": "報廢核准簽章",
         "disposalRestore": "取消設備報廢",
         "equipmentAutoRestore": "設備自動復原",
+        "equipmentCreate": "新增設備",
+        "equipmentUpdate": "修改設備資料",
+        "equipmentSupplierAdd": "新增設備廠商",
+        "equipmentSupplierRemove": "移除設備廠商",
+        "annualPlanCreate": "新增年度計畫項目",
+        "annualPlanUpdate": "修改年度計畫項目",
+        "annualPlanDelete": "刪除年度計畫項目",
+        "qaInspectionCreate": "新增稽查報告",
+        "qaInspectionUpdate": "修改稽查報告",
+        "ncCreate": "新增不符合事項",
+        "ncUpdate": "修改不符合事項",
+        "capaCreate": "新增矯正預防措施",
+        "capaUpdate": "修改矯正預防措施",
+        "qaSopCreate": "新增 SOP 文件",
+        "qaSopUpdate": "修改 SOP 文件",
+        "qaSopAcknowledge": "簽閱 SOP 文件",
+        "qaScheduleCreate": "新增稽查排程",
+        "qaScheduleUpdate": "修改稽查排程",
+        "qaScheduleItemUpdate": "修改稽查排程項目",
         "facilitySpeciesCreate": "建立物種",
         "facilitySpeciesUpdate": "更新物種",
         "facilitySpeciesDelete": "刪除物種",
@@ -9791,6 +9809,8 @@
         "facility": "設施",
         "equipment": "設備",
         "maintenanceRecord": "維護紀錄",
+        "equipmentAnnualPlan": "設備年度計畫",
+        "qaCapa": "矯正預防措施",
         "overtimeRecord": "加班紀錄",
         "leaveRequest": "請假申請",
         "attendanceRecord": "出勤紀錄",
