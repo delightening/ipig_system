@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Button } from '@/components/ui/button'
-import { FileUpload } from '@/components/ui/file-upload'
+import { ProtocolFileUpload } from './ProtocolFileUpload'
 import { Plus } from 'lucide-react'
 import { fieldVisibleForVersion } from '@/lib/constants/protocolVersionManifests'
 
@@ -214,7 +214,7 @@ export function SectionItems({ formData, updateWorkingContent, setFormData: _set
                   {/* Photos Upload */}
                   <div className="space-y-2">
                     <Label>{t('aup.items.photos')}</Label>
-                    <FileUpload
+                    <ProtocolFileUpload
                       value={item.photos || []}
                       onChange={(photos) => {
                         const newItems = [...formData.working_content.items.test_items]
@@ -359,7 +359,7 @@ export function SectionItems({ formData, updateWorkingContent, setFormData: _set
                   {/* Photos Upload */}
                   <div className="space-y-2">
                     <Label>{t('aup.items.photos')}</Label>
-                    <FileUpload
+                    <ProtocolFileUpload
                       value={item.photos || []}
                       onChange={(photos) => {
                         const newControls = [...formData.working_content.items.control_items]

@@ -19,7 +19,7 @@ import {
 } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
-import { Eye, FileCheck, FileText, Calendar, X } from 'lucide-react'
+import { Eye, FileCheck, FileText, Calendar, Plus, X } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { TableEmptyRow } from '@/components/ui/empty-state'
 import { formatDate } from '@/lib/utils'
@@ -154,6 +154,13 @@ export function MyProjectsPage() {
       <PageHeader
         title={t('nav.myProjects')}
         description={t('dashboard.widgets.projects.description')}
+        actions={hasPermission(PERMISSIONS.AUP_PROTOCOL_CREATE) && (
+          <GuestHide>
+            <Button size="sm" asChild>
+              <Link to="/protocols/new"><Plus className="mr-2 h-4 w-4" />{t('protocols.createNew')}</Link>
+            </Button>
+          </GuestHide>
+        )}
       />
 
       <RoleWelcomeGuide />

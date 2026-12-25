@@ -560,6 +560,7 @@
       "submitConfirm": "Are you sure you want to submit this protocol for review?",
       "submitSuccess": "Protocol submitted for review",
       "submitFailed": "Submission failed",
+      "submitIncomplete": "The protocol is incomplete and cannot be submitted",
       "statusChangeSuccess": "Status changed",
       "statusChangeFailed": "Status change failed",
       "softDelete": "Soft Delete",
@@ -1775,7 +1776,9 @@
       "subtitle": "Upload relevant documents",
       "label": "Attachments (PDF)",
       "placeholder": "Drag and drop PDF files here, or click to select files",
-      "hint": "Only PDF format supported, max 20MB per file, up to 10 files"
+      "hint": "Only PDF format supported, max 20MB per file, up to 10 files",
+      "saveDraftFirst": "Save the draft before uploading files",
+      "missingFile": "Some files have only a name; the file itself was never uploaded. Remove them and select the files again."
     },
     "signature": {
       "title": "Electronic Signature",

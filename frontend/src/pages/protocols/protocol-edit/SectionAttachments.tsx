@@ -3,7 +3,7 @@
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
-import { FileUpload } from '@/components/ui/file-upload'
+import { ProtocolFileUpload } from './ProtocolFileUpload'
 import type { SectionProps } from './types'
 
 export function SectionAttachments({ formData, updateWorkingContent: _updateWorkingContent, setFormData, t, isIACUCStaff: _isIACUCStaff }: SectionProps) {
@@ -17,7 +17,7 @@ export function SectionAttachments({ formData, updateWorkingContent: _updateWork
       <CardContent className="space-y-4">
         <div className="space-y-2">
           <Label>{t('aup.attachments.label')}</Label>
-          <FileUpload
+          <ProtocolFileUpload
             value={formData.working_content.attachments || []}
             onChange={(attachments) => {
               setFormData((prev) => ({

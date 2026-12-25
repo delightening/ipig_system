@@ -182,25 +182,12 @@ export function SectionAnimals({ formData, updateWorkingContent, setFormData: _s
                             type="number"
                             min="3"
                             step="1"
-                            value={animal.age_min || ''}
+                            value={animal.age_min ?? ''}
                             onChange={(e) => {
                               const newAnimals = [...formData.working_content.animals.animals]
-                              const value = parseInt(e.target.value)
-                              if (value >= 3) {
-                                newAnimals[index].age_min = value
-                                // If max age is less than or equal to new min age, auto-adjust max age
-                                if (newAnimals[index].age_max !== undefined && newAnimals[index].age_max <= value) {
-                                  newAnimals[index].age_max = value + 1
-                                }
-                              } else if (value < 3 && value > 0) {
-                                newAnimals[index].age_min = 3
-                                // If max age is less than or equal to 3, auto-adjust max age
-                                if (newAnimals[index].age_max !== undefined && newAnimals[index].age_max <= 3) {
-                                  newAnimals[index].age_max = 4
-                                }
-                              } else {
-                                newAnimals[index].age_min = undefined
-                              }
+                              const value = parseInt(e.target.value, 10)
+                              // 只存原始數值：逐字輸入時夾值會把「12」變成「72」；範圍於送出時驗證
+                              newAnimals[index].age_min = Number.isNaN(value) ? undefined : value
                               updateWorkingContent('animals', 'animals', newAnimals)
                             }}
                             placeholder={t('aup.animals.placeholders.minAge')}
@@ -212,18 +199,11 @@ export function SectionAnimals({ formData, updateWorkingContent, setFormData: _s
                             type="number"
                             min={animal.age_min !== undefined ? animal.age_min + 1 : 4}
                             step="1"
-                            value={animal.age_max || ''}
+                            value={animal.age_max ?? ''}
                             onChange={(e) => {
                               const newAnimals = [...formData.working_content.animals.animals]
-                              const value = parseInt(e.target.value)
-                              const minAge = newAnimals[index].age_min || 3
-                              if (value > minAge) {
-                                newAnimals[index].age_max = value
-                              } else if (value <= minAge && value > 0) {
-                                newAnimals[index].age_max = minAge + 1
-                              } else {
-                                newAnimals[index].age_max = undefined
-                              }
+                              const value = parseInt(e.target.value, 10)
+                              newAnimals[index].age_max = Number.isNaN(value) ? undefined : value
                               updateWorkingContent('animals', 'animals', newAnimals)
                             }}
                             placeholder={t('aup.animals.placeholders.maxAge')}

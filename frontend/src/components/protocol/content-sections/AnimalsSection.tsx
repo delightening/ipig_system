@@ -1,5 +1,6 @@
 import { Label } from '@/components/ui/label'
 import { useTranslation } from 'react-i18next'
+import { sumAnimals } from '@/lib/protocolAnimals'
 import type { ProtocolWorkingContent } from '@/types/protocol'
 
 type AnimalEntry = ProtocolWorkingContent['animals']['animals'][number]
@@ -14,6 +15,9 @@ export function AnimalsSection({ animals }: AnimalsSectionProps) {
   if (!animals.animals || animals.animals.length === 0) {
     return null
   }
+
+  // 舊計畫存的 total_animals 一律是 0，優先由清單加總
+  const totalAnimals = sumAnimals(animals.animals) || animals.total_animals || 0
 
   return (
     <section className="mb-8 border-t pt-6 section-7" data-section={t('protocols.content.sections.animals')}>
@@ -74,9 +78,9 @@ export function AnimalsSection({ animals }: AnimalsSectionProps) {
           </div>
         ))}
 
-        {animals.total_animals && (
+        {totalAnimals > 0 && (
           <div className="mt-4 p-4 bg-status-info-bg rounded">
-            <Label className="text-lg font-semibold">{t('protocols.content.sections.totalAnimals')}: {animals.total_animals}</Label>
+            <Label className="text-lg font-semibold">{t('protocols.content.sections.totalAnimals')}: {totalAnimals}</Label>
           </div>
         )}
       </div>
