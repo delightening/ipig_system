@@ -67,6 +67,10 @@ pub fn routes() -> Router<AppState> {
         // 但擺在前面可避免日後有人把它挪到 `{id}` 之後時 `calendar` 被當成 UUID 解析。
         .route("/hr/leaves/calendar", get(handlers::get_leave_calendar))
         .route(
+            "/hr/leaves/non-working-days",
+            get(handlers::get_non_working_days),
+        )
+        .route(
             "/hr/leaves/{id}",
             get(handlers::get_leave)
                 .put(handlers::update_leave)
@@ -151,13 +155,11 @@ pub fn routes() -> Router<AppState> {
         )
         .route(
             "/training-records/{id}",
-            get(handlers::get_training_record)
-                .put(handlers::update_training_record)
-                .delete(handlers::delete_training_record),
+            get(handlers::get_training_record).put(handlers::update_training_record),
         )
         .route(
-            "/training-records/{id}/delete",
-            post(handlers::delete_training_record),
+            "/training-records/{id}/verify",
+            post(handlers::verify_training_record),
         )
         // Equipment & Calibrations (GLP 合規)
         // 設備沒有刪除端點：外鍵是 ON DELETE CASCADE，刪除會連同校正、維修、報廢與狀態歷程

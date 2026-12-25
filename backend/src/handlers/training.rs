@@ -8,7 +8,7 @@ use axum::{
 use uuid::Uuid;
 
 use crate::{
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     models::{
         CreateTrainingRecordRequest, PaginatedResponse, TrainingQuery, TrainingRecord,
         TrainingRecordWithUser, UpdateTrainingRecordRequest,
@@ -43,7 +43,8 @@ pub async fn create_training_record(
     Extension(current_user): Extension<CurrentUser>,
     Json(payload): Json<CreateTrainingRecordRequest>,
 ) -> Result<(StatusCode, Json<TrainingRecord>)> {
-    let record = TrainingService::create(&state.db, &payload, &current_user).await?;
+    let record =
+        TrainingService::create(&state.db, &payload, &ActorContext::User(current_user)).await?;
     Ok((StatusCode::CREATED, Json(record)))
 }
 
@@ -54,16 +55,17 @@ pub async fn update_training_record(
     Path(id): Path<Uuid>,
     Json(payload): Json<UpdateTrainingRecordRequest>,
 ) -> Result<Json<TrainingRecord>> {
-    let record = TrainingService::update(&state.db, id, &payload, &current_user).await?;
+    let record =
+        TrainingService::update(&state.db, id, &payload, &ActorContext::User(current_user)).await?;
     Ok(Json(record))
 }
 
-/// 刪除訓練紀錄
-pub async fn delete_training_record(
+/// 主管核對訓練紀錄（核對後鎖定）
+pub async fn verify_training_record(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
-) -> Result<StatusCode> {
-    TrainingService::delete(&state.db, id, &current_user).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> Result<Json<TrainingRecord>> {
+    let record = TrainingService::verify(&state.db, id, &ActorContext::User(current_user)).await?;
+    Ok(Json(record))
 }

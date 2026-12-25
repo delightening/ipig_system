@@ -1,7 +1,7 @@
 //! HR 加班的待處理人解析。
 //!
-//! 加班是**純角色型**：`services/hr/overtime.rs:247-249` 的 `can_approve` 直接比對
-//! `is_admin()` 與 `ADMIN_STAFF` 角色，沒有對應的權限碼。
+//! 加班是**純角色型**：行政關認 `ADMIN_STAFF` 或管理員，終審關認 `DIRECTOR`（負責人），
+//! 沒有對應的權限碼。新送出的單直接進終審關，行政關只剩既有單據。
 //!
 //! ⚠️ 只處理 `pending_admin_staff` / `pending_admin` 兩關。legacy 的 `pending`
 //! （`chk_overtime_status` 仍允許）在 `can_approve` 的 match 裡落到 `_ => false`
@@ -19,7 +19,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::constants::{ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF, ROLE_SYSTEM_ADMIN};
+use crate::constants::{ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF, ROLE_DIRECTOR, ROLE_SYSTEM_ADMIN};
 use crate::error::AppError;
 use crate::models::PendingOwner;
 
@@ -29,11 +29,11 @@ use super::{
 
 /// 第一關：行政人員或管理員（`overtime.rs:248`）。
 const STAGE_ADMIN_STAFF: &str = "ot_admin_staff";
-/// 第二關：僅管理員（`overtime.rs:249`）。
+/// 第二關（終審）：負責人；沒有合格負責人時由管理員代批。
 const STAGE_ADMIN: &str = "ot_admin";
 
-/// `is_admin()` 認的兩個角色代碼（`middleware/auth.rs:70-74`）。
-const ADMIN_ROLES: &[&str] = &[ROLE_SYSTEM_ADMIN, ROLE_ADMIN_LEGACY];
+/// 終審關可能的人選；實際名單由 `final_stage_eligible_approvers` 逐筆收斂。
+const FINAL_ROLES: &[&str] = &[ROLE_DIRECTOR, ROLE_SYSTEM_ADMIN, ROLE_ADMIN_LEGACY];
 /// 第一關另外放行行政人員。
 const ADMIN_STAFF_ROLES: &[&str] = &[ROLE_SYSTEM_ADMIN, ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF];
 
@@ -119,8 +119,8 @@ pub async fn resolve_for_overtime(
         resolve_single_stage_with_eligible(
             pool,
             STAGE_ADMIN,
-            Some(ROLE_ADMIN_LEGACY),
-            CandidateSource::AnyRole(ADMIN_ROLES),
+            Some(ROLE_DIRECTOR),
+            CandidateSource::AnyRole(FINAL_ROLES),
             &final_stage,
             &eligible,
         )

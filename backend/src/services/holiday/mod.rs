@@ -120,6 +120,11 @@ impl HolidayService {
         self.cache.read().ok().and_then(|c| c.get(&year).cloned())
     }
 
+    /// 該年份是否已有假日資料。
+    pub fn has_year(&self, year: i32) -> bool {
+        self.cached_year(year).is_some()
+    }
+
     /// 蒐集日期區間內（inclusive）已暖機的放假日期，供「下一個寄送窗口」掃描使用。
     ///
     /// **刻意不在此發 HTTP**：通知分派是熱路徑（可能同步等待），抓取一律交由背景

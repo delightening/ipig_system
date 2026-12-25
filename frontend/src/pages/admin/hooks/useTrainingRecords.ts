@@ -3,8 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { format, addDays, isBefore, isAfter } from 'date-fns'
 import { useTranslation } from 'react-i18next'
 
-import api, { deleteResource } from '@/lib/api'
+import api from '@/lib/api'
 import { useAuthStore } from '@/stores/auth'
+import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { useDialogSet } from '@/hooks/useDialogSet'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
@@ -30,6 +31,7 @@ export function useTrainingRecords() {
   const canManageAll = hasPermission('training.manage')
 
   const dialogs = useDialogSet(['create', 'edit'] as const)
+  const { dialogState, confirm } = useConfirmDialog()
   const [selectedUserId, setSelectedUserId] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [keyword, setKeyword] = useState('')
@@ -139,14 +141,14 @@ export function useTrainingRecords() {
     },
   })
 
-  const deleteMutation = useMutation({
-    mutationFn: (id: string) => deleteResource(`/training-records/${id}`),
+  const verifyMutation = useMutation({
+    mutationFn: (id: string) => api.post(`/training-records/${id}/verify`),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['training-records'] })
-      toast({ title: t('common.success'), description: t('adminUsers.trainingRecords.toast.deleted') })
+      toast({ title: t('common.success'), description: t('adminUsers.trainingRecords.toast.verified') })
     },
     onError: (err: unknown) => {
-      toast({ title: t('common.error'), description: getApiErrorMessage(err, t('adminUsers.shared.deleteFailed')), variant: 'destructive' })
+      toast({ title: t('common.error'), description: getApiErrorMessage(err, t('adminUsers.shared.updateFailed')), variant: 'destructive' })
     },
   })
 
@@ -194,10 +196,16 @@ export function useTrainingRecords() {
     })
   }
 
-  const handleDelete = (record: TrainingRecordWithUser) => {
-    if (window.confirm(t('adminUsers.trainingRecords.confirmDelete', { name: record.course_name }))) {
-      deleteMutation.mutate(record.id)
-    }
+  const handleVerify = async (record: TrainingRecordWithUser) => {
+    const ok = await confirm({
+      title: t('adminUsers.trainingRecords.verifyTitle'),
+      description: t('adminUsers.trainingRecords.confirmVerify', {
+        user: record.user_name || record.user_email,
+        name: record.course_name,
+      }),
+      confirmLabel: t('adminUsers.trainingRecords.verifyButton'),
+    })
+    if (ok) verifyMutation.mutate(record.id)
   }
 
   const records = data?.data ?? []
@@ -244,7 +252,8 @@ export function useTrainingRecords() {
     openEditDialog,
     handleCreate,
     handleUpdate,
-    handleDelete,
+    handleVerify,
+    confirmState: dialogState,
     createMutation,
     updateMutation,
   }

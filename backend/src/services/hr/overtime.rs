@@ -1,6 +1,6 @@
 // HR 加班管理
 
-use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Timelike, Utc};
 use rust_decimal::Decimal;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -21,14 +21,21 @@ use crate::{
 
 use super::HrService;
 
-/// 依加班類型回傳補休乘數（非加班費，本系統不計算加班費）。
-/// A=平日(1.0), B=休息日(1.33), C=國定假日(1.66), D=天災(2.0)
+/// 假日加班的倍率（SOP AD-03-03 §6.2.2.2、§6.2.3.2：按平日每小時工資額加倍發給）。
+pub const HOLIDAY_OT_MULTIPLIER: f64 = 2.0;
+
+/// 工作性質：加班（依倍率計算）。
+pub const WORK_KIND_OVERTIME: &str = "overtime";
+
+/// 工作性質：值班（另計值班費，只記實際起訖與時數，不套加班倍率）。
+pub const WORK_KIND_DUTY: &str = "duty";
+
+/// 依加班類型回傳倍率（本系統只記倍率與時數，不計算金額）。
+/// A=平日：倍率依分段記在 tier1/tier2，本欄固定 1.0；
+/// B=例假日、C=國定假日、D=天災：加倍。值班不套倍率，由呼叫端給 1.0。
 pub(super) fn overtime_multiplier(overtime_type: &str) -> f64 {
     match overtime_type {
-        "A" => 1.0,
-        "B" => 1.33,
-        "C" => 1.66,
-        "D" => 2.0,
+        "B" | "C" | "D" => HOLIDAY_OT_MULTIPLIER,
         _ => 1.0,
     }
 }
@@ -64,13 +71,13 @@ pub struct WeekdayOvertimeTiers {
 /// 勞基法 §24：平日加班分段計算。
 /// - 前 2 小時為第一段
 /// - 超過 2 小時為第二段
+///
+/// 不做任何捨入：加班照實際分鐘計算（使用者 2026-12-24 決定，取代半小時捨入）。
 pub fn split_weekday_overtime(hours: f64) -> WeekdayOvertimeTiers {
-    let total = (hours * 2.0).floor() / 2.0; // 四捨五入至 0.5
-    let tier1 = total.min(2.0);
-    let tier2 = (total - 2.0).max(0.0);
+    let total = hours.max(0.0);
     WeekdayOvertimeTiers {
-        tier1_hours: tier1,
-        tier2_hours: tier2,
+        tier1_hours: total.min(2.0),
+        tier2_hours: (total - 2.0).max(0.0),
         total_hours: total,
     }
 }
@@ -78,34 +85,38 @@ pub fn split_weekday_overtime(hours: f64) -> WeekdayOvertimeTiers {
 /// 加班類型代碼：A=平日加班（走加班費分段計算）。
 pub const OVERTIME_TYPE_WEEKDAY: &str = "A";
 
-/// 勞基法 §24：平日加班前 2 小時的加給係數。
-pub const WEEKDAY_OT_TIER1_MULTIPLIER: f64 = 1.33;
+/// 勞基法 §24：平日加班前 2 小時的加給係數（使用者 2026-12-24 決定用分數，不用 1.33、1.66）。
+pub const WEEKDAY_OT_TIER1_MULTIPLIER: f64 = 4.0 / 3.0;
 
-/// 勞基法 §24：平日加班超過 2 小時的加給係數。
-pub const WEEKDAY_OT_TIER2_MULTIPLIER: f64 = 1.66;
+/// 勞基法 §24：平日加班超過 2 小時的加給係數（使用者 2026-12-24 決定用分數，不用 1.33、1.66）。
+pub const WEEKDAY_OT_TIER2_MULTIPLIER: f64 = 5.0 / 3.0;
 
-/// 將「下班後加班分鐘數」四捨五入至最近的 30 分鐘，回傳小時數。
-///
-/// 規則：≥15 分進位、<15 分捨去（例：25→30 分=0.5h、35→30 分=0.5h、
-/// 55→60 分=1.0h、65→60 分=1.0h）。負值（早退）一律回 0。
-pub fn round_overtime_minutes_to_half_hour(minutes: i64) -> f64 {
-    if minutes <= 0 {
-        return 0.0;
-    }
-    // round() 為「half away from zero」，故 15 分（0.5 單位）進位。
-    let half_hour_units = (minutes as f64 / 30.0).round();
-    half_hour_units * 0.5
+const MINUTES_PER_DAY: i64 = 24 * 60;
+
+/// 起訖分鐘數（自午夜起算）換算為實際時數，不捨入；結束早於開始視為隔天結束。
+pub(super) fn hours_from_minutes(start_minutes: i64, end_minutes: i64) -> f64 {
+    (end_minutes - start_minutes).rem_euclid(MINUTES_PER_DAY) as f64 / 60.0
 }
 
-/// 計算平日加班分段時數。`start_minutes` / `end_minutes` 為自午夜起算的分鐘數
-/// （手動加班單填起訖時間；自動產生時 start = 班別下班、end = 打卡下班）。
-/// 先取得加班分鐘（end − start），四捨五入至 30 分後再依 §24 分段。
-pub fn weekday_overtime_tiers(start_minutes: i64, end_minutes: i64) -> WeekdayOvertimeTiers {
-    let hours = round_overtime_minutes_to_half_hour(end_minutes - start_minutes);
-    split_weekday_overtime(hours)
+/// 組合起訖時間：當地時刻、標成 UTC 儲存。結束早於開始時，結束落在隔天；
+/// 整筆仍歸屬開始那天（`overtime_date`）。
+fn overtime_span(
+    date: NaiveDate,
+    start: NaiveTime,
+    end: NaiveTime,
+) -> (DateTime<Utc>, DateTime<Utc>) {
+    let end_date = if end < start {
+        date + chrono::Duration::days(1)
+    } else {
+        date
+    };
+    (
+        Utc.from_utc_datetime(&date.and_time(start)),
+        Utc.from_utc_datetime(&end_date.and_time(end)),
+    )
 }
 
-/// 平日加班加權係數時數 = tier1×1.33 + tier2×1.66。
+/// 平日加班加權係數時數 = tier1×(1又1/3) + tier2×(1又2/3)。
 /// 供薪資模組換算加班費（加班費 = 加權係數時數 × 時薪）。
 pub fn weekday_overtime_weighted_hours(tiers: &WeekdayOvertimeTiers) -> f64 {
     tiers.tier1_hours * WEEKDAY_OT_TIER1_MULTIPLIER
@@ -168,10 +179,106 @@ pub(super) fn comp_time_hours_for_type(overtime_type: &str) -> f64 {
     }
 }
 
-/// 將開始與結束分鐘數換算為以 0.5 小時為單位的工作時數。
-pub(super) fn calc_hours_from_minutes(start_minutes: i64, end_minutes: i64) -> f64 {
-    let raw = (end_minutes - start_minutes) as f64 / 60.0;
-    (raw * 2.0).floor() / 2.0
+/// 由類型、性質與起訖時間推得的所有計算欄位。建立與修改共用，避免改了時間卻沒重算。
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OvertimeFigures {
+    pub hours: f64,
+    pub tier1_hours: f64,
+    pub tier2_hours: f64,
+    /// 時數 × 倍率（平日分段加總、假日加倍）；值班為 0，因值班費另計。
+    pub weighted_hours: f64,
+    pub calc_unit: &'static str,
+    pub multiplier: f64,
+    pub comp_time_hours: f64,
+}
+
+/// 驗證輸入並計算時數、分段與倍率。
+pub(super) fn compute_overtime_figures(
+    overtime_type: &str,
+    work_kind: &str,
+    start: NaiveTime,
+    end: NaiveTime,
+) -> Result<OvertimeFigures> {
+    if !matches!(overtime_type, "A" | "B" | "C" | "D") {
+        return Err(AppError::Validation("無效的加班類型".into()));
+    }
+    if work_kind != WORK_KIND_OVERTIME && work_kind != WORK_KIND_DUTY {
+        return Err(AppError::Validation("無效的工作性質".into()));
+    }
+    let is_weekday = overtime_type == OVERTIME_TYPE_WEEKDAY;
+    let is_duty = work_kind == WORK_KIND_DUTY;
+    if is_weekday && is_duty {
+        return Err(AppError::Validation(
+            "平日只能登錄加班，不能登錄值班".into(),
+        ));
+    }
+
+    let minutes = |t: NaiveTime| t.hour() as i64 * 60 + t.minute() as i64;
+    let hours = hours_from_minutes(minutes(start), minutes(end));
+    if hours <= 0.0 {
+        return Err(AppError::Validation("開始時間和結束時間不能相同".into()));
+    }
+
+    let multiplier = if is_duty {
+        1.0
+    } else {
+        overtime_multiplier(overtime_type)
+    };
+    let tiers = split_weekday_overtime(if is_weekday { hours } else { 0.0 });
+    let weighted_hours = if is_duty {
+        0.0
+    } else if is_weekday {
+        weekday_overtime_weighted_hours(&tiers)
+    } else {
+        hours * multiplier
+    };
+
+    Ok(OvertimeFigures {
+        hours,
+        tier1_hours: tiers.tier1_hours,
+        tier2_hours: tiers.tier2_hours,
+        weighted_hours,
+        calc_unit: if is_duty { "day" } else { "hour" },
+        multiplier,
+        comp_time_hours: comp_time_hours_for_type(overtime_type),
+    })
+}
+
+/// 稽核紀錄的顯示名稱。
+fn overtime_audit_display(record: &OvertimeRecord) -> String {
+    let kind = if record.work_kind == WORK_KIND_DUTY {
+        "值班"
+    } else {
+        "加班"
+    };
+    format!(
+        "{} {} {} ({}h)",
+        record.overtime_date, record.overtime_type, kind, record.hours
+    )
+}
+
+/// 行政審核中。新送出的單不再進入這一關；保留供既有單據走完流程。
+const STATUS_PENDING_STAFF: &str = "pending_admin_staff";
+
+/// 待負責人終審。
+const STATUS_PENDING_FINAL: &str = "pending_admin";
+
+fn has_role(user: &CurrentUser, code: &str) -> bool {
+    user.roles.iter().any(|r| r == code)
+}
+
+/// 行政關：行政人員或管理員。
+fn can_review_staff_stage(user: &CurrentUser) -> bool {
+    user.is_admin() || has_role(user, crate::constants::ROLE_ADMIN_STAFF)
+}
+
+/// 終審關：必須在合法核准人名單內。名單為空（每個人都批過前關）時放行負責人或
+/// 管理員代批，免得單一審批人的組織把單卡死。
+fn can_review_final_stage(user: &CurrentUser, eligible: &[Uuid]) -> bool {
+    if eligible.is_empty() {
+        return user.is_admin() || has_role(user, crate::constants::ROLE_DIRECTOR);
+    }
+    eligible.contains(&user.id)
 }
 
 impl HrService {
@@ -210,7 +317,7 @@ impl HrService {
             SELECT
                 o.id, o.user_id, u.email as user_email, u.display_name as user_name,
                 o.overtime_date, o.start_time, o.end_time, o.hours,
-                o.overtime_type, o.multiplier, o.comp_time_hours, o.comp_time_expires_at,
+                o.overtime_type, o.work_kind, o.multiplier, o.comp_time_hours, o.comp_time_expires_at,
                 o.status, o.reason, o.void_reason
             FROM overtime_records o
             INNER JOIN users u ON o.user_id = u.id
@@ -233,23 +340,27 @@ impl HrService {
 
         // R72-2：逐列計算「當前使用者是否可核准」，與 approve_overtime handler 授權邏輯一致
         // （加班無部門主管階段）。
-        let is_admin = current_user.is_admin();
-        let is_admin_staff = current_user
-            .roles
-            .contains(&crate::constants::ROLE_ADMIN_STAFF.to_string());
+        let final_ids: Vec<Uuid> = data
+            .iter()
+            .filter(|r| r.status == STATUS_PENDING_FINAL)
+            .map(|r| r.id)
+            .collect();
+        let eligible = if final_ids.is_empty() {
+            std::collections::HashMap::new()
+        } else {
+            Self::final_stage_eligible_approvers(pool, &final_ids).await?
+        };
         for row in &mut data {
-            row.can_approve = if row.user_id == current_user.id {
-                // 不可審核自己的申請。此規則由 approve_overtime 服務端強制執行，
-                // 這裡只是讓 UI 不要顯示注定失敗的按鈕。
-                // （2026-07 前這裡是唯一的防線、動作端沒擋，直接打 API 即可自審。）
-                false
-            } else {
-                match row.status.as_str() {
-                    "pending_admin_staff" => is_admin || is_admin_staff,
-                    "pending_admin" => is_admin,
+            // 不可審核自己的申請由服務端強制執行，這裡只是不顯示注定失敗的按鈕。
+            row.can_approve = row.user_id != current_user.id
+                && match row.status.as_str() {
+                    STATUS_PENDING_STAFF => can_review_staff_stage(current_user),
+                    STATUS_PENDING_FINAL => can_review_final_stage(
+                        current_user,
+                        eligible.get(&row.id).map_or(&[][..], Vec::as_slice),
+                    ),
                     _ => false,
-                }
-            };
+                };
         }
 
         // 「卡在誰」整頁批次補算：只送待審中的 id 進去，候選名單每關只查一次
@@ -281,7 +392,7 @@ impl HrService {
             SELECT 
                 o.id, o.user_id, u.email as user_email, u.display_name as user_name,
                 o.overtime_date, o.start_time, o.end_time, o.hours,
-                o.overtime_type, o.multiplier, o.comp_time_hours, o.comp_time_expires_at,
+                o.overtime_type, o.work_kind, o.multiplier, o.comp_time_hours, o.comp_time_expires_at,
                 o.status, o.reason, o.void_reason
             FROM overtime_records o
             INNER JOIN users u ON o.user_id = u.id
@@ -309,43 +420,16 @@ impl HrService {
         let user = actor.require_user()?;
         let user_id = user.id;
 
-        // 將 NaiveTime 結合 overtime_date 轉換為 DateTime<Utc>
-        let start_datetime =
-            Utc.from_utc_datetime(&payload.overtime_date.and_time(payload.start_time));
-        let end_datetime = Utc.from_utc_datetime(&payload.overtime_date.and_time(payload.end_time));
+        let (start_datetime, end_datetime) =
+            overtime_span(payload.overtime_date, payload.start_time, payload.end_time);
 
-        // 計算時數。平日加班 (A) 採新規則：加班分鐘四捨五入至 30 分、依 §24 分段
-        // （前 2h ×1.33、超過 ×1.66），並算出加權係數時數供薪資模組換算加班費。
-        // 其餘類型 (B/C/D) 維持原以 0.5 小時捨入的時數，不分段。
-        let start_minutes =
-            payload.start_time.hour() as i64 * 60 + payload.start_time.minute() as i64;
-        let end_minutes = payload.end_time.hour() as i64 * 60 + payload.end_time.minute() as i64;
-
-        let is_weekday_ot = payload.overtime_type == OVERTIME_TYPE_WEEKDAY;
-        let tiers = if is_weekday_ot {
-            weekday_overtime_tiers(start_minutes, end_minutes)
-        } else {
-            WeekdayOvertimeTiers {
-                tier1_hours: 0.0,
-                tier2_hours: 0.0,
-                total_hours: 0.0,
-            }
-        };
-        let hours = if is_weekday_ot {
-            tiers.total_hours
-        } else {
-            calc_hours_from_minutes(start_minutes, end_minutes)
-        };
-        let weighted_hours = if is_weekday_ot {
-            weekday_overtime_weighted_hours(&tiers)
-        } else {
-            0.0
-        };
-        // 計費單位：平日(A) 按時數分段；值班(B/C/D) 按天（day_count 於 R77-2 接入）。
-        let calc_unit = if is_weekday_ot { "hour" } else { "day" };
-
-        let multiplier = overtime_multiplier(&payload.overtime_type);
-        let comp_time_hours = comp_time_hours_for_type(&payload.overtime_type);
+        let work_kind = payload.work_kind.as_deref().unwrap_or(WORK_KIND_OVERTIME);
+        let figures = compute_overtime_figures(
+            &payload.overtime_type,
+            work_kind,
+            payload.start_time,
+            payload.end_time,
+        )?;
         let expires_at = payload.overtime_date + chrono::Duration::days(365);
 
         let id = Uuid::new_v4();
@@ -369,8 +453,8 @@ impl HrService {
                 id, user_id, overtime_date, start_time, end_time, hours,
                 overtime_type, multiplier, comp_time_hours, comp_time_expires_at,
                 calc_unit, tier1_hours, tier2_hours, weighted_hours,
-                status, reason
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'draft', $15)
+                status, reason, work_kind
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'draft', $15, $16)
             RETURNING *
             "#,
         )
@@ -379,23 +463,21 @@ impl HrService {
         .bind(payload.overtime_date)
         .bind(start_datetime)
         .bind(end_datetime)
-        .bind(hours)
+        .bind(figures.hours)
         .bind(&payload.overtime_type)
-        .bind(multiplier)
-        .bind(comp_time_hours)
+        .bind(figures.multiplier)
+        .bind(figures.comp_time_hours)
         .bind(expires_at)
-        .bind(calc_unit)
-        .bind(tiers.tier1_hours)
-        .bind(tiers.tier2_hours)
-        .bind(weighted_hours)
+        .bind(figures.calc_unit)
+        .bind(figures.tier1_hours)
+        .bind(figures.tier2_hours)
+        .bind(figures.weighted_hours)
         .bind(&payload.reason)
+        .bind(work_kind)
         .fetch_one(&mut *tx)
         .await?;
 
-        let display = format!(
-            "{} {} ({}h)",
-            record.overtime_date, record.overtime_type, record.hours
-        );
+        let display = overtime_audit_display(&record);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -478,30 +560,47 @@ impl HrService {
             return Err(AppError::BusinessRule("僅草稿狀態的加班可更新".into()));
         }
 
+        // 時間以「當地時刻、標成 UTC」儲存（見 overtime_span），故直接取 naive time 沿用。
+        let start = payload
+            .start_time
+            .unwrap_or_else(|| before.start_time.time());
+        let end = payload.end_time.unwrap_or_else(|| before.end_time.time());
+        let overtime_type = payload
+            .overtime_type
+            .as_deref()
+            .unwrap_or(&before.overtime_type);
+        let work_kind = payload.work_kind.as_deref().unwrap_or(&before.work_kind);
+        let figures = compute_overtime_figures(overtime_type, work_kind, start, end)?;
+        let (start_datetime, end_datetime) = overtime_span(before.overtime_date, start, end);
+
         let after = sqlx::query_as::<_, OvertimeRecord>(
             r#"
             UPDATE overtime_records
-            SET start_time = COALESCE($2, start_time),
-                end_time = COALESCE($3, end_time),
-                overtime_type = COALESCE($4, overtime_type),
-                reason = COALESCE($5, reason),
-                updated_at = NOW()
+            SET start_time = $2, end_time = $3, overtime_type = $4, work_kind = $5,
+                reason = COALESCE($6, reason), hours = $7, multiplier = $8,
+                comp_time_hours = $9, calc_unit = $10, tier1_hours = $11,
+                tier2_hours = $12, weighted_hours = $13, updated_at = NOW()
             WHERE id = $1 AND status = 'draft'
             RETURNING *
             "#,
         )
         .bind(id)
-        .bind(payload.start_time)
-        .bind(payload.end_time)
-        .bind(&payload.overtime_type)
+        .bind(start_datetime)
+        .bind(end_datetime)
+        .bind(overtime_type)
+        .bind(work_kind)
         .bind(&payload.reason)
+        .bind(figures.hours)
+        .bind(figures.multiplier)
+        .bind(figures.comp_time_hours)
+        .bind(figures.calc_unit)
+        .bind(figures.tier1_hours)
+        .bind(figures.tier2_hours)
+        .bind(figures.weighted_hours)
         .fetch_one(&mut *tx)
         .await?;
 
-        let display = format!(
-            "{} {} ({}h)",
-            after.overtime_date, after.overtime_type, after.hours
-        );
+        let display = overtime_audit_display(&after);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -541,10 +640,7 @@ impl HrService {
             .execute(&mut *tx)
             .await?;
 
-        let display = format!(
-            "{} {} ({}h)",
-            before.overtime_date, before.overtime_type, before.hours
-        );
+        let display = overtime_audit_display(&before);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -590,7 +686,7 @@ impl HrService {
         let after = sqlx::query_as::<_, OvertimeRecord>(
             r#"
             UPDATE overtime_records
-            SET status = 'pending_admin_staff', submitted_at = NOW(), updated_at = NOW()
+            SET status = 'pending_admin', submitted_at = NOW(), updated_at = NOW()
             WHERE id = $1 AND status = 'draft'
             RETURNING *
             "#,
@@ -599,10 +695,7 @@ impl HrService {
         .fetch_one(&mut *tx)
         .await?;
 
-        let display = format!(
-            "{} {} ({}h)",
-            after.overtime_date, after.overtime_type, after.hours
-        );
+        let display = overtime_audit_display(&after);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -643,7 +736,8 @@ impl HrService {
         Ok(exists.0)
     }
 
-    /// 終審關目前的合法核准人：在職管理員、非申請人本人、且**未核准過本單任何關卡**。
+    /// 終審關目前的合法核准人：在職**負責人**（DIRECTOR）、非申請人本人、且未核准過本單。
+    /// 沒有這樣的負責人時（例如負責人自己的加班單），才由符合同樣條件的管理員代批。
     ///
     /// 這是「終審關卡在誰手上」的**權威來源**——`approve_overtime` 的 SoD 守衛與
     /// `services/pending_owner/hr.rs` 的候選名單都建在這上面，不各寫一份條件。
@@ -670,11 +764,13 @@ impl HrService {
             SELECT o.id, eligible.user_id
             FROM overtime_records o
             LEFT JOIN LATERAL (
-                SELECT DISTINCT u.id AS user_id
+                SELECT u.id AS user_id,
+                       BOOL_OR(r.code = $2) AS is_director,
+                       BOOL_OR(BOOL_OR(r.code = $2)) OVER () AS has_director
                 FROM users u
                 JOIN user_roles ur ON ur.user_id = u.id
                 JOIN roles r ON r.id = ur.role_id
-                WHERE r.code IN ($2, $3)
+                WHERE r.code IN ($2, $3, $4)
                   AND u.is_active = true AND u.deleted_at IS NULL
                   AND u.id <> o.user_id
                   AND NOT EXISTS (
@@ -682,11 +778,13 @@ impl HrService {
                     WHERE oa.overtime_record_id = o.id AND oa.approver_id = u.id
                       AND oa.action = 'APPROVE'
                   )
-            ) eligible ON true
+                GROUP BY u.id
+            ) eligible ON eligible.is_director OR NOT eligible.has_director
             WHERE o.id = ANY($1)
             "#,
         )
         .bind(overtime_ids)
+        .bind(crate::constants::ROLE_DIRECTOR)
         .bind(crate::constants::ROLE_SYSTEM_ADMIN)
         .bind(crate::constants::ROLE_ADMIN_LEGACY)
         .fetch_all(executor)
@@ -703,23 +801,161 @@ impl HrService {
         Ok(map)
     }
 
-    /// 終審關是否還有「其他」合格核准者。
-    ///
-    /// 用途是判斷「SoD 能不能收緊」——有其他人可簽才擋；沒有就放行代批，
-    /// 免得單一審批人組織把加班單卡死（對照 `leave.rs::director_has_eligible_approver`）。
-    ///
-    /// 只在呼叫端已確認 `current_approver_id` 批過前關時才呼叫，所以他必然已被
-    /// [`Self::final_stage_eligible_approvers`] 的 `NOT EXISTS` 排除；這裡仍顯式再排一次，
-    /// 讓本函式單獨看也成立。
-    async fn final_stage_has_other_approver(
+    /// 目前這一關是否輪到此人審核；核准與駁回共用同一組判準。
+    async fn ensure_can_review_overtime(
         conn: &mut sqlx::PgConnection,
+        record: &OvertimeRecord,
+        user: &CurrentUser,
+    ) -> Result<()> {
+        if record.status == STATUS_PENDING_STAFF {
+            return if can_review_staff_stage(user) {
+                Ok(())
+            } else {
+                Err(AppError::Forbidden("此階段需要行政審核".into()))
+            };
+        }
+
+        let mut eligible = Self::final_stage_eligible_approvers(&mut *conn, &[record.id]).await?;
+        let eligible = eligible.remove(&record.id).unwrap_or_default();
+        if can_review_final_stage(user, &eligible) {
+            return Ok(());
+        }
+        if Self::has_prior_overtime_approval(conn, record.id, user.id).await? {
+            return Err(AppError::BusinessRule(
+                "職責分離：您已核准本單前一關卡，終審請由其他負責人進行".into(),
+            ));
+        }
+        Err(AppError::Forbidden("此階段需要負責人審核".into()))
+    }
+
+    /// 目前這一關該通知誰（通知 resolver `overtime_current_stage_approvers` 用）。
+    /// 走 pending_owner 同一組判準；非待審狀態回空。
+    pub async fn current_overtime_stage_approvers(
+        pool: &PgPool,
         overtime_id: Uuid,
-        current_approver_id: Uuid,
-    ) -> Result<bool> {
-        let eligible = Self::final_stage_eligible_approvers(conn, &[overtime_id]).await?;
-        Ok(eligible
-            .get(&overtime_id)
-            .is_some_and(|ids| ids.iter().any(|id| *id != current_approver_id)))
+    ) -> Result<Vec<Uuid>> {
+        let row: Option<(String, Uuid)> =
+            sqlx::query_as("SELECT status, user_id FROM overtime_records WHERE id = $1")
+                .bind(overtime_id)
+                .fetch_optional(pool)
+                .await?;
+        let Some((status, applicant_id)) = row else {
+            return Ok(vec![]);
+        };
+        if status != STATUS_PENDING_FINAL {
+            return Ok(vec![]);
+        }
+        let mut eligible = Self::final_stage_eligible_approvers(pool, &[overtime_id]).await?;
+        let eligible = eligible.remove(&overtime_id).unwrap_or_default();
+        if !eligible.is_empty() {
+            return Ok(eligible);
+        }
+        Self::admin_roster(pool, applicant_id).await
+    }
+
+    /// 授出補休。同一人同一天的值班與加班分成兩筆登錄，但補假只有一天
+    /// （SOP AD-03-03 §6.2.2.3「值班或加班另行補假一天」），第二筆起記 0。
+    /// 回傳實際授出的時數。
+    async fn grant_comp_time(
+        conn: &mut sqlx::PgConnection,
+        record: &OvertimeRecord,
+    ) -> Result<OvertimeRecord> {
+        Self::lock_comp_time_day(conn, record.user_id, record.overtime_date).await?;
+
+        let record: OvertimeRecord = sqlx::query_as(
+            r#"
+            UPDATE overtime_records o
+            SET comp_time_hours = CASE WHEN EXISTS (
+                    SELECT 1 FROM comp_time_balances b
+                    JOIN overtime_records s ON s.id = b.overtime_record_id
+                    WHERE s.user_id = o.user_id AND s.overtime_date = o.overtime_date
+                      AND s.id <> o.id AND s.status = 'approved' AND b.original_hours > 0
+                ) THEN 0 ELSE o.comp_time_hours END
+            WHERE o.id = $1
+            RETURNING *
+            "#,
+        )
+        .bind(record.id)
+        .fetch_one(&mut *conn)
+        .await?;
+
+        sqlx::query(
+            r#"
+            INSERT INTO comp_time_balances (
+                id, user_id, overtime_record_id, original_hours, earned_date, expires_at
+            ) VALUES ($1, $2, $3, $4, $5, $6)
+            "#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(record.user_id)
+        .bind(record.id)
+        .bind(record.comp_time_hours)
+        .bind(record.overtime_date)
+        .bind(record.comp_time_expires_at)
+        .execute(conn)
+        .await?;
+        Ok(record)
+    }
+
+    /// 作廢持有補休的那筆後，把當天的補假移給同日仍有效的另一筆（若有），
+    /// 否則作廢其中一筆會連另一筆應得的補假一起消失。回傳移轉前後的紀錄供稽核。
+    async fn transfer_comp_time_to_sibling(
+        conn: &mut sqlx::PgConnection,
+        voided: &OvertimeRecord,
+    ) -> Result<Option<(OvertimeRecord, OvertimeRecord)>> {
+        let sibling: Option<OvertimeRecord> = sqlx::query_as(
+            r#"
+            SELECT * FROM overtime_records
+            WHERE user_id = $1 AND overtime_date = $2 AND id <> $3
+              AND status = 'approved' AND comp_time_hours = 0
+              AND overtime_type IN ('C', 'D')
+            ORDER BY start_time LIMIT 1
+            FOR UPDATE SKIP LOCKED
+            "#,
+        )
+        .bind(voided.user_id)
+        .bind(voided.overtime_date)
+        .bind(voided.id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let Some(before) = sibling else {
+            return Ok(None);
+        };
+
+        let hours = comp_time_hours_for_type(&before.overtime_type);
+        let after: OvertimeRecord = sqlx::query_as(
+            "UPDATE overtime_records SET comp_time_hours = $2, updated_at = NOW() \
+             WHERE id = $1 RETURNING *",
+        )
+        .bind(before.id)
+        .bind(hours)
+        .fetch_one(&mut *conn)
+        .await?;
+        sqlx::query(
+            "UPDATE comp_time_balances SET original_hours = $2, updated_at = NOW() \
+             WHERE overtime_record_id = $1",
+        )
+        .bind(before.id)
+        .bind(hours)
+        .execute(conn)
+        .await?;
+        Ok(Some((before, after)))
+    }
+
+    /// 序列化同一人同一天的補休授予與移轉，避免兩筆同時核准各授一天。
+    async fn lock_comp_time_day(
+        conn: &mut sqlx::PgConnection,
+        user_id: Uuid,
+        date: NaiveDate,
+    ) -> Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!(
+                "{}:{user_id}:{date}",
+                crate::constants::COMP_TIME_DAY_LOCK_KEY_PREFIX
+            ))
+            .execute(conn)
+            .await?;
+        Ok(())
     }
 
     pub async fn approve_overtime(
@@ -763,20 +999,11 @@ impl HrService {
             return Err(AppError::Forbidden("不可審核自己的加班申請".to_string()));
         }
 
-        // 職責分離（SoD）：核准過前一關者不得再核准終審關。
-        // 僅在「確實沒有其他合格終審者」時放寬代批，否則單一審批人組織會卡死
-        // ——同 leave.rs 終審關的處理。放寬時仍保證是真人簽核且非申請人本人。
-        if is_final
-            && Self::has_prior_overtime_approval(&mut tx, id, approver_id).await?
-            && Self::final_stage_has_other_approver(&mut tx, id, approver_id).await?
-        {
-            return Err(AppError::BusinessRule(
-                "職責分離：您已核准本單前一關卡，終審請由其他負責人進行".to_string(),
-            ));
-        }
+        // 角色與職責分離：終審只認負責人，沒有合格負責人時才由管理員代批。
+        Self::ensure_can_review_overtime(&mut tx, &before, user).await?;
 
         // Update status
-        let after: OvertimeRecord = sqlx::query_as(
+        let mut after: OvertimeRecord = sqlx::query_as(
             r#"
             UPDATE overtime_records
             SET status = $2, approved_by = $3, approved_at = NOW(), updated_at = NOW()
@@ -808,21 +1035,7 @@ impl HrService {
         // 授予的補休餘額必須與 overtime 狀態變更在同一 tx 內（GLP 合規：
         // 補休餘額來源可追溯到特定加班紀錄與審核動作）
         if is_final {
-            sqlx::query(
-                r#"
-                INSERT INTO comp_time_balances (
-                    id, user_id, overtime_record_id, original_hours, earned_date, expires_at
-                ) VALUES ($1, $2, $3, $4, $5, $6)
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(after.user_id)
-            .bind(after.id)
-            .bind(after.comp_time_hours)
-            .bind(after.overtime_date)
-            .bind(after.comp_time_expires_at)
-            .execute(&mut *tx)
-            .await?;
+            after = Self::grant_comp_time(&mut tx, &after).await?;
         }
 
         // event_type 區分中途核准（行政）與最終核准（負責人 + 補休授予）
@@ -831,10 +1044,7 @@ impl HrService {
         } else {
             "OVERTIME_APPROVE_INTERIM"
         };
-        let display = format!(
-            "{} {} ({}h)",
-            after.overtime_date, after.overtime_type, after.hours
-        );
+        let display = overtime_audit_display(&after);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -875,6 +1085,7 @@ impl HrService {
 
         let mut tx = pool.begin().await?;
         let before = Self::load_voidable_overtime(&mut tx, id, user.id).await?;
+        Self::lock_comp_time_day(&mut tx, before.user_id, before.overtime_date).await?;
         let balance = Self::take_unused_comp_time_balance(&mut tx, id).await?;
 
         let after: OvertimeRecord = sqlx::query_as(
@@ -892,10 +1103,7 @@ impl HrService {
         .fetch_one(&mut *tx)
         .await?;
 
-        let display = format!(
-            "{} {} ({}h)",
-            after.overtime_date, after.overtime_type, after.hours
-        );
+        let display = overtime_audit_display(&after);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -908,6 +1116,29 @@ impl HrService {
             },
         )
         .await?;
+
+        if balance
+            .as_ref()
+            .is_some_and(|b| b.original_hours > Decimal::ZERO)
+        {
+            if let Some((sib_before, sib_after)) =
+                Self::transfer_comp_time_to_sibling(&mut tx, &after).await?
+            {
+                let display = overtime_audit_display(&sib_after);
+                AuditService::log_activity_tx(
+                    &mut tx,
+                    actor,
+                    ActivityLogEntry {
+                        event_category: "HR",
+                        event_type: "COMP_TIME_TRANSFER",
+                        entity: Some(AuditEntity::new("overtime_record", sib_after.id, &display)),
+                        data_diff: Some(DataDiff::compute(Some(&sib_before), Some(&sib_after))),
+                        request_context: None,
+                    },
+                )
+                .await?;
+            }
+        }
 
         // 收回的補休餘額另記一筆——上面那筆 diff 只涵蓋 overtime_records，
         // 沒有這筆的話稽核者無法從日誌重建「究竟收回了幾小時、哪一批」。
@@ -934,7 +1165,7 @@ impl HrService {
 
     /// 作廢的前置檢查（不需 DB）：權限 + 理由必填。回傳 trim 後的理由。
     fn validate_void_request<'a>(user: &CurrentUser, reason: &'a str) -> Result<&'a str> {
-        if !user.is_admin() {
+        if !user.is_admin() && !has_role(user, crate::constants::ROLE_DIRECTOR) {
             return Err(AppError::Forbidden(
                 "僅負責人可作廢已核准的加班單".to_string(),
             ));
@@ -1018,7 +1249,7 @@ impl HrService {
             SELECT
                 o.id, o.user_id, u.email as user_email, u.display_name as user_name,
                 o.overtime_date, o.start_time, o.end_time, o.hours,
-                o.overtime_type, o.multiplier, o.comp_time_hours, o.comp_time_expires_at,
+                o.overtime_type, o.work_kind, o.multiplier, o.comp_time_hours, o.comp_time_expires_at,
                 o.status, o.reason, o.void_reason
             FROM overtime_records o
             INNER JOIN users u ON o.user_id = u.id
@@ -1199,6 +1430,7 @@ impl HrService {
         if before.user_id == rejecter_id {
             return Err(AppError::BusinessRule("不可駁回自己的加班申請".into()));
         }
+        Self::ensure_can_review_overtime(&mut tx, &before, user).await?;
 
         let after = sqlx::query_as::<_, OvertimeRecord>(
             r#"
@@ -1214,10 +1446,7 @@ impl HrService {
         .fetch_one(&mut *tx)
         .await?;
 
-        let display = format!(
-            "{} {} ({}h)",
-            after.overtime_date, after.overtime_type, after.hours
-        );
+        let display = overtime_audit_display(&after);
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -1240,190 +1469,88 @@ impl HrService {
 #[cfg(test)]
 mod tests {
     use super::{
-        calc_hours_from_minutes, comp_time_hours_for_type, overtime_multiplier,
-        round_overtime_minutes_to_half_hour, split_weekday_overtime, weekday_overtime_tiers,
-        weekday_overtime_weighted_hours,
+        comp_time_hours_for_type, compute_overtime_figures, hours_from_minutes,
+        overtime_multiplier, overtime_span, split_weekday_overtime,
+        weekday_overtime_weighted_hours, OvertimeFigures, WORK_KIND_DUTY, WORK_KIND_OVERTIME,
     };
+    use chrono::{NaiveDate, NaiveTime};
 
-    // --- overtime_multiplier ---
+    fn figures(ty: &str, kind: &str, start: (u32, u32), end: (u32, u32)) -> OvertimeFigures {
+        let t = |(h, m)| NaiveTime::from_hms_opt(h, m, 0).expect("valid time");
+        compute_overtime_figures(ty, kind, t(start), t(end)).expect("valid input")
+    }
 
     #[test]
-    fn test_overtime_multiplier_known_types() {
+    fn multiplier_doubles_on_holidays_only() {
         assert_eq!(overtime_multiplier("A"), 1.0);
-        assert_eq!(overtime_multiplier("B"), 1.33);
-        assert_eq!(overtime_multiplier("C"), 1.66);
+        assert_eq!(overtime_multiplier("B"), 2.0);
+        assert_eq!(overtime_multiplier("C"), 2.0);
         assert_eq!(overtime_multiplier("D"), 2.0);
     }
 
     #[test]
-    fn test_overtime_multiplier_unknown_defaults_to_one() {
-        assert_eq!(overtime_multiplier("X"), 1.0);
-        assert_eq!(overtime_multiplier(""), 1.0);
-    }
-
-    // --- comp_time_hours_for_type ---
-
-    #[test]
-    fn test_comp_time_hours_c_d_get_eight() {
+    fn comp_time_only_for_national_holiday_and_disaster() {
+        assert_eq!(comp_time_hours_for_type("A"), 0.0);
+        assert_eq!(comp_time_hours_for_type("B"), 0.0);
         assert_eq!(comp_time_hours_for_type("C"), 8.0);
         assert_eq!(comp_time_hours_for_type("D"), 8.0);
     }
 
     #[test]
-    fn test_comp_time_hours_a_b_get_zero() {
-        assert_eq!(comp_time_hours_for_type("A"), 0.0);
-        assert_eq!(comp_time_hours_for_type("B"), 0.0);
-        assert_eq!(comp_time_hours_for_type("X"), 0.0);
-    }
-
-    // --- calc_hours_from_minutes ---
-
-    #[test]
-    fn test_calc_hours_exact() {
-        // 18:00 - 09:00 = 9h
-        assert_eq!(calc_hours_from_minutes(540, 1080), 9.0);
+    fn hours_keep_every_minute() {
+        assert_eq!(hours_from_minutes(0, 25), 25.0 / 60.0);
+        assert_eq!(hours_from_minutes(0, 35), 35.0 / 60.0);
+        assert_eq!(hours_from_minutes(60, 60), 0.0);
     }
 
     #[test]
-    fn test_calc_hours_half_hour_rounding() {
-        // 62 分鐘 ≈ 1.0 小時（捨入至 0.5）
-        assert_eq!(calc_hours_from_minutes(0, 62), 1.0);
-        // 45 分鐘 → 0.5 小時
-        assert_eq!(calc_hours_from_minutes(0, 45), 0.5);
-        // 30 分鐘 → 0.5 小時
-        assert_eq!(calc_hours_from_minutes(0, 30), 0.5);
-    }
-
-    #[test]
-    fn test_calc_hours_one_and_half() {
-        // 90 分鐘 = 1.5 小時
-        assert_eq!(calc_hours_from_minutes(0, 90), 1.5);
-    }
-
-    // --- split_weekday_overtime (勞基法 §24) ---
-
-    #[test]
-    fn test_weekday_tiers_under_two_hours() {
-        let t = split_weekday_overtime(1.5);
-        assert_eq!(t.tier1_hours, 1.5);
-        assert_eq!(t.tier2_hours, 0.0);
-        assert_eq!(t.total_hours, 1.5);
-    }
-
-    #[test]
-    fn test_weekday_tiers_exactly_two_hours() {
-        let t = split_weekday_overtime(2.0);
+    fn weekday_tiers_split_at_two_hours_without_rounding() {
+        let t = split_weekday_overtime(130.0 / 60.0);
         assert_eq!(t.tier1_hours, 2.0);
-        assert_eq!(t.tier2_hours, 0.0);
+        assert!((t.tier2_hours - 10.0 / 60.0).abs() < 1e-9);
+        assert_eq!(split_weekday_overtime(1.5).tier2_hours, 0.0);
+        assert_eq!(split_weekday_overtime(-1.0).total_hours, 0.0);
     }
 
     #[test]
-    fn test_weekday_tiers_over_two_hours() {
-        let t = split_weekday_overtime(3.5);
-        assert_eq!(t.tier1_hours, 2.0);
-        assert_eq!(t.tier2_hours, 1.5);
-        assert_eq!(t.total_hours, 3.5);
+    fn weekday_weighted_hours_use_exact_thirds() {
+        // 2×4/3 + 1×5/3 = 13/3；用 1.33、1.66 會得 4.32，少給。
+        let w = weekday_overtime_weighted_hours(&split_weekday_overtime(3.0));
+        assert!((w - 13.0 / 3.0).abs() < 1e-9, "expected 13/3, got {w}");
     }
 
     #[test]
-    fn test_weekday_tiers_four_hours() {
-        let t = split_weekday_overtime(4.0);
-        assert_eq!(t.tier1_hours, 2.0);
-        assert_eq!(t.tier2_hours, 2.0);
+    fn weekend_morning_duty_and_afternoon_overtime() {
+        let duty = figures("B", WORK_KIND_DUTY, (8, 30), (12, 10));
+        assert!(
+            (duty.hours - 220.0 / 60.0).abs() < 1e-9,
+            "值班也要記實際時數"
+        );
+        assert_eq!((duty.weighted_hours, duty.calc_unit), (0.0, "day"));
+
+        let ot = figures("B", WORK_KIND_OVERTIME, (13, 0), (15, 15));
+        assert_eq!((ot.weighted_hours, ot.calc_unit), (4.5, "hour"));
     }
 
     #[test]
-    fn test_weekday_tiers_rounds_to_half() {
-        // 2h20m = 2.33... → 捨入至 2.0
-        let t = split_weekday_overtime(2.33);
-        assert_eq!(t.total_hours, 2.0);
-        assert_eq!(t.tier1_hours, 2.0);
-        assert_eq!(t.tier2_hours, 0.0);
+    fn end_before_start_means_next_day() {
+        let ot = figures("A", WORK_KIND_OVERTIME, (22, 0), (1, 30));
+        assert_eq!((ot.hours, ot.tier1_hours, ot.tier2_hours), (3.5, 2.0, 1.5));
+
+        let t = |h| NaiveTime::from_hms_opt(h, 0, 0).expect("valid time");
+        let new_year_eve = NaiveDate::from_ymd_opt(2026, 12, 31).expect("valid date");
+        let (start, end) = overtime_span(new_year_eve, t(22), t(1));
+        assert_eq!(end - start, chrono::Duration::hours(3));
+        assert_eq!(end.date_naive(), new_year_eve + chrono::Duration::days(1));
     }
 
     #[test]
-    fn test_weekday_tiers_zero() {
-        let t = split_weekday_overtime(0.0);
-        assert_eq!(t.tier1_hours, 0.0);
-        assert_eq!(t.tier2_hours, 0.0);
-    }
-
-    // --- round_overtime_minutes_to_half_hour (四捨五入至 30 分) ---
-
-    #[test]
-    fn test_round_ot_minutes_user_examples() {
-        // 使用者明定：25→30、35→30、55→60、65→60
-        assert_eq!(round_overtime_minutes_to_half_hour(25), 0.5);
-        assert_eq!(round_overtime_minutes_to_half_hour(35), 0.5);
-        assert_eq!(round_overtime_minutes_to_half_hour(55), 1.0);
-        assert_eq!(round_overtime_minutes_to_half_hour(65), 1.0);
-    }
-
-    #[test]
-    fn test_round_ot_minutes_boundaries() {
-        assert_eq!(round_overtime_minutes_to_half_hour(0), 0.0);
-        assert_eq!(round_overtime_minutes_to_half_hour(14), 0.0); // <15 捨去
-        assert_eq!(round_overtime_minutes_to_half_hour(15), 0.5); // 15 進位
-        assert_eq!(round_overtime_minutes_to_half_hour(45), 1.0); // 45 進位至 60
-        assert_eq!(round_overtime_minutes_to_half_hour(120), 2.0);
-    }
-
-    #[test]
-    fn test_round_ot_minutes_negative_is_zero() {
-        // 早退（打卡早於班別下班）不算加班
-        assert_eq!(round_overtime_minutes_to_half_hour(-10), 0.0);
-    }
-
-    // --- weekday_overtime_tiers (start, end；班別下班起算) ---
-
-    #[test]
-    fn test_tiers_standard_shift_clock_out_1900() {
-        // 常規班 17:30 下班；打卡 19:00 → 90 分 → 1.5h
-        let t = weekday_overtime_tiers(17 * 60 + 30, 19 * 60);
-        assert_eq!(t.total_hours, 1.5);
-        assert_eq!(t.tier1_hours, 1.5);
-        assert_eq!(t.tier2_hours, 0.0);
-    }
-
-    #[test]
-    fn test_tiers_early_shift_clock_out_1955() {
-        // 早班 16:30 下班；打卡 19:55 → 205 分 → 四捨五入 210 分 → 3.5h
-        let t = weekday_overtime_tiers(16 * 60 + 30, 19 * 60 + 55);
-        assert_eq!(t.total_hours, 3.5);
-        assert_eq!(t.tier1_hours, 2.0);
-        assert_eq!(t.tier2_hours, 1.5);
-    }
-
-    #[test]
-    fn test_tiers_clock_out_before_shift_end_is_zero() {
-        // 早班 16:30，16:00 就打卡（早退）→ 加班 0
-        let t = weekday_overtime_tiers(16 * 60 + 30, 16 * 60);
-        assert_eq!(t.total_hours, 0.0);
-        assert_eq!(t.tier1_hours, 0.0);
-        assert_eq!(t.tier2_hours, 0.0);
-    }
-
-    // --- weekday_overtime_weighted_hours (加權係數) ---
-
-    #[test]
-    fn test_weighted_three_hours_equals_4_32() {
-        // 常規班 17:30 下班，打卡 20:30 → 3h → 2×1.33 + 1×1.66 = 4.32
-        let t = weekday_overtime_tiers(17 * 60 + 30, 17 * 60 + 30 + 180);
-        let w = weekday_overtime_weighted_hours(&t);
-        assert!((w - 4.32).abs() < 1e-9, "expected 4.32, got {w}");
-    }
-
-    #[test]
-    fn test_weighted_under_two_hours() {
-        // 1.5h 全在第一段 → 1.5×1.33 = 1.995
-        let t = weekday_overtime_tiers(17 * 60 + 30, 17 * 60 + 30 + 90);
-        let w = weekday_overtime_weighted_hours(&t);
-        assert!((w - 1.995).abs() < 1e-9, "expected 1.995, got {w}");
-    }
-
-    #[test]
-    fn test_weighted_zero_when_no_overtime() {
-        let t = weekday_overtime_tiers(17 * 60 + 30, 17 * 60 + 30);
-        assert_eq!(weekday_overtime_weighted_hours(&t), 0.0);
+    fn invalid_combinations_are_rejected() {
+        let t = |h| NaiveTime::from_hms_opt(h, 0, 0).expect("valid time");
+        let bad = |ty, kind, a, b| compute_overtime_figures(ty, kind, t(a), t(b)).is_err();
+        assert!(bad("A", WORK_KIND_DUTY, 8, 12), "平日沒有值班");
+        assert!(bad("X", WORK_KIND_OVERTIME, 8, 12));
+        assert!(bad("B", "other", 8, 12));
+        assert!(bad("B", WORK_KIND_DUTY, 12, 12));
     }
 }

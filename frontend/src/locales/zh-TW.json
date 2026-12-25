@@ -2795,7 +2795,7 @@
       "calibratedAtRequired": "執行日期 *",
       "nextDueAt": "下次到期日",
       "result": "結果",
-      "resultPlaceholder": "例：合格 / 不合格",
+      "resultPlaceholder": "請選擇結果",
       "certificateNumber": "校正證書編號",
       "reportNumber": "報告編號",
       "calibrationReportNumberPlaceholder": "校正報告編號",
@@ -2813,7 +2813,10 @@
       "validationReportNumberPlaceholder": "確效報告編號",
       "inspector": "查核人員",
       "inspectorPlaceholder": "查核人員姓名",
-      "notes": "備註"
+      "notes": "備註",
+      "resultPass": "合格",
+      "resultFail": "不合格",
+      "failNotice": "儲存後，使用中的設備會暫停使用，並自動開立不符合事項。"
     },
     "maintenanceFormDialog": {
       "titleCreate": "新增維修/保養紀錄",
@@ -3472,7 +3475,10 @@
       "guestMode": "訪客模式",
       "prevPage": "上一頁",
       "nextPage": "下一頁",
-      "pageIndicator": "第 {{page}} / {{totalPages}} 頁"
+      "pageIndicator": "第 {{page}} / {{totalPages}} 頁",
+      "colVerification": "主管核對",
+      "unverified": "未核對",
+      "verifiedBy": "{{name}}，{{date}}"
     },
     "userTable": {
       "name": "名稱",
@@ -6358,7 +6364,8 @@
         "guestDemoTitle": "Demo 模式無法操作",
         "overtimeHours": "加班時數",
         "regularHours": "工作時數",
-        "statusDescription": "今日出勤狀態"
+        "statusDescription": "今日出勤狀態",
+        "openShiftNotice": "{{date}} {{time}} 上班後還沒有打下班卡。按「打卡下班」會記在那一天；如果是忘記打卡，請先打今天的上班卡，再請行政補卡。"
       }
     },
     "calendar": {
@@ -6515,7 +6522,12 @@
         "reason": "請假事由",
         "reasonPlaceholder": "請說明請假原因...",
         "reasonPlaceholderOptional": "選填，可不填寫...",
-        "title": "新增請假申請"
+        "title": "新增請假申請",
+        "workingDaysHint": "共 {{days}} 個上班日，已扣除 {{excluded}} 天週末或國定假日。",
+        "noWorkingDays": "所選期間都是週末或國定假日，不需要請假。",
+        "maternityCalendarDays": "產假依曆日連續計算，包含週末與國定假日。",
+        "holidaysMissing": "目前查不到完整的國定假日資料，只扣除了週末，請自行確認時數。",
+        "longSickHint": "病假連續超過 30 天時，超過的部分包含假日，請自行調整時數。"
       },
       "mine": {
         "empty": "沒有請假記錄"
@@ -6567,32 +6579,35 @@
         "rejectTitle": "確認駁回加班"
       },
       "create": {
-        "button": "新增加班",
+        "button": "登錄加班／值班",
         "date": "加班日期",
         "dateRequired": "請選擇加班日期",
-        "description": "填寫加班資訊後送出審核",
+        "description": "事後登錄實際起訖時間，送出後由負責人確認",
         "endTime": "結束時間",
-        "endTimeAfterStart": "結束時間必須晚於開始時間（不支援跨午夜）",
         "endTimeRequired": "請選擇結束時間",
         "estimatedCompHours": "預估補休時數",
-        "estimatedHours": "預估加班時數",
+        "estimatedHours": "加班時數",
         "reason": "加班事由",
         "reasonPlaceholder": "請說明加班原因...",
         "reasonRequired": "請輸入加班事由",
         "reasonTooLong": "加班事由不得超過 500 字元",
         "startTime": "開始時間",
         "startTimeRequired": "請選擇開始時間",
-        "title": "新增加班申請"
+        "title": "登錄加班／值班",
+        "dutyHours": "值班時數",
+        "compOncePerDay": "同一天的值班與加班合計補休一天，不重複給。",
+        "endTimeSameAsStart": "開始時間和結束時間不能相同",
+        "overnightHint": "結束時間早於開始時間，會記為隔天 {{time}} 結束。"
       },
       "hoursColumn": "加班時數",
       "mine": {
         "empty": "沒有加班記錄"
       },
       "page": {
-        "description": "申請加班與累積補休時數"
+        "description": "登錄加班與值班的實際時間，並累積補休"
       },
       "pending": {
-        "description": "您需要審核的加班申請",
+        "description": "需要您確認的加班與值班紀錄",
         "empty": "沒有待審核的加班",
         "title": "待審核加班"
       },
@@ -6705,7 +6720,7 @@
       },
       "overtimeType": {
         "A": "平日加班",
-        "B": "假日加班",
+        "B": "週末加班",
         "C": "國定假日加班",
         "D": "天災加班"
       },
@@ -6719,7 +6734,15 @@
       },
       "totalRecords": "共 {{count}} 筆紀錄",
       "tryAgainLater": "請稍後再試",
-      "yearValue": "{{year}} 年"
+      "yearValue": "{{year}} 年",
+      "minutesValue": "{{minutes}} 分",
+      "hoursMinutesValue": "{{hours}} 小時 {{minutes}} 分",
+      "dutyType": {
+        "B": "週末值班",
+        "C": "國定假日值班",
+        "D": "天災值班"
+      },
+      "nextDayTime": "隔天 {{time}}"
     }
   },
   "reportsPages": {
@@ -9812,7 +9835,16 @@
         "protocolTemplateVersionCreated": "建立計畫書範本版本",
         "protocolTemplateVersionDeleted": "刪除計畫書範本版本",
         "protocolTemplateVersionSetCurrent": "設為現行計畫書範本版本",
-        "vetPatrolReportSubmitted": "送出巡場報告"
+        "vetPatrolReportSubmitted": "送出巡場報告",
+        "compTimeTransfer": "補休移轉",
+        "trainingCreate": "新增訓練紀錄",
+        "trainingUpdate": "修改訓練紀錄",
+        "trainingVerify": "核對訓練紀錄",
+        "calibrationCreate": "新增校正紀錄",
+        "calibrationUpdate": "修改校正紀錄",
+        "calibrationDelete": "刪除校正紀錄",
+        "equipmentSuspend": "設備暫停使用",
+        "ncAutoCreate": "自動開立不符合事項"
       },
       "entityType": {
         "document": "單據",
@@ -9916,10 +9948,12 @@
       "toast": {
         "added": "已新增訓練紀錄",
         "updated": "已更新訓練紀錄",
-        "deleted": "已刪除訓練紀錄"
+        "verified": "已核對並鎖定訓練紀錄"
       },
       "fillRequiredWithFields": "請填寫必填欄位（課程名稱、完成日期）",
-      "confirmDelete": "確定要刪除「{{name}}」的訓練紀錄嗎？"
+      "verifyButton": "核對",
+      "verifyTitle": "核對訓練紀錄",
+      "confirmVerify": "確認「{{user}}」的「{{name}}」內容正確？核對後會鎖定，不能再修改。"
     },
     "facilities": {
       "description": "管理物種分類、設施、棟舍、區域、欄位與部門架構",

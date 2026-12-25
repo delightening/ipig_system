@@ -1,5 +1,6 @@
 import { test, expect } from './fixtures/admin-context'
 import { ensureAdminOnPage } from './auth-helpers'
+import { txt } from './helpers/i18n'
 
 test.describe('HR 加班管理', () => {
     test.beforeEach(async ({ page }) => {
@@ -30,7 +31,7 @@ test.describe('HR 加班管理', () => {
 
     test('新增加班對話框應可開啟', async ({ page }) => {
         const addBtn = page.locator('button').filter({
-            hasText: /New|Add|Create|新增|申請加班/,
+            hasText: txt('hrPages.overtime.create.button'),
         })
         await expect(addBtn.first()).toBeVisible({ timeout: 15_000 })
 

@@ -8,6 +8,10 @@ export interface TrainingRecordWithUser {
   expires_at: string | null
   notes: string | null
   created_at: string
+  /** 有值代表主管已核對並鎖定 */
+  verified_at: string | null
+  verified_by_name: string | null
+  can_verify: boolean
 }
 
 export interface TrainingUser {

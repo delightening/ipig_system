@@ -1,4 +1,3 @@
-import { format } from 'date-fns'
 import { Search } from 'lucide-react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -19,15 +18,13 @@ import { TableSkeleton } from '@/components/ui/table-skeleton'
 import { PendingOwnerInline } from '@/components/PendingOwnerBadge'
 import type { OvertimeWithUser } from '@/types/hr'
 
-import { overtimeTypeLabel, formatDate } from '../constants'
+import { overtimeTypeLabel, formatDate, formatDuration, formatOvertimeRange } from '../constants'
 import { OvertimeStatusBadge } from './OvertimeStatusBadge'
 import { OvertimeVoidButton } from './OvertimeVoidButton'
 
 // 桌機表格與窄版卡片共用的欄位格式化——兩份版面各寫一套會在改欄位時漂移。
-const timeRange = (ot: OvertimeWithUser) =>
-    `${format(new Date(ot.start_time), 'HH:mm')} ~ ${format(new Date(ot.end_time), 'HH:mm')}`
-const typeName = (t: TFunction, ot: OvertimeWithUser) => overtimeTypeLabel(t, ot.overtime_type)
-const hoursText = (ot: OvertimeWithUser) => `${parseDecimal(ot.hours).toFixed(1)}h`
+const typeName = (t: TFunction, ot: OvertimeWithUser) => overtimeTypeLabel(t, ot.overtime_type, ot.work_kind)
+const hoursText = (t: TFunction, ot: OvertimeWithUser) => formatDuration(t, parseDecimal(ot.hours))
 const compHoursText = (ot: OvertimeWithUser) =>
     parseDecimal(ot.comp_time_hours) > 0 ? `${parseDecimal(ot.comp_time_hours).toFixed(1)}h` : '-'
 
@@ -108,9 +105,9 @@ function DesktopRow({ ot }: { ot: OvertimeWithUser }) {
                 <div className="text-sm text-muted-foreground">{ot.user_email}</div>
             </TableCell>
             <TableCell className="whitespace-nowrap">{formatDate(ot.overtime_date)}</TableCell>
-            <TableCell className="hidden @[850px]:table-cell whitespace-nowrap">{timeRange(ot)}</TableCell>
+            <TableCell className="hidden @[850px]:table-cell whitespace-nowrap">{formatOvertimeRange(t, ot)}</TableCell>
             <TableCell className="hidden @[750px]:table-cell">{typeName(t, ot)}</TableCell>
-            <TableCell>{hoursText(ot)}</TableCell>
+            <TableCell>{hoursText(t, ot)}</TableCell>
             <TableCell className="hidden @[900px]:table-cell">{compHoursText(ot)}</TableCell>
             <TableCell className="hidden @[1000px]:table-cell max-w-[200px] whitespace-normal break-words">{ot.reason}</TableCell>
             <TableCell>
@@ -169,10 +166,10 @@ function MobileCard({ ot }: { ot: OvertimeWithUser }) {
             />
             <div className="text-xs text-muted-foreground flex flex-wrap gap-x-3">
                 <span>{formatDate(ot.overtime_date)}</span>
-                <span>{timeRange(ot)}</span>
+                <span>{formatOvertimeRange(t, ot)}</span>
                 <span>{typeName(t, ot)}</span>
                 <span>
-                    {hoursText(ot)}
+                    {hoursText(t, ot)}
                     {parseDecimal(ot.comp_time_hours) > 0 && ` ${t('hrPages.overtime.records.compShort', { hours: compHoursText(ot) })}`}
                 </span>
             </div>

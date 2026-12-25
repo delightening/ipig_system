@@ -9,6 +9,7 @@
 
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PageHeader } from '@/components/ui/page-header'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
 import { Plus, User, AlertTriangle } from 'lucide-react'
@@ -51,7 +52,8 @@ export function TrainingRecordsPage() {
     openEditDialog,
     handleCreate,
     handleUpdate,
-    handleDelete,
+    handleVerify,
+    confirmState,
     createMutation,
     updateMutation,
   } = useTrainingRecords()
@@ -83,6 +85,7 @@ export function TrainingRecordsPage() {
             canManage={canManage}
             canManageAll={canManageAll}
             isGuestUser={isGuestUser}
+            currentUserId={user?.id}
             records={records}
             isLoading={isLoading}
             totalPages={totalPages}
@@ -96,7 +99,7 @@ export function TrainingRecordsPage() {
             setKeyword={setKeyword}
             filteredUsers={filteredUsers}
             onEdit={openEditDialog}
-            onDelete={handleDelete}
+            onVerify={handleVerify}
           />
         </PageTabContent>
 
@@ -132,6 +135,8 @@ export function TrainingRecordsPage() {
         users={users}
         editingRecord={editingRecord}
       />
+
+      <ConfirmDialog state={confirmState} />
     </div>
   )
 }

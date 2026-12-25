@@ -75,6 +75,7 @@ export function useEquipmentMutations(options: UseEquipmentMutationsOptions) {
       }),
     onSuccess: () => {
       invalidateCalib()
+      invalidateEquip() // 不合格會停用設備
       options.closeCalibCreate()
       options.resetCalibForm()
       toast({ title: t('common.success'), description: t('adminOps.equipment.toast.recordCreated') })
@@ -89,6 +90,7 @@ export function useEquipmentMutations(options: UseEquipmentMutationsOptions) {
       api.put(`/equipment-calibrations/${id}`, payload),
     onSuccess: () => {
       invalidateCalib()
+      invalidateEquip() // 不合格會停用設備
       options.closeCalibEdit()
       options.clearEditingCalib()
       toast({ title: t('common.success'), description: t('adminOps.equipment.toast.recordUpdated') })

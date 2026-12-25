@@ -6,8 +6,10 @@ pub mod balance;
 mod dashboard;
 mod leave;
 mod leave_calendar;
+mod leave_workdays;
 pub mod overtime;
 
 pub use leave::{BackfillLeavePinsReport, BackfilledLeavePin, CancelLeaveOutcome};
+pub use leave_workdays::NonWorkingDaysResponse;
 
 pub struct HrService;

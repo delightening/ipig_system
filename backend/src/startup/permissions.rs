@@ -100,8 +100,8 @@ pub async fn ensure_required_permissions(pool: &sqlx::PgPool) -> Result<()> {
         ("hr.leave.view_calendar", "查看請假行事曆", "hr", "可查看請假與代理行事曆（可見範圍依部門與代理關係決定）"),
         // 人員訓練紀錄 (GLP 合規)
         ("training.view", "查看訓練紀錄", "training", "可查看人員訓練紀錄"),
-        ("training.manage", "管理訓練紀錄", "training", "可新增、編輯、刪除訓練紀錄"),
-        ("training.manage_own", "管理自己的訓練紀錄", "training", "可新增、編輯、刪除自己的訓練紀錄"),
+        ("training.manage", "管理訓練紀錄", "training", "可新增、編輯尚未核對的訓練紀錄"),
+        ("training.manage_own", "管理自己的訓練紀錄", "training", "可新增、編輯自己尚未核對的訓練紀錄"),
         ("equipment.view", "查看設備", "equipment", "可查看設備與校正紀錄"),
         ("equipment.manage", "管理設備", "equipment", "可新增、編輯、刪除設備與校正紀錄"),
         ("equipment.maintenance.manage", "管理維修保養紀錄", "equipment", "可新增、編輯、刪除維修保養紀錄"),
@@ -905,6 +905,8 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
                 "hr.balance.view",
                 "hr.calendar.view",
                 "hr.leave.view_calendar",
+                // 訓練紀錄：檢視全體並核對（核對資格於 services/training.rs 依角色判定）
+                "training.view",
                 // 2026-09-06（P0-1，使用者裁定）：撤銷電子簽章，與 QAU 同時授予。
                 // 理由見 QAU 那列的同名註解；負責人這一側的定位是「品保不在時的
                 // 第二個可執行者」，而不是把它變成日常操作——本碼的說明文字

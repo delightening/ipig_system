@@ -16,7 +16,12 @@ pub struct TrainingRecord {
     pub notes: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// 核對的主管與時間；有值即鎖定，不可再修改
+    pub verified_by: Option<Uuid>,
+    pub verified_at: Option<DateTime<Utc>>,
 }
+
+impl super::audit_diff::AuditRedact for TrainingRecord {}
 
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct TrainingRecordWithUser {
@@ -29,6 +34,10 @@ pub struct TrainingRecordWithUser {
     pub expires_at: Option<NaiveDate>,
     pub notes: Option<String>,
     pub created_at: DateTime<Utc>,
+    pub verified_at: Option<DateTime<Utc>>,
+    pub verified_by_name: Option<String>,
+    /// 目前使用者能否核對此筆（未核對、非本人，且為主管）
+    pub can_verify: bool,
 }
 
 #[derive(Debug, Deserialize)]

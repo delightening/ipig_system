@@ -1,7 +1,7 @@
 // HR 請假管理
 
 use chrono::{NaiveDate, Utc};
-use rust_decimal::Decimal;
+use rust_decimal::{prelude::ToPrimitive, Decimal};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -341,7 +341,7 @@ impl HrService {
     /// （見該函式開頭 `applicant_id == user.id` 檢查）——這裡若不排除申請人，當申請人
     /// 本身是管理員、且該關卡關時，會把申請人自己放進通知名單，點下去必定被那條規則
     /// 擋成 403，重新製造「被通知卻 403」的情境（CodeRabbit PR #67 review）。
-    async fn admin_roster(
+    pub(super) async fn admin_roster(
         executor: impl sqlx::PgExecutor<'_>,
         exclude_user_id: Uuid,
     ) -> Result<Vec<Uuid>> {
@@ -784,6 +784,15 @@ impl HrService {
         Ok(())
     }
 
+    /// 假單上的請假時數（舊資料沒有時數時以天數換算）。
+    fn recorded_leave_hours(leave: &LeaveRequest) -> f64 {
+        leave
+            .total_hours
+            .unwrap_or(leave.total_days * Decimal::from(8))
+            .to_f64()
+            .unwrap_or(0.0)
+    }
+
     /// 檢查時數是否為 0.5 的倍數
     fn is_half_hour_multiple(v: f64) -> bool {
         v >= 0.5 && (v * 2.0 - (v * 2.0).round()).abs() < 1e-9
@@ -813,6 +822,12 @@ impl HrService {
                 "請假時數須為 0.5 小時的倍數（如 0.5、1、1.5、2...）".into(),
             ));
         }
+        Self::validate_leave_hours(
+            &payload.leave_type,
+            payload.start_date,
+            payload.end_date,
+            effective_hours,
+        )?;
         let total_days = payload
             .total_hours
             .map(|h| h / 8.0)
@@ -938,6 +953,17 @@ impl HrService {
             return Err(AppError::BusinessRule("僅草稿狀態的請假可更新".into()));
         }
 
+        // 只改日期時，原時數也要重新檢查；天數與時數一律互相換算，避免只更新其中一個。
+        let new_hours = payload
+            .total_hours
+            .or_else(|| payload.total_days.map(|days| days * 8.0));
+        Self::validate_leave_hours(
+            &before.leave_type,
+            payload.start_date.unwrap_or(before.start_date),
+            payload.end_date.unwrap_or(before.end_date),
+            new_hours.unwrap_or_else(|| Self::recorded_leave_hours(&before)),
+        )?;
+
         let after = sqlx::query_as::<_, LeaveRequest>(
             r#"
             UPDATE leave_requests
@@ -965,8 +991,8 @@ impl HrService {
         .bind(payload.end_date)
         .bind(payload.start_time)
         .bind(payload.end_time)
-        .bind(payload.total_days)
-        .bind(payload.total_hours)
+        .bind(new_hours.map(|hours| hours / 8.0))
+        .bind(new_hours)
         .bind(&payload.reason)
         .bind(payload.proxy_user_id)
         .fetch_one(&mut *tx)
@@ -1127,6 +1153,14 @@ impl HrService {
         if before.status != "DRAFT" {
             return Err(AppError::BusinessRule("僅草稿狀態的請假可送審".into()));
         }
+
+        // 規則上線前存的草稿可能把週末算進時數，送審時再檢查一次。
+        Self::validate_leave_hours(
+            &before.leave_type,
+            before.start_date,
+            before.end_date,
+            Self::recorded_leave_hours(&before),
+        )?;
 
         // 送審時再驗證職務代理人（草稿可能未帶或代理人狀態已變）
         Self::validate_proxy(

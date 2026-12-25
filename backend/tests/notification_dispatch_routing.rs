@@ -397,7 +397,8 @@ async fn dispatch_email_channel_enqueues_outbox_email() {
     erp_backend::services::init_notification_app_url("http://test.local".to_string());
 
     let user = seed_user(&pool, "otwm").await;
-    assign_role(&pool, user, "ADMIN_STAFF").await;
+    assign_role(&pool, user, "DIRECTOR").await;
+    let applicant = seed_user(&pool, "otapplicant").await;
 
     // 將 overtime_submitted 改為 email channel（其他測試未斷言此事件）；測後還原避免洩漏到其他測試。
     sqlx::query(
@@ -407,7 +408,16 @@ async fn dispatch_email_channel_enqueues_outbox_email() {
     .await
     .expect("set email channel");
 
-    let ot_id = Uuid::new_v4();
+    let ot_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO overtime_records (user_id, overtime_date, start_time, end_time, hours, \
+             overtime_type, comp_time_hours, comp_time_expires_at, reason, status) \
+         VALUES ($1, '2026-07-01', '2026-07-01 18:00Z', '2026-07-01 20:00Z', 2, 'A', 0, \
+             '2027-07-01', 'test', 'pending_admin') RETURNING id",
+    )
+    .bind(applicant)
+    .fetch_one(&pool)
+    .await
+    .expect("seed overtime");
     let svc = NotificationService::new(pool.clone());
     svc.notify_overtime_submitted(ot_id, "申請人甲", "2026-07-01", 2.0)
         .await
@@ -428,7 +438,7 @@ async fn dispatch_email_channel_enqueues_outbox_email() {
         "email channel 不應建站內通知"
     );
 
-    // email 排入 event_outbox（>=1：可能有其他 ADMIN_STAFF 測試使用者一併入列）。
+    // email 排入 event_outbox（>=1：可能有其他 DIRECTOR 測試使用者一併入列）。
     let outbox: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM event_outbox \
          WHERE channel='email' AND source_entity='overtime_record' AND source_entity_id=$1",

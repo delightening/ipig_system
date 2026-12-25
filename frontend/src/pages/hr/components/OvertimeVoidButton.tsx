@@ -24,7 +24,8 @@ export function OvertimeVoidButton({ overtime }: { overtime: OvertimeWithUser })
     const { voidOvertime } = useOvertimeMutations()
 
     const canVoid =
-        isAdmin && overtime.status === 'approved' && overtime.user_id !== currentUser?.id
+        (isAdmin || currentUser?.roles?.includes('DIRECTOR')) &&
+        overtime.status === 'approved' && overtime.user_id !== currentUser?.id
     if (!canVoid) return null
 
     return (

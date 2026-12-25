@@ -26,6 +26,7 @@ import api from '@/lib/api'
 import { useAuthHasRole } from '@/stores/auth'
 import type { StaffInfo } from '@/types/hr'
 import { LEAVE_TYPE_CODES, leaveTypeLabel } from '../constants'
+import { LeaveDaysHint } from './LeaveDaysHint'
 import type { useLeaveRequestForm } from '../hooks/useLeaveRequestForm'
 
 interface CreateLeaveDialogProps {
@@ -151,6 +152,7 @@ export function CreateLeaveDialog({
                             value={leaveForm.form.totalHours}
                             onChange={(e) => leaveForm.handleTotalHoursChange(e.target.value)}
                         />
+                        <LeaveDaysHint leaveForm={leaveForm} />
                         {errors?.totalHours && (
                             <p className="text-sm text-destructive">{errors.totalHours.message}</p>
                         )}

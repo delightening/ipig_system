@@ -179,6 +179,8 @@ export interface OvertimeWithUser {
     end_time: string;
     hours: number;
     overtime_type: string;
+    /** overtime=加班；duty=值班（僅假日） */
+    work_kind: string;
     multiplier: number;
     comp_time_hours: number;
     comp_time_expires_at: string;

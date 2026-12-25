@@ -159,6 +159,8 @@ async fn main() -> anyhow::Result<()> {
                 loop {
                     // refresh_year 強制重抓並覆寫；失敗保留原快取（不清空），避免 API 故障時退化。
                     let year = erp_backend::time::now_taiwan().year();
+                    // 前一年供年初補請去年的假時扣除假日。
+                    svc.refresh_year(year - 1).await;
                     svc.refresh_year(year).await;
                     svc.refresh_year(year + 1).await;
                     tokio::select! {
