@@ -20,7 +20,10 @@ use crate::{
     Result,
 };
 
-use super::{check_manage_permission, check_view_permission, EquipmentService};
+use super::{
+    check_manage_permission, check_view_permission, lock_equipment, log_equipment_tx,
+    EquipmentService,
+};
 
 impl EquipmentService {
     pub async fn list_calibrations(
@@ -312,14 +315,6 @@ fn is_failed_result(result: Option<&str>) -> bool {
     )
 }
 
-async fn lock_equipment(conn: &mut PgConnection, id: Uuid) -> Result<Equipment> {
-    sqlx::query_as::<_, Equipment>("SELECT * FROM equipment WHERE id = $1 FOR UPDATE")
-        .bind(id)
-        .fetch_optional(conn)
-        .await?
-        .ok_or_else(|| AppError::NotFound("設備不存在".into()))
-}
-
 async fn lock_calibration(conn: &mut PgConnection, id: Uuid) -> Result<EquipmentCalibration> {
     sqlx::query_as::<_, EquipmentCalibration>(
         "SELECT * FROM equipment_calibrations WHERE id = $1 FOR UPDATE",
@@ -342,23 +337,15 @@ async fn log_calibration(
         return Ok(());
     };
     let display = format!("{} {}", equipment.name, record.calibrated_at);
-    AuditService::log_activity_tx(
+    log_equipment_tx(
         tx,
         actor,
-        ActivityLogEntry {
-            event_category: "EQUIPMENT",
-            event_type,
-            entity: Some(AuditEntity::new(
-                "equipment_calibration",
-                record.id,
-                &display,
-            )),
-            data_diff: Some(DataDiff::compute(before, after)),
-            request_context: None,
-        },
+        event_type,
+        AuditEntity::new("equipment_calibration", record.id, &display),
+        before,
+        after,
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 /// 校正不合格：使用中的設備暫停使用，並開立不符合事項（同一筆校正只開一張）。
@@ -441,19 +428,15 @@ async fn handle_failed_calibration(
     .bind("校正不合格，暫停使用")
     .execute(&mut **tx)
     .await?;
-    AuditService::log_activity_tx(
+    log_equipment_tx(
         tx,
         actor,
-        ActivityLogEntry {
-            event_category: "EQUIPMENT",
-            event_type: "EQUIPMENT_SUSPEND",
-            entity: Some(AuditEntity::new("equipment", after.id, &after.name)),
-            data_diff: Some(DataDiff::compute(Some(&equipment), Some(&after))),
-            request_context: None,
-        },
+        "EQUIPMENT_SUSPEND",
+        AuditEntity::new("equipment", after.id, &after.name),
+        Some(&equipment),
+        Some(&after),
     )
-    .await?;
-    Ok(())
+    .await
 }
 
 #[cfg(test)]
