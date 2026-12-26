@@ -882,7 +882,7 @@ impl FacilityService {
         let mut pens = sqlx::query_as::<_, PenDetails>(
             r#"
             SELECT
-                p.id, p.code, p.name, p.capacity, p.current_count, p.status,
+                p.id, p.code, p.name, p.capacity, p.status,
                 p.row_index, p.col_index, p.length_m, p.width_m,
                 z.id as zone_id, z.code as zone_code, z.name as zone_name, z.color as zone_color,
                 z.layout_config as zone_layout_config,
@@ -907,12 +907,14 @@ impl FacilityService {
         .bind(query.is_active)
         .fetch_all(pool)
         .await?;
-        Self::attach_floor_area(pool, &mut pens).await?;
+        Self::attach_live_animals(pool, &mut pens).await?;
         Ok(pens)
     }
 
-    /// 為清單內每個欄位算出地板面積檢視（一次查完所有欄位的動物體重，不逐欄查）。
-    async fn attach_floor_area(pool: &PgPool, pens: &mut [PenDetails]) -> Result<()> {
+    /// 為清單內每個欄位算出在場頭數與地板面積檢視（一次查完所有欄位的動物體重，不逐欄查）。
+    ///
+    /// 頭數直接數在場動物，不讀 `pens.current_count`：那是另存的數字，漏更新就會錯。
+    async fn attach_live_animals(pool: &PgPool, pens: &mut [PenDetails]) -> Result<()> {
         if pens.is_empty() {
             return Ok(());
         }
@@ -928,6 +930,7 @@ impl FacilityService {
                 .get(&pen.id)
                 .map(Vec::as_slice)
                 .unwrap_or(&[]);
+            pen.current_count = i32::try_from(weights.len()).unwrap_or(i32::MAX);
             let dimensions = pen.length_m.zip(pen.width_m);
             pen.floor_area = Some(pen_floor_area::assess(dimensions, weights));
         }
@@ -1068,10 +1071,14 @@ impl FacilityService {
     }
 
     pub async fn get_pen(pool: &PgPool, id: Uuid) -> Result<Pen> {
-        let pen = sqlx::query_as::<_, Pen>("SELECT * FROM pens WHERE id = $1")
+        let mut conn = pool.acquire().await?;
+        let mut pen = sqlx::query_as::<_, Pen>("SELECT * FROM pens WHERE id = $1")
             .bind(id)
-            .fetch_one(pool)
+            .fetch_one(&mut *conn)
             .await?;
+        // 與 `list_pens` 相同：回傳實際在場數，不回另存的數字。
+        let live = PenRepository::count_active_animals_in_pen(&mut conn, id).await?;
+        pen.current_count = i32::try_from(live).unwrap_or(i32::MAX);
         Ok(pen)
     }
 

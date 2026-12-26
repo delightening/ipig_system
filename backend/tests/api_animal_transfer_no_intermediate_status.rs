@@ -475,6 +475,7 @@ async fn external_transfer_completes_into_terminal_transferred() {
         count_before - 1,
         "動物實際離場，舊欄頭數應減 1"
     );
+    assert_eq!(common::displayed_pen_count(&app, fx.pen_id).await, 0);
 }
 
 /// 回歸（不變量盤點）：簽核期間動物若已進入終態，完成轉讓不得把它覆寫回活的狀態。
