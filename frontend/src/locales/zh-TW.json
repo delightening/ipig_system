@@ -172,6 +172,28 @@
       "displayNameRequired": "顯示名稱為必填欄位"
     }
   },
+  "facilityMap": {
+    "description": "登入後，3D 場區圖會顯示電箱、器材、監視器與倉儲區的標記。客戶與審查委員看不到。",
+    "open": "開啟 3D 場區圖",
+    "current": "現用標記",
+    "never": "還沒有上傳過標記檔。",
+    "updatedAt": "更新時間：{{time}}",
+    "layer": {
+      "electrical": "電箱",
+      "equipment": "器材",
+      "cameras": "監視器",
+      "storage": "倉儲區"
+    },
+    "count": "{{count}} 筆",
+    "upload": "上傳標記檔",
+    "uploading": "上傳中",
+    "download": "下載現用標記檔",
+    "uploadHint": "上傳後立即取代現用標記，舊版會保留在資料庫。",
+    "uploaded": "標記已更新",
+    "uploadFailed": "標記檔沒有上傳成功",
+    "notJson": "這個檔案不是 JSON 格式。",
+    "loadFailed": "讀不到標記資料"
+  },
   "nav": {
     "dashboard": "儀表板",
     "myProjects": "我的計劃",
@@ -215,6 +237,7 @@
     "erpInventory": "庫存查詢",
     "erpInventoryLedger": "庫存流水",
     "erpEquipment": "設備維護",
+    "erpFacilityMap": "場區 3D 圖",
     "erpPartners": "供應商／客戶",
     "admin": "系統管理",
     "adminUsers": "使用者管理",

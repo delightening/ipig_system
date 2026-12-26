@@ -170,6 +170,8 @@ pub const EXPORT_TABLE_ORDER: &[&str] = &[
     "scheduled_reports",
     "report_history",
     "system_settings",
+    // 038 - 場區 3D 圖標記版本（FK → users）
+    "facility_map_versions",
     "vet_review_assignments",
     "protocol_activities",
     "review_round_history",

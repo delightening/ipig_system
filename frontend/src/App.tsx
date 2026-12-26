@@ -74,6 +74,7 @@ const EnvironmentMonitoringPage = lazy(() => import('@/pages/admin/EnvironmentMo
 const CompetencyAssessmentPage = lazy(() => import('@/pages/admin/CompetencyAssessmentPage').then(m => ({ default: m.CompetencyAssessmentPage })))
 const StudyFinalReportPage = lazy(() => import('@/pages/admin/StudyFinalReportPage').then(m => ({ default: m.StudyFinalReportPage })))
 const FormulationRecordsPage = lazy(() => import('@/pages/admin/FormulationRecordsPage').then(m => ({ default: m.FormulationRecordsPage })))
+const FacilityMapPage = lazy(() => import('@/pages/master/FacilityMapPage').then(m => ({ default: m.FacilityMapPage })))
 const FacilitiesPage = lazy(() => import('@/pages/admin/FacilitiesPage').then(m => ({ default: m.FacilitiesPage })))
 const InvitationsPage = lazy(() => import('@/pages/admin/InvitationsPage').then(m => ({ default: m.InvitationsPage })))
 
@@ -344,6 +345,7 @@ function App() {
                         <Route path="/notifications" element={<NotificationsPage />} />
                         <Route path="/messaging" element={<RequirePermission permission="messaging.send" fallback="redirect"><MessagingPage /></RequirePermission>} />
                         <Route path="/vet-patrol-reports" element={<RequirePermission permission="animal.record.view" fallback="redirect"><VetPatrolReportListPage /></RequirePermission>} />
+                        <Route path="/facility-map" element={<RequirePermission permission="facility.map.view" guestBlock><FacilityMapPage /></RequirePermission>} />
                         <Route path="/equipment" element={<RequirePermission permission="equipment.view"><EquipmentPage /></RequirePermission>} />
                         <Route path="/equipment/:id/history" element={<RequirePermission permission="equipment.view"><EquipmentHistoryPage /></RequirePermission>} />
 

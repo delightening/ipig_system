@@ -180,6 +180,8 @@ export const PERMISSIONS = {
     ERP_WAREHOUSE_EDIT: 'erp.warehouse.edit',
     ERP_WAREHOUSE_VIEW: 'erp.warehouse.view',
     FACILITY_MANAGE: 'facility.manage',
+    FACILITY_MAP_MANAGE: 'facility.map.manage',
+    FACILITY_MAP_VIEW: 'facility.map.view',
     FORMULATION_RECORD_MANAGE: 'formulation.record.manage',
     FORMULATION_RECORD_VIEW: 'formulation.record.view',
     GLP_COMPLIANCE_OVERVIEW: 'glp.compliance.overview',

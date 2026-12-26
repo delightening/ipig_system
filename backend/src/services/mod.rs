@@ -23,6 +23,7 @@ pub mod email;
 mod equipment;
 mod euthanasia;
 mod facility;
+mod facility_map;
 mod file;
 pub mod google_calendar;
 pub mod holiday;
@@ -112,6 +113,7 @@ pub use equipment::{
 };
 pub use euthanasia::EuthanasiaService;
 pub use facility::FacilityService;
+pub use facility_map::FacilityMapService;
 pub use file::{FileCategory, FileService, UploadResult};
 pub use holiday::HolidayService;
 pub use hr::balance::{
