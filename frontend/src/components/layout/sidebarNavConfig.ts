@@ -79,6 +79,7 @@ export const GUEST_HIDDEN_CHILD_IDS = new Set([
   'admin.users',           // PII
   'admin.settings',        // infra 細節
   'admin.notificationRouting', // infra
+  'erp.facilityMap',       // 監視器與電箱位置
   'hr.invitations',        // 寫入流程（客戶邀請開通，已移至人員管理群組）
   'animalManagement.fieldCorrections', // R49 follow-up：修正審核流程僅管理員，guest 無意義
 ])
@@ -205,6 +206,7 @@ export const navItemsConfig: NavItem[] = [
         ],
       },
       { title: 'erpEquipment', href: '/equipment', permission: 'equipment.view' },
+      { id: 'erp.facilityMap', title: 'erpFacilityMap', href: '/facility-map', permission: 'facility.map.view' },
       { title: 'erpPartners', href: '/partners' },
     ],
   },

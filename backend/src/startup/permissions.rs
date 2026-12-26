@@ -190,6 +190,9 @@ pub async fn ensure_required_permissions(pool: &sqlx::PgPool) -> Result<()> {
         // 唯一例外是 aup.review.reply —— 它早已寫在五個角色的授予清單裡，
         // 補進目錄後那五筆授予才會真的生效（使用者 2026-08-08 裁定：補齊讓它生效）。
         ("facility.manage", "管理設施", "facility", "可新增 / 編輯 / 刪除建築、區域、欄舍等設施資料"),
+        // 只給場內同仁：客戶與審查委員也有帳號，不可看到監視器與電箱位置。
+        ("facility.map.view", "查看場區圖標記", "facility", "可在 3D 場區圖看到電箱、器材與監視器位置"),
+        ("facility.map.manage", "管理場區圖標記", "facility", "可上傳 3D 場區圖的標記檔"),
         ("system.admin", "系統管理", "system", "系統層級管理操作（AI / agent 端點）"),
         ("admin.treatment_drug.view", "查看治療用藥主檔", "admin", "可查看治療用藥主檔"),
         ("admin.treatment_drug.create", "建立治療用藥", "admin", "可新增治療用藥主檔項目"),
@@ -298,6 +301,7 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         (
             "WAREHOUSE_MANAGER",
             vec![
+                "facility.map.view",
                 // 倉庫管理
                 "erp.warehouse.view",
                 "erp.warehouse.create",
@@ -354,6 +358,7 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         (
             "PURCHASING",
             vec![
+                "facility.map.view",
                 // 基本查詢
                 "erp.warehouse.view",
                 "erp.product.view",
@@ -588,6 +593,7 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         (
             "EXPERIMENT_STAFF",
             vec![
+                "facility.map.view",
                 // 動物預約與試驗規劃：僅檢視（操作限執秘）。SD 由本名單指派而來，
                 // 故全體試驗工作人員都給檢視權。
                 "animal.planning.view",
@@ -784,6 +790,7 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         (
             "ADMIN_STAFF",
             vec![
+                "facility.map.view",
                 // HR 權限（全部）
                 "hr.attendance.view",
                 "hr.attendance.view_all",
@@ -862,6 +869,7 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         (
             "DIRECTOR",
             vec![
+                "facility.map.view",
                 // 動物預約與試驗規劃：僅檢視（操作限執秘）
                 "animal.planning.view",
                 // ERP 終審關：看得到 + 審得了，但不能建單（見上方原則）
@@ -969,6 +977,7 @@ pub async fn ensure_all_role_permissions(pool: &sqlx::PgPool) -> Result<()> {
         (
             "EQUIPMENT_MAINTENANCE",
             vec![
+                "facility.map.view",
                 "equipment.view",
                 "equipment.manage",
                 "equipment.maintenance.manage",

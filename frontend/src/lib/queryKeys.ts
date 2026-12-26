@@ -59,6 +59,7 @@ export const queryKeys = {
   },
 
   // ───── Warehouses ─────
+  facilityMap: ['facility-map'] as const,
   warehouses: {
     all: ['warehouses'] as const,
     list: (search?: string) => ['warehouses', search] as const,
