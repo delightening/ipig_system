@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { GuestHide } from '@/components/ui/guest-hide'
 import { ArrowLeft, Edit, Send, Loader2, Download, Trash2 } from 'lucide-react'
+import { useProtocolPdfExport } from '@/components/protocol/content-sections/useProtocolPdfExport'
 import type { Protocol, ProtocolStatus } from '@/lib/api'
 import { statusColors } from '../constants'
 
@@ -42,6 +43,11 @@ export function ProtocolDetailHeader({
   const navigate = useNavigate()
   const location = useLocation()
   const { t } = useTranslation()
+  // 用 fetch 下載而不是整頁導向：匯出被擋下時才能留在原頁並顯示原因
+  const { isExporting, handleExportPDF } = useProtocolPdfExport({
+    protocolId,
+    protocolTitle: protocol.title,
+  })
 
   // 返回對應的列表頁（依進入此詳情的路由），而非瀏覽器上一頁：
   // /my-projects/:id → /my-projects；其餘（/protocols/:id）→ /protocols。
@@ -108,12 +114,15 @@ export function ProtocolDetailHeader({
           {/* AUP 計畫書 PDF 匯出（Word 匯出已移除：print-pdf 僅產 PDF，docx 為定版唯一輸出之外的損毀檔，見 R74-1） */}
           <Button
             variant="outline"
-            onClick={() => {
-              window.location.href = `/api/v1/protocols/${protocolId}/export-aup-v3?format=pdf`
-            }}
+            onClick={handleExportPDF}
+            disabled={isExporting}
             title={t('protocols.detail.downloadPdfHint')}
           >
-            <Download className="mr-2 h-4 w-4" />
+            {isExporting ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="mr-2 h-4 w-4" />
+            )}
             {t('protocols.detail.downloadPdf')}
           </Button>
         </div>

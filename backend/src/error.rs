@@ -95,6 +95,12 @@ pub enum AppError {
     #[error("Too many requests: {0}")]
     TooManyRequests(String),
 
+    /// PDF 已產出，但存證（`pdf_artifacts`）寫不進去，因此不交付檔案。回 500，
+    /// 與 `Internal` 不同的是訊息會原樣給使用者看：這是刻意擋下，要說明原因。
+    /// 內容由 `services::pdf_artifact` 組成，不可放資料庫的原始錯誤。
+    #[error("PDF export not archived: {0}")]
+    PdfNotArchived(String),
+
     #[error("Internal error: {0}")]
     Internal(String),
 
@@ -173,6 +179,8 @@ impl IntoResponse for AppError {
             }
             AppError::BusinessRule(msg) => (StatusCode::UNPROCESSABLE_ENTITY, msg.clone()),
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
+            // 原始錯誤已在 `pdf_artifact` 記 log
+            AppError::PdfNotArchived(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
             AppError::Internal(msg) => {
                 tracing::error!("Internal error: {}", msg);
                 (

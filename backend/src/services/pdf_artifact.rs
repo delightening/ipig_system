@@ -109,6 +109,48 @@ pub async fn record_export(
     Ok(log_id)
 }
 
+/// 匯出端點交付檔案之前呼叫：記錄這次匯出，**PDF 存證寫不進去就回錯誤，
+/// 呼叫端必須以 `?` 中止，不把檔案交給使用者**（使用者 2026-12-26 決定）。
+/// 否則外流的 PDF 會沒有任何指紋可以比對是否為系統所出。
+///
+/// 沒有 PDF 的匯出（`pdf` 為 `None`，例如 JSON）沒有存證可言，稽核寫入失敗時
+/// 維持只記 log。
+pub async fn record_export_before_delivery(
+    pool: &PgPool,
+    actor: &ActorContext,
+    entry: ActivityLogEntry<'_>,
+    pdf: Option<PdfExport<'_>>,
+) -> Result<()> {
+    let event_type = entry.event_type;
+    let Err(e) = record_export(pool, actor, entry, pdf).await else {
+        return Ok(());
+    };
+    let Some(pdf) = pdf else {
+        tracing::error!("寫入匯出稽核失敗 ({event_type}): {e}");
+        return Ok(());
+    };
+    tracing::error!(
+        resource_type = pdf.resource_type,
+        resource_id = pdf.resource_id,
+        doc_type = pdf.doc_type,
+        "寫入匯出稽核與 PDF 存證失敗，已擋下匯出 ({event_type}): {e}"
+    );
+    Err(AppError::PdfNotArchived(not_archived_message(&e)))
+}
+
+/// 給使用者看的說明。只分「連不上」與「寫不進去」兩種，不帶資料庫的原始錯誤。
+fn not_archived_message(cause: &AppError) -> String {
+    let reason = match cause {
+        AppError::Database(
+            sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed | sqlx::Error::Io(_),
+        ) => "資料庫暫時無法連線",
+        _ => "資料庫無法寫入存證紀錄",
+    };
+    format!(
+        "PDF 存證寫入失敗（{reason}），因此沒有匯出檔案。請稍後再試；若持續發生，請通知系統管理員。"
+    )
+}
+
 /// 在給定 tx 內 INSERT 一筆 pdf_artifact，回傳新 row 的 id。
 ///
 /// 失敗（FK violation / CHECK constraint 等）→ caller drop tx 即 rollback。
