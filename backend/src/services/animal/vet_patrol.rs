@@ -1790,19 +1790,21 @@ impl VetPatrolReportService {
     ///
     /// 篩選條件對齊 codebase 標準的「在欄活體」定義（見
     /// `services/animal/transfer.rs`、`repositories/pen.rs`）：
-    /// `deleted_at IS NULL AND status NOT IN ('euthanized','sudden_death','transferred')`。
+    /// `deleted_at IS NULL` 且 `animal_on_site!`。
     /// Handler 不再直接寫 SQL / 組 JSON（per CLAUDE.md「Handler 禁止 SQL」規範）。
     pub async fn list_animals_for_patrol(pool: &PgPool) -> Result<serde_json::Value> {
-        let rows: Vec<(String, String, String)> = sqlx::query_as(
+        let rows: Vec<(String, String, String)> = sqlx::query_as(concat!(
             r#"SELECT COALESCE(pen_location, '') as pen_location,
                       ear_tag,
                       COALESCE(status::text, '') as status
                FROM animals
                WHERE deleted_at IS NULL
-                 AND status NOT IN ('euthanized', 'sudden_death', 'transferred')
+                 AND "#,
+            crate::animal_on_site!("status"),
+            r#"
                  AND pen_location IS NOT NULL
-               ORDER BY pen_location, ear_tag"#,
-        )
+               ORDER BY pen_location, ear_tag"#
+        ))
         .fetch_all(pool)
         .await?;
 

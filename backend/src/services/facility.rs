@@ -498,15 +498,16 @@ impl FacilityService {
         let Some(before) = before else {
             return Err(AppError::NotFound(format!("Facility {} not found", id)));
         };
-        let count: (i64,) = sqlx::query_as(
+        let count: (i64,) = sqlx::query_as(concat!(
             r#"SELECT COUNT(*) FROM animals a
                JOIN pens p ON a.pen_id = p.id
                JOIN zones z ON p.zone_id = z.id
                JOIN buildings b ON z.building_id = b.id
                WHERE b.facility_id = $1
                  AND a.deleted_at IS NULL
-                 AND a.status NOT IN ('euthanized','sudden_death','transferred')"#,
-        )
+                 AND "#,
+            crate::animal_on_site!("a.status")
+        ))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -667,14 +668,15 @@ impl FacilityService {
         let Some(before) = before else {
             return Err(AppError::NotFound(format!("Building {} not found", id)));
         };
-        let count: (i64,) = sqlx::query_as(
+        let count: (i64,) = sqlx::query_as(concat!(
             r#"SELECT COUNT(*) FROM animals a
                JOIN pens p ON a.pen_id = p.id
                JOIN zones z ON p.zone_id = z.id
                WHERE z.building_id = $1
                  AND a.deleted_at IS NULL
-                 AND a.status NOT IN ('euthanized','sudden_death','transferred')"#,
-        )
+                 AND "#,
+            crate::animal_on_site!("a.status")
+        ))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -835,13 +837,14 @@ impl FacilityService {
         let Some(before) = before else {
             return Err(AppError::NotFound(format!("Zone {} not found", id)));
         };
-        let count: (i64,) = sqlx::query_as(
+        let count: (i64,) = sqlx::query_as(concat!(
             r#"SELECT COUNT(*) FROM animals a
                JOIN pens p ON a.pen_id = p.id
                WHERE p.zone_id = $1
                  AND a.deleted_at IS NULL
-                 AND a.status NOT IN ('euthanized','sudden_death','transferred')"#,
-        )
+                 AND "#,
+            crate::animal_on_site!("a.status")
+        ))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;
@@ -1284,12 +1287,13 @@ impl FacilityService {
         let Some(before) = before else {
             return Err(AppError::NotFound(format!("Pen {} not found", id)));
         };
-        let count: (i64,) = sqlx::query_as(
+        let count: (i64,) = sqlx::query_as(concat!(
             r#"SELECT COUNT(*) FROM animals
                WHERE pen_id = $1
                  AND deleted_at IS NULL
-                 AND status NOT IN ('euthanized','sudden_death','transferred')"#,
-        )
+                 AND "#,
+            crate::animal_on_site!("status")
+        ))
         .bind(id)
         .fetch_one(&mut *tx)
         .await?;

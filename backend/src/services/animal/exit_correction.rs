@@ -184,12 +184,14 @@ impl ExitCorrection {
         }
 
         // 耳號會重複使用；同耳號同生日已有在場動物時，改回在場會變成兩筆同一隻。
-        let duplicated: bool = sqlx::query_scalar(
+        let duplicated: bool = sqlx::query_scalar(concat!(
             "SELECT EXISTS (SELECT 1 FROM animals \
              WHERE id <> $1 AND ear_tag = $2 AND birth_date IS NOT DISTINCT FROM $3 \
                AND deleted_at IS NULL \
-               AND status NOT IN ('euthanized', 'sudden_death', 'transferred'))",
-        )
+               AND ",
+            crate::animal_on_site!("status"),
+            ")"
+        ))
         .bind(animal.id)
         .bind(&animal.ear_tag)
         .bind(animal.birth_date)

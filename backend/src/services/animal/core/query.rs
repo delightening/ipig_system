@@ -142,7 +142,8 @@ impl AnimalService {
             .await?;
 
         let scope = available_pig_scope_clause(1);
-        // `scope` 只是 `available_pig_scope_clause` 以程式內常數組出的條件片段，不含使用者輸入；
+        let on_site = crate::animal_on_site!("a.status");
+        // SQL-SAFE: `scope` 與 `on_site` 都是程式內常數組出的條件片段，不含使用者輸入；
         // 邊界 id 一律走 bind。
         let rows: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             r#"
@@ -151,7 +152,7 @@ impl AnimalService {
                 COUNT(*) as count,
                 COUNT(*) FILTER (
                     WHERE a.pen_location IS NOT NULL AND TRIM(a.pen_location) != ''
-                    AND a.status NOT IN ('euthanized', 'sudden_death', 'transferred')
+                    AND {on_site}
                 ) as pen_count
             FROM animals a
             WHERE a.deleted_at IS NULL
@@ -211,7 +212,8 @@ impl AnimalService {
         E: sqlx::PgExecutor<'e>,
     {
         let scope = available_pig_scope_clause(1);
-        // 同上：`scope` 為程式內常數片段，邊界 id 走 bind。
+        let on_site = crate::animal_on_site!("a.status");
+        // SQL-SAFE: `scope` 與 `on_site` 為程式內常數片段，邊界 id 走 bind。
         let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             r#"
             SELECT b.code, COUNT(*) as pen_count
@@ -227,7 +229,7 @@ impl AnimalService {
             JOIN buildings b ON b.id = pick.building_id
             WHERE a.deleted_at IS NULL
                 AND a.pen_location IS NOT NULL AND TRIM(a.pen_location) != ''
-                AND a.status NOT IN ('euthanized', 'sudden_death', 'transferred')
+                AND {on_site}
                 {scope}
             GROUP BY b.code
             "#
@@ -422,7 +424,7 @@ impl AnimalService {
     /// 依欄位分組取得動物
     pub async fn list_by_pen(pool: &PgPool) -> Result<Vec<AnimalsByPen>> {
         let mut animals = sqlx::query_as::<_, AnimalListItem>(
-            r#"
+            concat!(r#"
             SELECT
                 p.id, p.animal_no, p.ear_tag, p.status, p.breed, p.breed_other, p.gender, p.pen_location,
                 p.pen_id, p.species_id, sp.name as species_name,
@@ -435,12 +437,12 @@ impl AnimalService {
             AND p.deleted_at IS NULL
             -- 只列在欄活躍動物；終態（安樂死/猝死/已轉讓）雖可能殘留 pen_location
             -- （歷史/匯入資料）但已不在欄，須排除，與 pen.current_count 重算定義一致。
-            AND p.status NOT IN ('euthanized', 'sudden_death', 'transferred')
+            AND "#, crate::animal_on_site!("p.status"), r#"
             -- 欄位內依耳號由小到大。耳號在資料庫有「必為三位數字」的限制
             -- （check_ear_tag_three_digits），所以字串序＝數字序（099 < 100）。
             -- 原本以 UUID（p.id）排序，欄位內動物的順序是任意的；p.id 留作同耳號時的穩定次序。
             ORDER BY p.pen_location, p.ear_tag, p.id
-            "#,
+            "#),
         )
         .fetch_all(pool)
         .await?;
