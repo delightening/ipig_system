@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Badge } from '@/components/ui/badge'
 import { UserCheck, Clock, Loader2, UserX } from 'lucide-react'
 import api from '@/lib/api'
-import { formatTimeShort } from '@/lib/utils'
+import { formatTimeShort, taipeiTodayIso } from '@/lib/utils'
 import type { PaginatedResponse } from '@/types/common'
 
 interface AttendanceWithUser {
@@ -19,8 +19,9 @@ export function StaffAttendanceWidget() {
     const { data: records, isLoading, error } = useQuery({
         queryKey: ['staff-attendance-widget'],
         queryFn: async () => {
-            const today = new Date().toISOString().split('T')[0]
-            const res = await api.get<PaginatedResponse<AttendanceWithUser>>(`/hr/attendance?from=${today}&to=${today}&per_page=50`)
+            const today = taipeiTodayIso()
+            // view_all：具 hr.attendance.view_all 者看全員；無權限者後端仍只回自己的紀錄
+            const res = await api.get<PaginatedResponse<AttendanceWithUser>>(`/hr/attendance?from=${today}&to=${today}&per_page=50&view_all=true`)
             return res.data.data.map(item => ({
                 user_name: item.user_name,
                 clock_in: item.clock_in_time,
