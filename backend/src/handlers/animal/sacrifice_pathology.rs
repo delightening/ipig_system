@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use crate::{
     middleware::{ActorContext, CurrentUser},
-    models::{AnimalPathologyReport, AnimalSacrifice, CreateSacrificeRequest},
+    models::{AnimalPathologyReport, AnimalSacrifice, CreateSacrificeRequest, VoidedSacrifice},
     require_permission,
     services::{access, AnimalMedicalService},
     AppError, AppState, Result,
@@ -29,6 +29,18 @@ pub async fn get_animal_sacrifice(
     access::require_animal_read_access(&state.db, &current_user, animal_id).await?;
     let sacrifice = AnimalMedicalService::get_sacrifice(&state.db, animal_id).await?;
     Ok(Json(sacrifice))
+}
+
+/// 列出動物已作廢（誤登）的犧牲記錄
+#[utoipa::path(get, path = "/api/v1/animals/{animal_id}/sacrifice/voided", params(("animal_id" = Uuid, Path, description = "動物 ID")), responses((status = 200, description = "已作廢的犧牲紀錄", body = [VoidedSacrifice]), (status = 401, description = "未授權")), tag = "動物子模組", security(("bearer" = [])))]
+pub async fn list_voided_sacrifices(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(animal_id): Path<Uuid>,
+) -> Result<Json<Vec<VoidedSacrifice>>> {
+    access::require_animal_read_access(&state.db, &current_user, animal_id).await?;
+    let records = AnimalMedicalService::list_voided_sacrifices(&state.db, animal_id).await?;
+    Ok(Json(records))
 }
 
 /// 建立或更新犧牲記錄

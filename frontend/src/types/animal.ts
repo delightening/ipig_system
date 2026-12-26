@@ -216,6 +216,13 @@ export interface AnimalSacrifice {
     updated_at: string
 }
 
+/** 已作廢（誤登）的犧牲紀錄 */
+export interface VoidedSacrifice extends AnimalSacrifice {
+    voided_at: string
+    void_reason: string
+    voided_by_name: string | null
+}
+
 // 病理報告
 export interface AnimalPathologyReport {
     id: number
@@ -482,6 +489,9 @@ export type UpdateAnimalRequestValue = UpdateAnimalRequest[keyof UpdateAnimalReq
 export const CORRECTABLE_FIELDS = ['ear_tag', 'birth_date', 'gender', 'breed', 'entry_date'] as const
 export type CorrectableField = (typeof CORRECTABLE_FIELDS)[number]
 
+/** 更正誤登離場後可用的狀態 */
+export type ExitCorrectionStatus = 'in_experiment' | 'completed' | 'unassigned'
+
 /** 動物欄位修正申請 */
 export interface AnimalFieldCorrectionRequest {
     id: string
@@ -497,6 +507,12 @@ export interface AnimalFieldCorrectionRequest {
     reviewed_at: string | null
     created_at: string
     animal_ear_tag: string | null
+    /** 僅 exit_status（更正誤登離場）有值 */
+    details?: {
+        pen_code: string
+        sacrifice_date: string | null
+        observations: { id: string; event_date: string; content: string }[]
+    } | null
 }
 
 /** 建立動物欄位修正申請 */
@@ -504,6 +520,8 @@ export interface CreateAnimalFieldCorrectionRequest {
     field_name: string
     new_value: string
     reason: string
+    /** field_name 為 exit_status 時必填 */
+    exit_status?: { pen_location: string; observation_ids: string[] }
 }
 
 /** 審核動物欄位修正申請 */

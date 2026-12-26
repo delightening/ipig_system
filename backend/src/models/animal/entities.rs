@@ -246,6 +246,19 @@ pub struct AnimalSacrifice {
     /// Legacy import: original recorder name from legacy system
     #[sqlx(default)]
     pub legacy_recorder_name: Option<String>,
+    /// 作廢時間；有值表示這筆犧牲是誤登，僅供追溯
+    pub voided_at: Option<DateTime<Utc>>,
+    pub voided_by: Option<Uuid>,
+    pub void_reason: Option<String>,
+}
+
+/// 已作廢的犧牲紀錄（含核准作廢者姓名）
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct VoidedSacrifice {
+    #[sqlx(flatten)]
+    #[serde(flatten)]
+    pub sacrifice: AnimalSacrifice,
+    pub voided_by_name: Option<String>,
 }
 
 // R26-9 方針同 AnimalObservation：method_other / sampling_other 為自由文字

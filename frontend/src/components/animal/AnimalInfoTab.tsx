@@ -10,11 +10,12 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/components/ui/use-toast'
-import { Edit2, FileEdit } from 'lucide-react'
+import { Edit2, FileEdit, Undo2 } from 'lucide-react'
 import { GuestHide } from '@/components/ui/guest-hide'
 import { Can } from '@/components/auth'
 import { PERMISSIONS } from '@/lib/permissions.generated'
 import { uiLocale } from '@/lib/utils'
+import { CorrectExitDialog } from './CorrectExitDialog'
 import { RequestCorrectionDialog } from './RequestCorrectionDialog'
 
 const getPenLocationDisplay = (animal: { status: AnimalStatus; pen_location?: string | null }, t: TFunction) => {
@@ -31,6 +32,7 @@ interface AnimalInfoTabProps {
 export function AnimalInfoTab({ animal }: AnimalInfoTabProps) {
   const { t } = useTranslation()
   const [correctionDialogOpen, setCorrectionDialogOpen] = useState(false)
+  const [exitDialogOpen, setExitDialogOpen] = useState(false)
   const queryClient = useQueryClient()
 
   return (
@@ -50,6 +52,14 @@ export function AnimalInfoTab({ animal }: AnimalInfoTabProps) {
               <FileEdit className="h-4 w-4 mr-2" />
               {t('animalActions.info.requestCorrection')}
             </Button>
+            {animal.status === 'euthanized' && (
+              <Can permission={PERMISSIONS.ANIMAL_ANIMAL_EDIT}>
+                <Button variant="outline" onClick={() => setExitDialogOpen(true)}>
+                  <Undo2 className="h-4 w-4 mr-2" />
+                  {t('animalActions.exitCorrection.title')}
+                </Button>
+              </Can>
+            )}
             <Can permission={PERMISSIONS.ANIMAL_ANIMAL_EDIT}>
               <Button className="bg-status-purple-solid hover:bg-status-purple-solid/90 text-white" asChild>
                 <Link to={`/animals/${animal.id}/edit`}>
@@ -62,6 +72,7 @@ export function AnimalInfoTab({ animal }: AnimalInfoTabProps) {
         </GuestHide>
       </CardHeader>
 
+      <CorrectExitDialog open={exitDialogOpen} onOpenChange={setExitDialogOpen} animal={animal} />
       <RequestCorrectionDialog
         open={correctionDialogOpen}
         onOpenChange={setCorrectionDialogOpen}

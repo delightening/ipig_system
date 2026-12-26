@@ -134,10 +134,12 @@ impl AttachmentService {
 
     /// 動物的犧牲記錄 id（animal_sacrifices.id 為 UUID）；尚未建立時回 `None`。
     pub async fn find_sacrifice_id(pool: &PgPool, animal_id: Uuid) -> Result<Option<Uuid>> {
-        let id = sqlx::query_scalar("SELECT id FROM animal_sacrifices WHERE animal_id = $1")
-            .bind(animal_id)
-            .fetch_optional(pool)
-            .await?;
+        let id = sqlx::query_scalar(
+            "SELECT id FROM animal_sacrifices WHERE animal_id = $1 AND voided_at IS NULL",
+        )
+        .bind(animal_id)
+        .fetch_optional(pool)
+        .await?;
         Ok(id)
     }
 }

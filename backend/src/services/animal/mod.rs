@@ -15,6 +15,7 @@ pub(crate) mod byproduct_sample;
 pub mod care_record;
 mod core;
 pub mod excel_export;
+mod exit_correction;
 pub(crate) mod field_correction;
 pub(crate) mod iacuc_event_date;
 mod import_export;

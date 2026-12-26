@@ -6,7 +6,10 @@ use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 use validator::Validate;
 
-use super::AnimalService;
+use super::{
+    exit_correction::{ExitCorrection, ExitCorrectionDetails},
+    AnimalService,
+};
 use crate::{
     middleware::ActorContext,
     models::{
@@ -20,6 +23,17 @@ use crate::{
     },
     AppError, Result,
 };
+
+/// 核准時讀出的待審申請
+#[derive(sqlx::FromRow)]
+struct PendingCorrection {
+    animal_id: Uuid,
+    field_name: String,
+    new_value: String,
+    requested_by: Uuid,
+    reason: String,
+    details: Option<sqlx::types::Json<ExitCorrectionDetails>>,
+}
 
 /// 動物欄位修正申請服務
 pub struct AnimalFieldCorrectionService;
@@ -41,6 +55,10 @@ impl AnimalFieldCorrectionService {
                 field,
                 CORRECTABLE_FIELDS.join(", ")
             )));
+        }
+
+        if field == "exit_status" {
+            return Self::create_exit_status_request(pool, animal_id, req, requested_by).await;
         }
 
         // 取得動物現有資料
@@ -90,6 +108,53 @@ impl AnimalFieldCorrectionService {
         .await?;
 
         Ok(id)
+    }
+
+    /// 更正誤登離場的申請。檢查與寫入在同一筆交易內，並鎖住動物列，避免重複申請。
+    async fn create_exit_status_request(
+        pool: &PgPool,
+        animal_id: Uuid,
+        req: &CreateAnimalFieldCorrectionRequest,
+        requested_by: Uuid,
+    ) -> Result<Uuid> {
+        let reason = req.reason.trim();
+        if reason.is_empty() {
+            return Err(AppError::Validation("修正原因為必填".to_string()));
+        }
+        let input = req
+            .exit_status
+            .as_ref()
+            .ok_or_else(|| AppError::Validation("更正離場須填寫動物目前所在的欄位".to_string()))?;
+
+        let mut tx = pool.begin().await?;
+        let animal = Self::lock_animal_tx(&mut tx, animal_id).await?;
+        let details = ExitCorrection::prepare_tx(&mut tx, &animal, &req.new_value, input).await?;
+        let id: Uuid = sqlx::query_scalar(
+            r#"
+            INSERT INTO animal_field_correction_requests
+                (animal_id, field_name, old_value, new_value, reason, status, requested_by, details)
+            VALUES ($1, 'exit_status', $2::animal_status::text, $3, $4, 'pending', $5, $6)
+            RETURNING id
+            "#,
+        )
+        .bind(animal_id)
+        .bind(animal.status)
+        .bind(&req.new_value)
+        .bind(reason)
+        .bind(requested_by)
+        .bind(sqlx::types::Json(&details))
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    async fn lock_animal_tx(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Animal> {
+        sqlx::query_as("SELECT * FROM animals WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("動物不存在".to_string()))
     }
 
     fn breed_to_db_value(breed: &AnimalBreed) -> String {
@@ -153,7 +218,7 @@ impl AnimalFieldCorrectionService {
                 r.id, r.animal_id, r.field_name, r.old_value, r.new_value, r.reason, r.status,
                 r.requested_by, u.display_name as requested_by_name,
                 r.reviewed_by, r.reviewed_at, r.created_at,
-                a.ear_tag as animal_ear_tag
+                a.ear_tag as animal_ear_tag, r.details
             FROM animal_field_correction_requests r
             JOIN animals a ON a.id = r.animal_id AND a.deleted_at IS NULL
             LEFT JOIN users u ON u.id = r.requested_by
@@ -185,9 +250,9 @@ impl AnimalFieldCorrectionService {
         let mut tx = pool.begin().await?;
 
         // 鎖申請列並重驗 pending（同一 tx 可見性，防並發重複核准）
-        let row: Option<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
+        let row: Option<PendingCorrection> = sqlx::query_as(
             r#"
-            SELECT animal_id, field_name, new_value, requested_by
+            SELECT animal_id, field_name, new_value, requested_by, reason, details
             FROM animal_field_correction_requests
             WHERE id = $1 AND status = 'pending'
             FOR UPDATE
@@ -197,12 +262,18 @@ impl AnimalFieldCorrectionService {
         .fetch_optional(&mut *tx)
         .await?;
 
-        let (animal_id, field_name, new_value, requested_by) =
-            row.ok_or_else(|| AppError::NotFound("找不到待審核的修正申請".to_string()))?;
+        let PendingCorrection {
+            animal_id,
+            field_name,
+            new_value,
+            requested_by,
+            reason,
+            details,
+        } = row.ok_or_else(|| AppError::NotFound("找不到待審核的修正申請".to_string()))?;
 
         // 職責分離：申請人不可核准自己的修正申請（動物身分欄位的更正需第二雙眼睛）。
         // 拒絕（等同撤回）自己的申請不受限，因為不會改動任何資料。
-        if req.approved && requested_by == Some(reviewed_by) {
+        if req.approved && requested_by == reviewed_by {
             return Err(AppError::Forbidden(
                 "不可核准自己提出的修正申請，請由其他審核者處理".to_string(),
             ));
@@ -210,13 +281,7 @@ impl AnimalFieldCorrectionService {
 
         if req.approved {
             // 鎖動物列並取 before 快照
-            let before: Animal = sqlx::query_as(
-                "SELECT * FROM animals WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-            )
-            .bind(animal_id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or_else(|| AppError::NotFound("動物不存在".to_string()))?;
+            let before = Self::lock_animal_tx(&mut tx, animal_id).await?;
 
             // 進場日期：核准當下重驗。申請建立後動物可能又多了紀錄或被改過出生日期，
             // 建立時通過的申請不代表現在仍合理（與出生日期的核准重驗同一個道理）。
@@ -232,7 +297,14 @@ impl AnimalFieldCorrectionService {
             }
 
             // 套用修正（同一 tx）
-            Self::apply_correction(&mut tx, animal_id, &field_name, &new_value).await?;
+            if field_name == "exit_status" {
+                let details = details
+                    .ok_or_else(|| AppError::Internal("離場更正申請缺少 details".to_string()))?;
+                ExitCorrection::apply_tx(&mut tx, actor, &before, &new_value, &details.0, &reason)
+                    .await?;
+            } else {
+                Self::apply_correction(&mut tx, animal_id, &field_name, &new_value).await?;
+            }
 
             // after 快照（同一 tx 可見已套用的變更）
             let after: Animal = sqlx::query_as("SELECT * FROM animals WHERE id = $1")
@@ -440,7 +512,7 @@ impl AnimalFieldCorrectionService {
                 r.id, r.animal_id, r.field_name, r.old_value, r.new_value, r.reason, r.status,
                 r.requested_by, u.display_name as requested_by_name,
                 r.reviewed_by, r.reviewed_at, r.created_at,
-                a.ear_tag as animal_ear_tag
+                a.ear_tag as animal_ear_tag, r.details
             FROM animal_field_correction_requests r
             JOIN animals a ON a.id = r.animal_id AND a.deleted_at IS NULL
             LEFT JOIN users u ON u.id = r.requested_by

@@ -9,6 +9,7 @@ use crate::{
         audit_diff::DataDiff, Animal, AnimalImportBatch, AnimalSacrifice, AnimalStatus,
         AnimalSuddenDeath, AnimalVaccination, CreateSacrificeRequest, CreateSuddenDeathRequest,
         CreateVaccinationRequest, ImportStatus, ImportType, UpdateVaccinationRequest,
+        VoidedSacrifice,
     },
     services::{
         access,
@@ -266,7 +267,7 @@ impl AnimalMedicalService {
 
     pub async fn get_sacrifice(pool: &PgPool, animal_id: Uuid) -> Result<Option<AnimalSacrifice>> {
         let sacrifice = sqlx::query_as::<_, AnimalSacrifice>(
-            "SELECT * FROM animal_sacrifices WHERE animal_id = $1",
+            "SELECT * FROM animal_sacrifices WHERE animal_id = $1 AND voided_at IS NULL",
         )
         .bind(animal_id)
         .fetch_optional(pool)
@@ -275,14 +276,32 @@ impl AnimalMedicalService {
         Ok(sacrifice)
     }
 
+    /// 已作廢（誤登）的犧牲紀錄，供追溯原始內容。
+    pub async fn list_voided_sacrifices(
+        pool: &PgPool,
+        animal_id: Uuid,
+    ) -> Result<Vec<VoidedSacrifice>> {
+        let rows = sqlx::query_as::<_, VoidedSacrifice>(
+            "SELECT s.*, u.display_name AS voided_by_name \
+             FROM animal_sacrifices s LEFT JOIN users u ON u.id = s.voided_by \
+             WHERE s.animal_id = $1 AND s.voided_at IS NOT NULL ORDER BY s.voided_at DESC",
+        )
+        .bind(animal_id)
+        .fetch_all(pool)
+        .await?;
+
+        Ok(rows)
+    }
+
     /// N+1 修復：一次撈多隻動物的犧牲紀錄，供專案層級匯出／列印使用。
-    /// 一隻動物至多一筆，呼叫端自行以 `animal_id` 建表查詢。
+    /// 一隻動物至多一筆有效紀錄，呼叫端自行以 `animal_id` 建表查詢。
     pub async fn get_sacrifices_for_animals(
         pool: &PgPool,
         animal_ids: &[Uuid],
     ) -> Result<Vec<AnimalSacrifice>> {
         let sacrifices = sqlx::query_as::<_, AnimalSacrifice>(
-            "SELECT * FROM animal_sacrifices WHERE animal_id = ANY($1::uuid[])",
+            "SELECT * FROM animal_sacrifices \
+             WHERE animal_id = ANY($1::uuid[]) AND voided_at IS NULL",
         )
         .bind(animal_ids)
         .fetch_all(pool)
@@ -339,7 +358,7 @@ impl AnimalMedicalService {
         }
 
         let before = sqlx::query_as::<_, AnimalSacrifice>(
-            "SELECT * FROM animal_sacrifices WHERE animal_id = $1",
+            "SELECT * FROM animal_sacrifices WHERE animal_id = $1 AND voided_at IS NULL",
         )
         .bind(animal_id)
         .fetch_optional(&mut *tx)
@@ -379,7 +398,7 @@ impl AnimalMedicalService {
                 blood_volume_ml, confirmed_sacrifice, created_by, created_at, updated_at
             )
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
-            ON CONFLICT (animal_id) DO UPDATE SET
+            ON CONFLICT (animal_id) WHERE voided_at IS NULL DO UPDATE SET
                 sacrifice_date = EXCLUDED.sacrifice_date,
                 zoletil_dose = EXCLUDED.zoletil_dose,
                 method_electrocution = EXCLUDED.method_electrocution,
@@ -614,13 +633,25 @@ impl AnimalMedicalService {
         snapshot: &T,
         changed_by: Uuid,
     ) -> Result<()> {
+        let mut conn = pool.acquire().await?;
+        Self::save_record_version_tx(&mut conn, record_type, record_id, snapshot, changed_by).await
+    }
+
+    /// 同 `save_record_version`，但寫在呼叫端的交易內。
+    pub(super) async fn save_record_version_tx<T: serde::Serialize>(
+        conn: &mut sqlx::PgConnection,
+        record_type: &str,
+        record_id: Uuid,
+        snapshot: &T,
+        changed_by: Uuid,
+    ) -> Result<()> {
         // 取得當前最大版本號（migration 013 為 ASSIGNMENT cast，避免 text::version_record_type 遞迴，改為 record_type::text 比較）
         let max_version: Option<i32> = sqlx::query_scalar(
             "SELECT MAX(version_no) FROM record_versions WHERE record_type::text = $1 AND record_id = $2",
         )
         .bind(record_type)
         .bind(record_id)
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await?;
 
         let next_version = max_version.unwrap_or(0) + 1;
@@ -637,7 +668,7 @@ impl AnimalMedicalService {
         .bind(next_version)
         .bind(snapshot_json)
         .bind(changed_by)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
 
         Ok(())
@@ -930,7 +961,7 @@ impl AnimalMedicalService {
         status: crate::models::ImportStatus,
         success_count: i32,
         error_count: i32,
-        error_log: Option<&str>,
+        error_details: Option<&serde_json::Value>,
     ) -> Result<()> {
         sqlx::query(
             r#"
@@ -938,8 +969,8 @@ impl AnimalMedicalService {
                 status = $2,
                 success_count = $3,
                 error_count = $4,
-                error_log = $5,
-                updated_at = NOW()
+                error_details = $5,
+                completed_at = NOW()
             WHERE id = $1
             "#,
         )
@@ -947,7 +978,7 @@ impl AnimalMedicalService {
         .bind(status)
         .bind(success_count)
         .bind(error_count)
-        .bind(error_log)
+        .bind(error_details)
         .execute(pool)
         .await?;
 

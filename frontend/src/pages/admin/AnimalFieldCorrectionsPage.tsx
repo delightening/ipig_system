@@ -36,6 +36,7 @@ import { useState } from 'react'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { uiLocale } from '@/lib/utils'
 import { useTableSort } from '@/hooks/useTableSort'
+import type { AnimalFieldCorrectionRequest } from '@/types/animal'
 
 // 值為 i18n 鍵（渲染時才 t()），避免 module 級常數凍結語言。
 const FIELD_LABEL_KEYS: Record<string, string> = {
@@ -44,6 +45,7 @@ const FIELD_LABEL_KEYS: Record<string, string> = {
   gender: 'adminGlp.fieldCorrections.field.gender',
   breed: 'adminGlp.fieldCorrections.field.breed',
   entry_date: 'adminGlp.fieldCorrections.field.entryDate',
+  exit_status: 'adminGlp.fieldCorrections.field.exitStatus',
 }
 
 const BREED_LABEL_KEYS: Record<string, string> = {
@@ -63,6 +65,7 @@ const formatValue = (field: string, value: string | null, t: TFunction): string 
       // ignore
     }
   }
+  if (field === 'exit_status') return t(`animals.statusLabels.${value}`)
   if (field === 'gender') {
     if (value === 'male') return t('adminGlp.fieldCorrections.value.male')
     if (value === 'female') return t('adminGlp.fieldCorrections.value.female')
@@ -73,6 +76,24 @@ const formatValue = (field: string, value: string | null, t: TFunction): string 
     return labelKey ? t(labelKey) : value
   }
   return value
+}
+
+/** 更正誤登離場的影響範圍，讓核准者看到會改到哪些資料。 */
+function ExitDetails({ details }: { details: NonNullable<AnimalFieldCorrectionRequest['details']> }) {
+  const { t } = useTranslation()
+  return (
+    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs font-normal text-muted-foreground">
+      <li>{t('adminGlp.fieldCorrections.exit.pen', { pen: details.pen_code })}</li>
+      {details.sacrifice_date && (
+        <li>{t('adminGlp.fieldCorrections.exit.sacrifice', { date: details.sacrifice_date })}</li>
+      )}
+      {details.observations.map((o) => (
+        <li key={o.id}>
+          {t('adminGlp.fieldCorrections.exit.observation', { date: o.event_date, content: o.content })}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 export function AnimalFieldCorrectionsPage() {
@@ -102,6 +123,11 @@ export function AnimalFieldCorrectionsPage() {
       // 否則畫面仍顯示舊耳號/品種等，與資料庫不一致。
       queryClient.invalidateQueries({ queryKey: ['animals'] })
       queryClient.invalidateQueries({ queryKey: ['animal'] })
+      // 更正誤登離場另外會改到欄位頭數、犧牲與觀察紀錄
+      queryClient.invalidateQueries({ queryKey: ['animals-by-pen'] })
+      queryClient.invalidateQueries({ queryKey: ['animals-stats'] })
+      queryClient.invalidateQueries({ queryKey: ['animal-sacrifice'] })
+      queryClient.invalidateQueries({ queryKey: ['animal-observations'] })
       toast({ title: t('common.success'), description: t('adminGlp.fieldCorrections.toast.approved') })
     },
     onError: (err) => {
@@ -134,10 +160,16 @@ export function AnimalFieldCorrectionsPage() {
   const { sortedData: sortedPending, sort, toggleSort } = useTableSort(pending)
 
   // R71-10：批准會直接套用至動物識別欄位（不可逆），加二次確認。
-  const handleApprove = async (id: string, earTag: string) => {
+  const handleApprove = async ({ id, animal_ear_tag, field_name }: AnimalFieldCorrectionRequest) => {
+    const earTag = animal_ear_tag || ''
     const ok = await confirm({
       title: t('adminGlp.fieldCorrections.confirm.title'),
-      description: t('adminGlp.fieldCorrections.confirm.description', { earTag: earTag || '' }),
+      description: t(
+        field_name === 'exit_status'
+          ? 'adminGlp.fieldCorrections.confirm.exitDescription'
+          : 'adminGlp.fieldCorrections.confirm.description',
+        { earTag },
+      ),
       confirmLabel: t('adminGlp.fieldCorrections.confirm.label'),
     })
     if (ok) approveMutation.mutate(id)
@@ -200,7 +232,10 @@ export function AnimalFieldCorrectionsPage() {
                     </TableCell>
                     <TableCell>{FIELD_LABEL_KEYS[r.field_name] ? t(FIELD_LABEL_KEYS[r.field_name]) : r.field_name}</TableCell>
                     <TableCell>{formatValue(r.field_name, r.old_value, t)}</TableCell>
-                    <TableCell className="font-medium">{formatValue(r.field_name, r.new_value, t)}</TableCell>
+                    <TableCell className="max-w-[320px] whitespace-normal break-words font-medium">
+                      {formatValue(r.field_name, r.new_value, t)}
+                      {r.details && <ExitDetails details={r.details} />}
+                    </TableCell>
                     <TableCell className="max-w-[200px] whitespace-normal break-words" title={r.reason}>
                       {r.reason}
                     </TableCell>
@@ -212,7 +247,7 @@ export function AnimalFieldCorrectionsPage() {
                           <Button
                             size="sm"
                             className="bg-status-success-text hover:bg-status-success-text/90"
-                            onClick={() => handleApprove(r.id, r.animal_ear_tag || '')}
+                            onClick={() => handleApprove(r)}
                             disabled={approveMutation.isPending}
                           >
                             {approveMutation.isPending ? (
