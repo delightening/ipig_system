@@ -1,4 +1,4 @@
--- 退回 038_transfer_to_institution.sql：資料庫由 038 回到 037。用法與規範見本目錄 README.md。
+-- 退回 039_transfer_to_institution.sql：資料庫由 039 回到 038。用法與規範見本目錄 README.md。
 -- 會失去的資料：animal_transfers.to_institution（轉讓給哪個機構）。執行前請先匯出：
 --   SELECT id, animal_id, to_institution, to_iacuc_no, completed_at FROM public.animal_transfers
 --   WHERE to_institution IS NOT NULL;
@@ -9,8 +9,8 @@ DO $$
 DECLARE v bigint;
 BEGIN
     SELECT max(version) INTO v FROM public._sqlx_migrations;
-    IF v IS DISTINCT FROM 38 THEN
-        RAISE EXCEPTION '資料庫目前在第 % 號，本檔只適用於 38，沒有做任何變更', v;
+    IF v IS DISTINCT FROM 39 THEN
+        RAISE EXCEPTION '資料庫目前在第 % 號，本檔只適用於 39，沒有做任何變更', v;
     END IF;
     IF EXISTS (
         SELECT 1 FROM public.animal_transfers
@@ -24,5 +24,5 @@ END $$;
 ALTER TABLE public.animal_transfers
     DROP COLUMN to_institution;
 
-DELETE FROM public._sqlx_migrations WHERE version = 38;
+DELETE FROM public._sqlx_migrations WHERE version = 39;
 COMMIT;
