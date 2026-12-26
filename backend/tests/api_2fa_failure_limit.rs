@@ -209,6 +209,39 @@ async fn disable_2fa_wrong_codes_are_counted_and_limited() {
     );
 }
 
+/// 停用 2FA 時密碼打錯要回 400：回 401 會讓前端重送（多算一次失敗）再把人登出。
+#[tokio::test]
+#[serial]
+async fn disable_2fa_wrong_password_returns_400_and_counts_once() {
+    let app = TestApp::spawn().await;
+    let (user_id, email) = seed_2fa_user(&app).await;
+    let temp_token = temp_token_for(&app, &email).await;
+    let res = verify_2fa(&app, &temp_token, CODE_A).await;
+    let body: serde_json::Value = res.json().await.expect("parse 2fa verify body");
+    let access_token = body["access_token"]
+        .as_str()
+        .expect("access_token 應為字串");
+
+    let res = app
+        .auth_post(
+            "/api/v1/auth/2fa/disable",
+            &serde_json::json!({ "password": "wrong-password", "code": CODE_B }),
+            access_token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 400, "密碼錯誤應回 400，不是 401");
+
+    let failures: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM login_events WHERE user_id = $1 AND event_type = 'reauth_failure'",
+    )
+    .bind(user_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("count reauth failures");
+    assert_eq!(failures, 1, "一次打錯只記一筆失敗");
+    assert!(totp_enabled(&app, user_id).await, "密碼錯誤不得停用 2FA");
+}
+
 #[tokio::test]
 #[serial]
 async fn concurrent_2fa_login_failures_cannot_exceed_limit() {

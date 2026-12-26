@@ -125,7 +125,17 @@ pub async fn disable_2fa(
 ) -> Result<Json<serde_json::Value>> {
     req.validate()?;
 
-    AuthService::verify_password_by_id(&state.db, current_user.id, &req.password).await?;
+    // 密碼錯誤回 400，不回 401：前端把 401 當成登入失效，會先重送同一組密碼
+    // （失敗次數多算一次）再把人登出。作法同 `change_own_password`；
+    // 其餘錯誤（例如失敗太多次的暫時鎖定）原樣傳出。
+    AuthService::verify_password_by_id(&state.db, current_user.id, &req.password)
+        .await
+        .map_err(|e| match e {
+            AppError::Unauthorized => {
+                AppError::Validation("登入密碼錯誤，兩步驟驗證沒有停用，請重新輸入".into())
+            }
+            other => other,
+        })?;
 
     let ip = extract_real_ip_with_trust(&headers, &addr, state.config.trust_proxy_headers);
     let user_agent = headers.get("user-agent").and_then(|v| v.to_str().ok());
