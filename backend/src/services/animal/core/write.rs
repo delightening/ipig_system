@@ -407,6 +407,8 @@ impl AnimalService {
         let mut tx = pool.begin().await?;
         Self::ensure_protocol_assignable(&mut tx, &req.iacuc_no).await?;
         let today = crate::time::today_taiwan_naive();
+        let assigned_on = req.experiment_date.unwrap_or(today);
+        AnimalUtils::ensure_experiment_date_not_future(assigned_on, today)?;
         let mut updated_animals: Vec<Animal> = Vec::new();
 
         for animal_id in &req.animal_ids {
@@ -443,7 +445,7 @@ impl AnimalService {
             .bind(AnimalStatus::InExperiment)
             .bind(AnimalStatus::Unassigned)
             .bind(assigned_by)
-            .bind(today)
+            .bind(assigned_on)
             .fetch_optional(&mut *tx)
             .await?;
 
@@ -467,7 +469,7 @@ impl AnimalService {
 
         // 動物列已在本交易鎖住；任一隻未滿隔離期就整批回滾，一次列出全部未滿的耳號
         let ids: Vec<Uuid> = updated_animals.iter().map(|a| a.id).collect();
-        Self::ensure_quarantine_done(&mut tx, &ids, today).await?;
+        Self::ensure_quarantine_done(&mut tx, &ids, assigned_on).await?;
 
         // summary audit
         let summary = format!("批次分配 {} 隻至 {}", updated_animals.len(), req.iacuc_no);

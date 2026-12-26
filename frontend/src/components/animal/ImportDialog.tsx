@@ -70,6 +70,7 @@ interface ImportResult {
   success_count: number
   error_count: number
   errors?: ImportErrorDetail[]
+  warnings: ImportErrorDetail[]
 }
 
 interface Props {
@@ -294,6 +295,18 @@ export function ImportDialog({ open, onOpenChange, type }: Props) {
                 )}
               </div>
 
+              {/* 已建立、但要人工處理的列 */}
+              {result.warnings.length > 0 && (
+                <div className="space-y-1 rounded-lg bg-status-warning-bg p-3 text-sm text-status-warning-text">
+                  <p className="font-medium">{t('animalActions.importExport.import.warningsTitle')}</p>
+                  <ul className="list-disc list-inside max-h-40 overflow-y-auto">
+                    {result.warnings.map((w) => (
+                      <li key={w.row}>{w.ear_tag}：{w.error}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
               {/* Error Details */}
               {result.errors && result.errors.length > 0 && (
                 <div className="space-y-2">
@@ -389,6 +402,7 @@ export function ImportDialog({ open, onOpenChange, type }: Props) {
                   <li>{t('animalActions.importExport.import.basicNotes.entryWeightRequired')}</li>
                   <li>{t('animalActions.importExport.import.basicNotes.breed')}</li>
                   <li>{t('animalActions.importExport.import.basicNotes.gender')}</li>
+                  <li>{t('animalActions.importExport.import.basicNotes.plan')}</li>
                   <li>{t('animalActions.importExport.import.dateFormat')}</li>
                 </ul>
               </div>

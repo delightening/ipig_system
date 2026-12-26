@@ -126,6 +126,8 @@ pub struct DataBoundaryResponse {
 pub struct BatchAssignRequest {
     pub animal_ids: Vec<Uuid>,
     pub iacuc_no: String,
+    /// 實際分配日；沒填用今天
+    pub experiment_date: Option<NaiveDate>,
 }
 
 /// 批次新增動物（批量進豬）。
@@ -552,6 +554,8 @@ pub struct ImportResult {
     pub success_count: i32,
     pub error_count: i32,
     pub errors: Vec<ImportErrorDetail>,
+    /// 動物已建立、但有事項要人工處理（例如計畫不可分配，狀態仍是未分配）
+    pub warnings: Vec<ImportErrorDetail>,
 }
 
 // ============================================
@@ -865,7 +869,10 @@ pub struct AnimalImportRow {
     pub pre_experiment_code: Option<String>,
     #[serde(alias = "IACUC No.", alias = "計畫編號", default)]
     pub iacuc_no: Option<String>,
-    #[serde(default)]
+    /// 實際分配日；有計畫編號時才使用，沒填用今天
+    #[serde(alias = "Experiment Date", alias = "實驗日期", default)]
+    pub experiment_date: Option<String>,
+    #[serde(alias = "備註", default)]
     pub remark: Option<String>,
     // 額外欄位用於支援 file imput.csv
     #[serde(alias = "Field Region", alias = "區域", default)]

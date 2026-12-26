@@ -114,8 +114,9 @@ async fn later_change_records_old_and_new_without_a_date() {
     let token = app.login_as_admin().await;
     let id = create_animal(&app, &token).await;
 
-    // 狀態維持未分配：先掛上 A 計畫，再轉到 B 計畫（實驗中的動物不可改 IACUC No.）
+    // 填入 A 計畫即轉為實驗中，此時不可改 IACUC No.；實驗完成後才轉到 B 計畫
     put_animal(&app, &token, id, json!({ "iacuc_no": "PIG-TEST-A" })).await;
+    put_animal(&app, &token, id, json!({ "status": "completed" })).await;
     put_animal(&app, &token, id, json!({ "iacuc_no": "PIG-TEST-B" })).await;
 
     let events = get_events(&app, &token, id).await;

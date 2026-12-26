@@ -115,6 +115,8 @@ export function AnimalsPage() {
     setSelectedAnimals,
     assignIacucNo,
     setAssignIacucNo,
+    assignExperimentDate,
+    setAssignExperimentDate,
     quickEditAnimalId,
     setQuickEditAnimalId,
   } = selection
@@ -191,11 +193,11 @@ export function AnimalsPage() {
   // ─── Mutations ─────────────────────────────────────────────────────────────
   const { createAnimalMutation, batchAssignMutation, quickMoveMutation, quickAddMutation, forceCreateMutation } = useAnimalsMutations({
     penZone, penCode,
-    selectedAnimals, assignIacucNo,
+    selectedAnimals, assignIacucNo, assignExperimentDate,
     newAnimal, quickAddPending, quickAddForm,
     setQuickAddForm,
     setShowAddDialog, setShowBatchAssignDialog, setShowQuickAddDialog, setShowDuplicateWarning,
-    setSelectedAnimals, setAssignIacucNo, setQuickAddPending, setDuplicateWarningData,
+    setSelectedAnimals, setAssignIacucNo, setAssignExperimentDate, setQuickAddPending, setDuplicateWarningData,
     setQuickEditAnimalId,
     resetNewAnimalForm,
   })
@@ -382,6 +384,8 @@ export function AnimalsPage() {
         selectedCount={selectedAnimals.length}
         iacucNo={assignIacucNo}
         onIacucNoChange={setAssignIacucNo}
+        experimentDate={assignExperimentDate}
+        onExperimentDateChange={setAssignExperimentDate}
         onSubmit={() => batchAssignMutation.mutate()}
         isPending={batchAssignMutation.isPending}
       />

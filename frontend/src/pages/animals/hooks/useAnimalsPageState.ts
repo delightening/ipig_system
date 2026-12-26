@@ -166,6 +166,7 @@ export function useAnimalDialogs() {
 export function useAnimalSelection() {
   const [selectedAnimals, setSelectedAnimals] = useState<string[]>([])
   const [assignIacucNo, setAssignIacucNo] = useState('')
+  const [assignExperimentDate, setAssignExperimentDate] = useState('')
   const [quickEditAnimalId, setQuickEditAnimalId] = useState<string | null>(null)
 
   return {
@@ -173,6 +174,8 @@ export function useAnimalSelection() {
     setSelectedAnimals,
     assignIacucNo,
     setAssignIacucNo,
+    assignExperimentDate,
+    setAssignExperimentDate,
     quickEditAnimalId,
     setQuickEditAnimalId,
   }

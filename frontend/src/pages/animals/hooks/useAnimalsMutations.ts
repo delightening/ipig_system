@@ -15,6 +15,7 @@ interface MutationsOptions {
   penCode: string
   selectedAnimals: string[]
   assignIacucNo: string
+  assignExperimentDate: string
   newAnimal: NewAnimalForm
   quickAddPending: { earTag: string; penLocation: string } | null
   quickAddForm: QuickAddForm
@@ -25,6 +26,7 @@ interface MutationsOptions {
   setShowDuplicateWarning: (open: boolean) => void
   setSelectedAnimals: (ids: string[]) => void
   setAssignIacucNo: (v: string) => void
+  setAssignExperimentDate: (v: string) => void
   setQuickAddPending: (v: { earTag: string; penLocation: string } | null) => void
   setDuplicateWarningData: (v: DuplicateWarningPayload | null) => void
   setQuickEditAnimalId: (id: string | null) => void
@@ -137,13 +139,18 @@ export function useAnimalsMutations(opts: MutationsOptions) {
   })
 
   const batchAssignMutation = useMutation({
-    mutationFn: () => api.post('/animals/batch/assign', { animal_ids: opts.selectedAnimals, iacuc_no: opts.assignIacucNo }),
+    mutationFn: () => api.post('/animals/batch/assign', {
+      animal_ids: opts.selectedAnimals,
+      iacuc_no: opts.assignIacucNo,
+      experiment_date: opts.assignExperimentDate || undefined,
+    }),
     onSuccess: () => {
       invalidateAll()
       toast({ title: t('common.success'), description: t('animalPages.mutations.batchAssigned') })
       opts.setShowBatchAssignDialog(false)
       opts.setSelectedAnimals([])
       opts.setAssignIacucNo('')
+      opts.setAssignExperimentDate('')
     },
     onError: (error: unknown) => {
       toast({ title: t('common.error'), description: extractErrorMessage(error, t('animalPages.mutations.batchAssignFailed')), variant: 'destructive' })

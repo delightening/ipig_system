@@ -5321,7 +5321,12 @@
       "weightMax": "體重最大 (kg)",
       "weightMin": "體重最小 (kg)"
     },
+    "planAssignHint": {
+      "newPlan": "選了計畫，儲存後狀態會自動改為「實驗中」，之後不能再改計畫。實驗日期沒填就用今天。",
+      "existingPlan": "這隻已有計畫，但狀態仍是未分配。填入實驗日期並儲存，就會改為「實驗中」。"
+    },
     "batchAssign": {
+      "experimentDateHint": "實際分配到計畫的日期，沒填就用今天",
       "confirm": "確認分配",
       "description": "將選中的 {{count}} 隻動物分配至指定的 IACUC 計畫",
       "placeholder": "例如 PIG-114017",
@@ -5868,7 +5873,9 @@
         "dateFormat": "日期格式：YYYY-MM-DD",
         "manualEntry": "手動逐筆登錄",
         "batchImport": "批量匯入",
+        "warningsTitle": "已建立，但有事項需要處理",
         "basicNotes": {
+          "plan": "計畫編號（選填）：填了就分配到該計畫，狀態為「實驗中」；實驗日期沒填就用今天",
           "earTagRequired": "耳號為必填欄位，不可重複",
           "earTagRule": "耳號規則：若為數字，系統會自動轉換為三位數（例如 1 轉為 001）",
           "entryWeightRequired": "進場體重為必填欄位，必須是大於 0 的數字",

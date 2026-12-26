@@ -137,6 +137,8 @@ async fn backfill_is_returned_on_the_timeline_and_unbackfilled_events_stay_null(
     let token = app.login_as_admin().await;
     let (id, first) = animal_with_first_assignment(&app, &token).await;
     // 再轉換一次，製造第二個沒補登的事件
+    // 實驗中的動物不可換計畫，實驗完成後才可以
+    put_animal(&app, &token, id, json!({ "status": "completed" })).await;
     put_animal(&app, &token, id, json!({ "iacuc_no": "PIG-TEST-B" })).await;
 
     let before = get_events(&app, &token, id).await;
@@ -405,6 +407,8 @@ async fn later_change_is_sandwiched_by_the_previous_event_and_its_own_registrati
     let app = TestApp::spawn().await;
     let token = app.login_as_admin().await;
     let (id, first) = animal_with_first_assignment(&app, &token).await;
+    // 實驗中的動物不可換計畫，實驗完成後才可以
+    put_animal(&app, &token, id, json!({ "status": "completed" })).await;
     put_animal(&app, &token, id, json!({ "iacuc_no": "PIG-TEST-B" })).await;
     let events = get_events(&app, &token, id).await;
     let ids = event_ids_oldest_first(&events);

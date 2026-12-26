@@ -90,6 +90,19 @@ impl AnimalService {
         Self::update_inner(pool, actor, id, req, false).await
     }
 
+    /// 這次更新是否因為計畫編號而把「未分配」的動物分配進實驗。
+    ///
+    /// 計畫有變更就算。計畫原本就在、狀態卻停在未分配的舊資料，要連同**新的**實驗日期一起
+    /// 送出才算：只改備註或欄位時不該順便改狀態，也不該替使用者猜分配日。
+    fn plan_assigns_animal(before: &Animal, req: &UpdateAnimalRequest, plan_changed: bool) -> bool {
+        before.status == AnimalStatus::Unassigned
+            && matches!(req.status, None | Some(AnimalStatus::Unassigned))
+            && (plan_changed
+                || (req.iacuc_no.is_some()
+                    && req.experiment_date.is_some()
+                    && req.experiment_date != before.experiment_date))
+    }
+
     async fn update_inner(
         pool: &PgPool,
         actor: &ActorContext,
@@ -176,8 +189,6 @@ impl AnimalService {
             }
         }
 
-        let is_assigning_to_experiment = req.status == Some(AnimalStatus::InExperiment);
-
         let iacuc_change = if let Some(ref new_iacuc) = req.iacuc_no {
             let changed = match &existing_iacuc {
                 Some(old) => old != new_iacuc,
@@ -195,16 +206,28 @@ impl AnimalService {
             None
         };
 
-        // 只驗證「換了計畫」的情況：整份表單送出會帶原值，原計畫後來結案不該擋住其他欄位。
-        if let Some(change) = iacuc_change
-            .as_ref()
-            .filter(|_| require_assignable_protocol)
+        // 未分配的動物填了計畫編號就是分配，自動轉為「實驗中」（使用者 2026-12-26 裁定）。
+        // 歷史補登（犧牲補登）不轉：計畫可能早已結案，之後會由犧牲紀錄決定狀態。
+        let assigned_by_plan = require_assignable_protocol
+            && Self::plan_assigns_animal(&before, req, iacuc_change.is_some());
+        let new_status = if assigned_by_plan {
+            Some(AnimalStatus::InExperiment)
+        } else {
+            req.status
+        };
+        let is_assigning_to_experiment = new_status == Some(AnimalStatus::InExperiment);
+
+        // 只驗證「換了計畫」或「因計畫而分配」的情況：整份表單送出會帶原值，
+        // 原計畫後來結案不該擋住其他欄位。
+        if let Some(iacuc_no) = req
+            .iacuc_no
+            .as_deref()
+            .filter(|_| require_assignable_protocol && (iacuc_change.is_some() || assigned_by_plan))
         {
-            Self::ensure_protocol_assignable(&mut tx, &change.new_iacuc_no).await?;
+            Self::ensure_protocol_assignable(&mut tx, iacuc_no).await?;
         }
 
         // 隔離期以「實際分配日」判斷，補登過去的分配也適用（TU-03-07 §6.3）。
-        // 未分配的動物只填計畫編號、不改狀態，也算進入計畫，同樣要檢查。
         if require_assignable_protocol
             && current_status != AnimalStatus::InExperiment
             && (is_assigning_to_experiment || iacuc_change.is_some())
@@ -223,7 +246,7 @@ impl AnimalService {
         // Rust 端算出離場旗標（$12，Rust 為單一事實來源，SQL 不寫死狀態字串）：
         // 離場（安樂死/猝死/轉讓）一律強制清空 pen_location，與 medical/euthanasia
         // 專用流程的清除行為一致。
-        let effective_status = req.status.unwrap_or(current_status);
+        let effective_status = new_status.unwrap_or(current_status);
         let leaving_facility = !effective_status.is_active_in_facility();
 
         if leaving_facility {
@@ -346,7 +369,7 @@ impl AnimalService {
             "#,
         )
         .bind(id)
-        .bind(req.status)
+        .bind(new_status)
         .bind(&pen_location_bind)
         .bind(&req.iacuc_no)
         .bind(req.experiment_date)

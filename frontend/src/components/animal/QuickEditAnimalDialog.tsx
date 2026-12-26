@@ -26,6 +26,7 @@ import {
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { uiLocale } from '@/lib/utils'
+import { PlanAssignHint } from '@/components/animal/PlanAssignHint'
 import { Loader2 } from 'lucide-react'
 
 interface Props {
@@ -60,6 +61,7 @@ export function QuickEditAnimalDialog({ open, onOpenChange, animalId }: Props) {
         entry_weight: animal.entry_weight ? Number(animal.entry_weight) : undefined,
         pen_location: animal.pen_location || undefined,
         iacuc_no: animal.iacuc_no || undefined,
+        experiment_date: animal.experiment_date || undefined,
       })
       setEntryWeightInput(animal.entry_weight !== undefined && animal.entry_weight !== null ? String(animal.entry_weight) : '')
     }
@@ -239,6 +241,20 @@ export function QuickEditAnimalDialog({ open, onOpenChange, animalId }: Props) {
                     </SelectContent>
                   </Select>
                 </div>
+
+                {/* 未分配的動物選了計畫就會轉為實驗中，讓使用者填實際分配日 */}
+                {animal.status === 'unassigned' && formData.iacuc_no && (
+                  <div className="space-y-2">
+                    <Label htmlFor="experiment_date">{t('animalPages.editPage.experimentDate')}</Label>
+                    <Input
+                      id="experiment_date"
+                      type="date"
+                      value={formData.experiment_date || ''}
+                      onChange={(e) => handleChange('experiment_date', e.target.value)}
+                    />
+                    <PlanAssignHint animal={animal} iacucNo={formData.iacuc_no} />
+                  </div>
+                )}
               </div>
             </div>
 

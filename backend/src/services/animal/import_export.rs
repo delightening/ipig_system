@@ -34,6 +34,7 @@ struct ValidatedBasicRow {
     remark: Option<String>,
     source_code: Option<String>,
     iacuc_no: Option<String>,
+    experiment_date: Option<chrono::NaiveDate>,
 }
 
 /// 驗證後的體重資料行
@@ -208,6 +209,14 @@ fn import_err(row: i32, ear_tag: Option<String>, error: String) -> ImportErrorDe
     }
 }
 
+/// 給使用者看的錯誤文字：驗證類錯誤去掉 `Display` 的英文前綴
+fn row_message(e: AppError) -> String {
+    match e {
+        AppError::Validation(m) | AppError::BadRequest(m) => m,
+        other => other.to_string(),
+    }
+}
+
 /// 更新匯入批次狀態並組裝 ImportResult
 async fn finalize_import_batch(
     pool: &PgPool,
@@ -239,6 +248,7 @@ async fn finalize_import_batch(
         success_count,
         error_count,
         errors,
+        warnings: Vec::new(),
     })
 }
 
@@ -364,7 +374,8 @@ fn validate_basic_row(
         pre_experiment_code: row.pre_experiment_code.clone(),
         remark: row.remark.clone(),
         source_code: row.source_code.clone(),
-        iacuc_no: row.iacuc_no.clone(),
+        iacuc_no: row.iacuc_no.clone().filter(|s| !s.is_empty()),
+        experiment_date: parse_experiment_date(row, row_number)?,
     })
 }
 
@@ -390,15 +401,27 @@ fn parse_optional_date(
         )
     })?;
     // 出生日期不可為未來日期（以台灣時間的今日為界）
-    AnimalUtils::ensure_birth_date_not_future(parsed, crate::time::today_taiwan_naive()).map_err(
-        |e| {
-            let msg = match e {
-                AppError::Validation(m) => m,
-                other => other.to_string(),
-            };
-            import_err(row_number, Some(row.ear_tag.clone()), msg)
-        },
-    )?;
+    AnimalUtils::ensure_birth_date_not_future(parsed, crate::time::today_taiwan_naive())
+        .map_err(|e| import_err(row_number, Some(row.ear_tag.clone()), row_message(e)))?;
+    Ok(Some(parsed))
+}
+
+/// 解析選填實驗日期（實際分配日），不可晚於今天
+fn parse_experiment_date(
+    row: &AnimalImportRow,
+    row_number: i32,
+) -> std::result::Result<Option<chrono::NaiveDate>, ImportErrorDetail> {
+    let Some(raw) = row.experiment_date.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let row_err = |msg| import_err(row_number, Some(row.ear_tag.clone()), msg);
+    let parsed = parse_date_field(raw).ok_or_else(|| {
+        row_err(format!(
+            "無效的實驗日期格式: {raw}，必須是 YYYY-MM-DD 或 YYYY/MM/DD 格式"
+        ))
+    })?;
+    AnimalUtils::ensure_experiment_date_not_future(parsed, crate::time::today_taiwan_naive())
+        .map_err(|e| row_err(row_message(e)))?;
     Ok(Some(parsed))
 }
 
@@ -465,14 +488,14 @@ struct BasicRowContext {
     already_exists: bool,
 }
 
-/// 處理已驗證的基本資料行（建立動物）。
+/// 處理已驗證的基本資料行（建立動物）。成功時回傳需要人工處理的事項（沒有則 `None`）。
 /// N+1 修復：`source_id` 與 `already_exists` 由呼叫端從預載 map 提供，本函式不再逐列查 DB；
 /// `create` 含 audit HMAC chain 故仍逐筆。
 async fn process_basic_row(
     pool: &PgPool,
     actor: &crate::middleware::ActorContext,
     ctx: BasicRowContext,
-) -> std::result::Result<(), ImportErrorDetail> {
+) -> std::result::Result<Option<ImportErrorDetail>, ImportErrorDetail> {
     let BasicRowContext {
         validated,
         row_number,
@@ -502,10 +525,12 @@ async fn process_basic_row(
             )
         })?;
 
-    // 如有計畫編號則更新
-    update_iacuc_if_present(pool, actor, animal.id, &validated.iacuc_no).await;
-
-    Ok(())
+    let Some(iacuc_no) = validated.iacuc_no else {
+        return Ok(None);
+    };
+    let warning =
+        assign_imported_animal(pool, actor, animal.id, iacuc_no, validated.experiment_date).await;
+    Ok(warning.map(|msg| import_err(row_number, Some(original_ear_tag), msg)))
 }
 
 /// N+1 修復：一次預載本批所有來源 code → id（僅 is_active），取代每列查 animal_sources。
@@ -604,30 +629,36 @@ fn build_create_request(
     }
 }
 
-/// 如有 IACUC 編號則更新動物資料
-async fn update_iacuc_if_present(
+/// 匯入列帶計畫編號時，把剛建立的動物分配到該計畫（狀態轉為實驗中）。
+///
+/// 計畫不可分配或仍在隔離期時，動物已經建好，不能整列當失敗（使用者會重匯）：
+/// 改為只記下計畫編號、狀態留在未分配，並回傳原因讓畫面提示。
+async fn assign_imported_animal(
     pool: &PgPool,
     actor: &crate::middleware::ActorContext,
     animal_id: Uuid,
-    iacuc_no: &Option<String>,
-) {
-    let Some(ref iacuc) = iacuc_no else { return };
-    if iacuc.is_empty() {
-        return;
-    }
-    if let Err(e) = AnimalService::update_from_history(
-        pool,
-        actor,
-        animal_id,
-        &UpdateAnimalRequest {
-            iacuc_no: Some(iacuc.clone()),
-            ..Default::default()
+    iacuc_no: String,
+    experiment_date: Option<chrono::NaiveDate>,
+) -> Option<String> {
+    let mut req = UpdateAnimalRequest {
+        iacuc_no: Some(iacuc_no),
+        experiment_date,
+        ..Default::default()
+    };
+    let reason = match AnimalService::update(pool, actor, animal_id, &req).await {
+        Ok(_) => return None,
+        Err(e) => row_message(e),
+    };
+    req.experiment_date = None;
+    Some(
+        match AnimalService::update_from_history(pool, actor, animal_id, &req).await {
+            Ok(_) => format!("已建立並記下計畫編號，但狀態仍是「未分配」：{reason}"),
+            Err(e) => {
+                tracing::warn!("匯入後寫入計畫編號失敗: {e}");
+                format!("已建立，但計畫編號沒有寫入，請到編輯頁補填：{reason}")
+            }
         },
     )
-    .await
-    {
-        tracing::warn!("更新動物資料失敗: {e}");
-    }
 }
 
 // ============================================
@@ -770,6 +801,9 @@ impl AnimalImportExportService {
             (6, 12.0, "欄位編號"),
             (7, 15.0, "實驗前代號"),
             (8, 12.0, "備註"),
+            (9, 15.0, "品種其他"),
+            (10, 15.0, "計畫編號"),
+            (11, 15.0, "實驗日期"),
         ];
         for (col, width, title) in headers {
             worksheet.set_column_width(col, width)?;
@@ -855,6 +889,9 @@ impl AnimalImportExportService {
             "欄位編號",
             "實驗前代號",
             "備註",
+            "品種其他",
+            "計畫編號",
+            "實驗日期",
         ])
         .map_err(|e| AppError::Internal(format!("CSV 寫入失敗: {}", e)))?;
 
@@ -867,6 +904,9 @@ impl AnimalImportExportService {
             "25.5",
             "A-01",
             "PRE-001",
+            "",
+            "",
+            "",
             "",
         ])
         .map_err(|e| AppError::Internal(format!("CSV 寫入失敗: {}", e)))?;
@@ -930,6 +970,7 @@ impl AnimalImportExportService {
         let mut success_count = 0;
         let mut error_count = 0;
         let mut errors = Vec::new();
+        let mut warnings = Vec::new();
         let mut seen_ear_tags = std::collections::HashSet::new();
 
         // 品種欄比對表（P2：查 species 表，取代舊版硬編列舉），本批只查一次。
@@ -968,7 +1009,10 @@ impl AnimalImportExportService {
                 already_exists,
             };
             match process_basic_row(pool, actor, ctx).await {
-                Ok(()) => success_count += 1,
+                Ok(warning) => {
+                    success_count += 1;
+                    warnings.extend(warning);
+                }
                 Err(e) => {
                     errors.push(e);
                     error_count += 1;
@@ -976,7 +1020,7 @@ impl AnimalImportExportService {
             }
         }
 
-        let result = finalize_import_batch(
+        let mut result = finalize_import_batch(
             pool,
             batch.id,
             rows.len() as i32,
@@ -985,6 +1029,7 @@ impl AnimalImportExportService {
             errors,
         )
         .await?;
+        result.warnings = warnings;
 
         let display = format!(
             "匯入動物基礎資料: {} (成功: {}, 失敗: {})",
@@ -1167,7 +1212,8 @@ impl AnimalImportExportService {
             pen_location: cell_to_option(row.get(6)),
             pre_experiment_code: cell_to_option(row.get(7)),
             remark: cell_to_option(row.get(8)),
-            iacuc_no: None,
+            iacuc_no: cell_to_option(row.get(10)),
+            experiment_date: cell_to_option(row.get(11)),
             field_region: None,
             field_number: None,
         })
