@@ -170,23 +170,3 @@ pub struct StorageLocationInventoryItem {
 /// R26-13：儲位庫存項目不含敏感欄位，default `redacted_fields()` = `&[]`
 /// （全欄位明碼可存 audit trail）。
 impl crate::models::audit_diff::AuditRedact for StorageLocationInventoryItem {}
-
-/// 更新儲位庫存項目請求
-#[derive(Debug, Deserialize, Validate, ToSchema)]
-pub struct UpdateStorageLocationInventoryItemRequest {
-    // Note: range validator doesn't work with rust_decimal::Decimal
-    // Validation for non-negative values is handled in the service layer
-    #[schema(value_type = String)]
-    pub on_hand_qty: rust_decimal::Decimal,
-}
-
-/// 新增儲位庫存項目請求
-#[derive(Debug, Deserialize, Validate, ToSchema)]
-pub struct CreateStorageLocationInventoryItemRequest {
-    pub product_id: Uuid,
-    #[schema(value_type = String)]
-    pub on_hand_qty: rust_decimal::Decimal,
-    #[validate(length(max = 50, message = "Batch number must be at most 50 characters"))]
-    pub batch_no: Option<String>,
-    pub expiry_date: Option<chrono::NaiveDate>,
-}

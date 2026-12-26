@@ -11,7 +11,7 @@ use crate::{
     models::{AnimalPathologyReport, AnimalSacrifice, CreateSacrificeRequest},
     require_permission,
     services::{access, AnimalMedicalService},
-    AppState, Result,
+    AppError, AppState, Result,
 };
 
 // ============================================
@@ -44,6 +44,17 @@ pub async fn upsert_animal_sacrifice(
     let scope =
         access::Scoped::<access::AnimalWrite>::authorize(&state.db, &current_user, animal_id)
             .await?;
+
+    // 確認犧牲即須簽章，權限與單獨簽章端點（POST /signatures/sacrifice/{id}）一致。
+    // 歷史補登（backfill_sacrifice_from_legacy）直接走 service，不受此限。
+    if req.confirmed_sacrifice {
+        require_permission!(current_user, "animal.record.sacrifice");
+        if req.signature.as_ref().is_none_or(|s| s.password.is_empty()) {
+            return Err(AppError::Validation(
+                "確認犧牲時須一併簽名，請輸入登入密碼".into(),
+            ));
+        }
+    }
 
     // Audit + animal 狀態轉換（若 confirmed_sacrifice）已收進 service 層（SACRIFICE_UPSERT，tx 內）
     let actor = ActorContext::User(current_user.clone());

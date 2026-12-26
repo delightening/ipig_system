@@ -5972,7 +5972,7 @@
         "bloodSampled": "採樣血液 (ml)",
         "bloodVolumeHint": "請輸入血液採樣量",
         "photoPlaceholder": "拖曳照片到此處，或點擊選擇照片",
-        "saveBeforeSign": "請先儲存目前的內容，再重新開啟此紀錄簽名。"
+        "signToConfirm": "確認犧牲須同時簽名。簽名後會儲存並鎖定這筆紀錄，不能再修改。"
       },
       "tab": {
         "description": "記錄實驗結束後的犧牲與採樣資訊",
@@ -6081,7 +6081,11 @@
         "title": "指定新計劃",
         "targetLabel": "目標 IACUC No. *",
         "targetHint": "選擇目標計劃...",
-        "confirm": "確認指定"
+        "confirm": "確認指定",
+        "externalTitle": "登記接收機構",
+        "institutionLabel": "機構名稱 *",
+        "externalNoLabel": "對方計畫編號（可不填）",
+        "externalNote": "對方機構的計畫不需要在本系統內。完成轉讓後，動物標為已轉讓並離開欄位。"
       },
       "reject": {
         "rejectedDescription": "轉讓申請已拒絕",
@@ -6098,6 +6102,7 @@
       },
       "complete": {
         "completed": "轉讓已完成，動物已分配到新計劃",
+        "completedExternal": "轉讓已完成，動物已離場",
         "failed": "完成失敗",
         "button": "完成轉讓",
         "confirmDescription": "確定所有步驟都已完成並結束這筆轉讓嗎？完成後無法復原。"
@@ -6106,7 +6111,7 @@
         "submitted": "已發起轉讓申請",
         "failed": "發起失敗",
         "title": "發起轉讓 — {{earTag}}",
-        "description": "請說明轉讓原因。發起後動物狀態將變為「已轉讓」，等待獸醫評估。",
+        "description": "請說明轉讓原因。發起後等待獸醫評估，完成轉讓前動物狀態不變。",
         "reasonLabel": "轉讓原因 *",
         "reasonHint": "說明轉讓原因...",
         "externalHint": "轉給其他機構：完成轉讓後將清空欄位。",
@@ -6118,6 +6123,8 @@
         "title": "進行中的轉讓",
         "fromPlan": "原計劃",
         "toPlan": "新計劃",
+        "toInstitution": "接收機構",
+        "externalNo": "對方計畫編號",
         "reason": "原因",
         "initiatedAt": "發起時間"
       },
@@ -6847,13 +6854,13 @@
       "title": "成本摘要報表",
       "description": "庫存成本與價值摘要",
       "totalInventoryValue": "總庫存價值",
-      "missingCostCount": "沒有進價的品項",
-      "missingCostHint": "有 {{count}} 個品項有庫存但沒有進價，價值以 0 計算，總庫存價值會偏低。",
+      "missingCostCount": "未估價的品項",
+      "missingCostHint": "有 {{count}} 個品項有庫存但沒有進貨單價，標示為「未估價」並以 0 計算，總庫存價值會偏低。",
       "showMissing": "只看這些品項",
       "showAll": "顯示全部",
       "byWarehouse": "各倉庫庫存價值",
       "warehouseItems": "{{count}} 項",
-      "noCost": "沒有進價",
+      "noCost": "未估價",
       "itemCount": "品項數",
       "emptyTitle": "尚無成本資料"
     },
@@ -8177,7 +8184,9 @@
         "empty": "尚無明細，請點擊「新增明細」",
         "selectUnit": "請選擇單位",
         "locationSelected": "已選儲位",
-        "lineNumber": "項次 #{{no}}"
+        "lineNumber": "項次 #{{no}}",
+        "expiredReason": "過期品領用原因（必填）",
+        "expiredReasonHint": "此批已過期，填寫原因才能領用"
       },
       "batch": {
         "enterBatchNo": "輸入批號",
@@ -8248,7 +8257,8 @@
         "storageLocationRequired": "儲位/貨架為必填項",
         "grnPriceRequired": "採購入庫的單價為必填，且必須大於 0",
         "batchRequired": "該品項有管理批號，批號為必填項",
-        "expiryRequired": "該品項有管理效期，效期為必填項"
+        "expiryRequired": "該品項有管理效期，效期為必填項",
+        "expiredReasonRequired": "此批已過期，不能領用；確需領用時，請填寫原因"
       },
       "save": {
         "created": "單據已建立",

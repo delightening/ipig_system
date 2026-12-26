@@ -286,3 +286,47 @@ async fn generic_update_of_terminal_animal_rejects_pen_id_assignment() {
     assert_eq!(status, "euthanized", "拒絕後狀態不得改變");
     assert_eq!(db_pen_id, None, "拒絕後 pen_id 不得被寫入");
 }
+
+/// 動物死亡後，所在欄位的在欄頭數要立即重算；`pen_id` 本身保留供追溯。
+#[tokio::test]
+#[serial]
+async fn sudden_death_recounts_pen_and_keeps_pen_id() {
+    let app = TestApp::spawn().await;
+    let pen_id = seed_pen(&app).await;
+    let staying = seed_penned_animal(&app, AnimalStatus::Unassigned, "X").await;
+    let dying = seed_penned_animal(&app, AnimalStatus::Unassigned, "X").await;
+    sqlx::query("UPDATE animals SET pen_id = $1 WHERE id = ANY($2)")
+        .bind(pen_id)
+        .bind(vec![staying, dying])
+        .execute(&app.db_pool)
+        .await
+        .expect("assign pen");
+    sqlx::query("UPDATE pens SET current_count = 2 WHERE id = $1")
+        .bind(pen_id)
+        .execute(&app.db_pool)
+        .await
+        .expect("set count");
+
+    let token = app.login_as_admin().await;
+    let res = app
+        .auth_post(
+            &format!("/api/v1/animals/{dying}/sudden-death"),
+            &serde_json::json!({ "discovered_at": chrono::Utc::now(), "probable_cause": "測試" }),
+            &token,
+        )
+        .await;
+    assert!(res.status().is_success(), "猝死登記實得 {}", res.status());
+
+    let count: i32 = sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
+        .bind(pen_id)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("query pen");
+    assert_eq!(count, 1, "死亡動物不應再計入在欄頭數");
+    let kept: Option<Uuid> = sqlx::query_scalar("SELECT pen_id FROM animals WHERE id = $1")
+        .bind(dying)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("query animal");
+    assert_eq!(kept, Some(pen_id), "死亡時所在欄位要保留供追溯");
+}

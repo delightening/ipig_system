@@ -319,6 +319,22 @@ impl AnimalService {
         Ok(())
     }
 
+    /// 動物死亡後重算牠所在欄位的在欄頭數（與狀態變更同一個 tx）。
+    ///
+    /// 死亡動物的 `pen_id` 刻意保留（供追溯死亡時所在欄），所以這裡能由動物反查欄位；
+    /// 重算以狀態過濾，死亡動物不會被計入。
+    pub(crate) async fn refresh_pen_count_after_death_tx(
+        conn: &mut sqlx::PgConnection,
+        animal_id: Uuid,
+    ) -> Result<()> {
+        let pen_id: Option<Uuid> = sqlx::query_scalar("SELECT pen_id FROM animals WHERE id = $1")
+            .bind(animal_id)
+            .fetch_optional(&mut *conn)
+            .await?
+            .flatten();
+        Self::refresh_pen_count(conn, pen_id).await
+    }
+
     /// 建立初始體重紀錄。
     ///
     /// 刻意排在動物交易 commit 之後、且失敗只記 warning：體重紀錄是附屬資料，

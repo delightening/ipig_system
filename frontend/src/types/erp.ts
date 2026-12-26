@@ -134,10 +134,6 @@ export interface StorageLocationInventoryItem {
     updated_at: string
 }
 
-export interface UpdateStorageLocationInventoryItemRequest {
-    on_hand_qty: string
-}
-
 // 倉庫報表
 export interface StorageLocationWithInventory {
     id: string

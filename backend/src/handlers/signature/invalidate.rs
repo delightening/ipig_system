@@ -50,8 +50,7 @@ pub struct InvalidateSignatureResponse {
     request_body = InvalidateSignatureRequest,
     responses(
         (status = 200, description = "撤銷成功", body = InvalidateSignatureResponse),
-        (status = 400, description = "reason 為空或過長"),
-        (status = 401, description = "密碼錯誤"),
+        (status = 400, description = "reason 為空或過長，或密碼錯誤"),
         (status = 403, description = "缺 signature.invalidate 權限"),
         (status = 404, description = "找不到簽章"),
         (status = 409, description = "簽章已被撤銷")

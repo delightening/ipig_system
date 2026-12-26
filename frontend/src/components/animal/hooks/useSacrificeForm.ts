@@ -103,7 +103,7 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
     }
 
     const mutation = useMutation({
-        mutationFn: async (data: SacrificeFormData) => {
+        mutationFn: async ({ data, signature }: { data: SacrificeFormData; signature?: SignRecordRequest }) => {
             const payload = {
                 sacrifice_date: data.sacrifice_date || null,
                 zoletil_dose: data.zoletil_dose || null,
@@ -114,12 +114,14 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
                 sampling_other: data.sampling_other || null,
                 blood_volume_ml: data.blood_volume_ml ? parseFloat(data.blood_volume_ml) : null,
                 confirmed_sacrifice: data.confirmed_sacrifice,
+                signature,
             }
             return api.post(`/animals/${animalId}/sacrifice`, payload)
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['animal-sacrifice', animalId] })
             queryClient.invalidateQueries({ queryKey: ['animal', animalId] })
+            if (sacrifice?.id) queryClient.invalidateQueries({ queryKey: ['sacrifice-signature', sacrifice.id] })
             toast({ title: t('common.success'), description: isEdit ? t('animalRecords.sacrifice.updated') : t('animalRecords.sacrifice.created') })
             onOpenChange(false)
         },
@@ -155,18 +157,24 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
         retry: false,
     })
 
-    // 簽章綁定的是已儲存的內容，且簽完即鎖定；有未存的修改就簽，會把舊內容鎖住。
-    const canSign = !!savedData?.confirmed_sacrifice
+    // 已確認但沒簽名的舊紀錄，內容沒改時只補簽；其他情況一律「儲存＋確認＋簽名」一次完成。
+    const signOnly = !!savedData?.confirmed_sacrifice
         && JSON.stringify(formData) === JSON.stringify(savedData)
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
-        mutation.mutate(formData)
+        if (formData.confirmed_sacrifice) return // 確認犧牲只能由簽名送出
+        mutation.mutate({ data: formData })
+    }
+
+    const handleSign = (signature: SignRecordRequest) => {
+        if (signOnly) signMutation.mutate(signature)
+        else mutation.mutate({ data: formData, signature })
     }
 
     return {
         t, formData, setFormData, isEdit, mutation, signMutation,
-        signatureStatus, canSign,
+        signatureStatus, handleSign,
         handleSamplingChange, handlePhotoUpload, handleSubmit,
         hasOtherSampling: formData.sampling.includes('其他'),
     }

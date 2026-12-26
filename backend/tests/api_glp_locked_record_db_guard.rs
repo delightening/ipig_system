@@ -373,6 +373,8 @@ async fn locked_sacrifice_upsert_returns_409() {
     let body = serde_json::json!({
         "sacrifice_date": "2026-12-31",
         "confirmed_sacrifice": true,
+        // 鎖定檢查先於驗密碼，內容不影響本測試
+        "signature": { "password": "unused" },
     });
     let res = app
         .auth_post(

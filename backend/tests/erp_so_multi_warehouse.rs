@@ -488,3 +488,49 @@ async fn so_without_price_approves_and_posts_cost_only() {
 // 雙認營收）沒有消失，而是移到更早的一層——帶 `"doc_type":"DO"` 的請求在**反序列化
 // 階段**就會被拒。對應測試改放 `models/document.rs` 的
 // `deprecated_doc_types_are_rejected_at_deserialization`。
+
+/// 過期品預設不得領用；在該項備註填原因後才能送審。沒填效期的明細改看儲位現貨。
+#[tokio::test]
+#[serial]
+async fn so_expired_stock_requires_reason() {
+    let pool = setup_pool().await;
+    let wh = seed_warehouse(&pool).await;
+    let shelf = seed_shelf(&pool, wh).await;
+    let product = seed_product(&pool).await;
+    seed_stock(&pool, wh, shelf, product, 10).await;
+    let today = erp_backend::time::today_taiwan_naive();
+    let yesterday = today - chrono::Duration::days(1);
+
+    let submit = |expiry: Option<chrono::NaiveDate>, remark: Option<&str>| {
+        let pool = pool.clone();
+        let mut l = line_no_price(product, 1, shelf);
+        l.expiry_date = expiry;
+        l.remark = remark.map(Into::into);
+        async move {
+            let so = DocumentService::create(&pool, &actor(), &req(DocType::SO, None, vec![l]))
+                .await
+                .expect("草稿不受限制");
+            DocumentService::submit(&pool, &actor(), so.document.id).await
+        }
+    };
+
+    submit(None, None).await.expect("現貨沒有效期，可送審");
+    submit(Some(today), None).await.expect("今天到期尚未過期");
+    let err = submit(Some(yesterday), Some("  "))
+        .await
+        .expect_err("過期且沒寫原因應擋下");
+    assert!(err.to_string().contains("已過期"), "{err}");
+    submit(Some(yesterday), Some("教學示範用，不用於動物"))
+        .await
+        .expect("填寫原因後可送審");
+
+    sqlx::query("UPDATE storage_location_inventory SET expiry_date = $1 WHERE product_id = $2")
+        .bind(yesterday)
+        .bind(product)
+        .execute(&pool)
+        .await
+        .expect("expire stock");
+    submit(None, None)
+        .await
+        .expect_err("現貨全部過期時，不填效期也不能繞過");
+}

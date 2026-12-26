@@ -9,6 +9,7 @@ import { Can } from '@/components/auth'
 import { PERMISSIONS } from '@/lib/permissions.generated'
 import { Loader2, ChevronRight, AlertTriangle, PackagePlus, History } from 'lucide-react'
 import { formatNumber, formatCurrency, formatDate, formatUom, cn } from '@/lib/utils'
+import { isMissingCost } from '@/pages/reports/inventoryValue'
 import type { UnassignedInventoryItem } from '@/types/erp'
 import { AssignToShelfDialog } from './AssignToShelfDialog'
 
@@ -298,12 +299,12 @@ export function InventoryRow({
           </span>
         </TableCell>
         <TableCell className="text-right text-muted-foreground hidden md:table-cell">
-          {item.avg_cost ? formatCurrency(item.avg_cost) : '-'}
+          {item.avg_cost && !isMissingCost(item) ? formatCurrency(item.avg_cost) : '-'}
         </TableCell>
         <TableCell className="text-right font-medium hidden md:table-cell">
-          {item.avg_cost
+          {item.avg_cost && !isMissingCost(item)
             ? formatCurrency(parseFloat(item.qty_on_hand) * parseFloat(item.avg_cost))
-            : '-'}
+            : t('reportsPages.costSummary.noCost')}
         </TableCell>
         <TableCell className="text-right hidden md:table-cell">
           {item.safety_stock ? (

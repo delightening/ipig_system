@@ -24,8 +24,8 @@ use super::{
     request_body = SignRecordRequest,
     responses(
         (status = 200, description = "簽章成功", body = SignRecordResponse),
-        (status = 400, description = "請提供密碼或手寫簽名"),
-        (status = 401, description = "未授權或密碼錯誤"),
+        (status = 400, description = "請提供密碼或手寫簽名，或密碼錯誤"),
+        (status = 401, description = "未授權"),
         (status = 404, description = "找不到轉讓記錄")
     ),
     params(("id" = Uuid, Path, description = "轉讓記錄 ID")),

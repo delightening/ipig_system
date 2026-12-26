@@ -765,7 +765,8 @@ impl AnimalService {
     }
 
     /// 取得動物客戶/委託資訊（狀態相依，供匯入體重驗證資訊行）。
-    /// 實驗中/已完成 → 動物 `iacuc_no`；已轉讓 → 最新 completed 轉讓的 `to_iacuc_no`；
+    /// 實驗中/已完成 → 動物 `iacuc_no`；已轉讓 → 最新 completed 轉讓的 `to_iacuc_no`
+    /// （有 `to_institution` 者為對方機構的編號，不對照系統內計畫，委託單位直接取機構名稱）；
     /// 再 join `protocols` 取 `working_content.basic.sponsor.name` / `pi.name`。
     pub async fn get_client_info(
         pool: &PgPool,
@@ -776,21 +777,21 @@ impl AnimalService {
             SELECT
                 a.status::text AS status,
                 eff.iacuc_no AS iacuc_no,
-                p.working_content->'basic'->'sponsor'->>'name' AS sponsor_name,
+                COALESCE(eff.to_institution, p.working_content->'basic'->'sponsor'->>'name') AS sponsor_name,
                 p.working_content->'basic'->'pi'->>'name' AS pi_name
             FROM animals a
             LEFT JOIN LATERAL (
-                SELECT CASE
-                    WHEN a.status = 'transferred' THEN (
-                        SELECT t.to_iacuc_no FROM animal_transfers t
-                        WHERE t.animal_id = a.id AND t.status = 'completed'
-                        ORDER BY t.completed_at DESC NULLS LAST
-                        LIMIT 1
-                    )
-                    ELSE a.iacuc_no
-                END AS iacuc_no
-            ) eff ON true
-            LEFT JOIN protocols p ON p.iacuc_no = eff.iacuc_no
+                SELECT t.to_iacuc_no, t.to_institution FROM animal_transfers t
+                WHERE a.status = 'transferred' AND t.animal_id = a.id AND t.status = 'completed'
+                ORDER BY t.completed_at DESC NULLS LAST
+                LIMIT 1
+            ) tr ON true
+            CROSS JOIN LATERAL (
+                SELECT
+                    CASE WHEN a.status = 'transferred' THEN tr.to_iacuc_no ELSE a.iacuc_no END AS iacuc_no,
+                    tr.to_institution
+            ) eff
+            LEFT JOIN protocols p ON p.iacuc_no = eff.iacuc_no AND eff.to_institution IS NULL
             WHERE a.id = $1 AND a.deleted_at IS NULL
             "#,
         )

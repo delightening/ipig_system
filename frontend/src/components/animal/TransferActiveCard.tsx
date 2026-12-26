@@ -9,7 +9,7 @@ import { ArrowRightLeft } from 'lucide-react'
 
 import { TransferStepper } from './TransferStepper'
 import { useTransferInvalidate } from './useTransferMutations'
-import { VetEvaluateForm, AssignPlanForm, RejectForm } from './TransferActionForms'
+import { VetEvaluateForm, AssignPlanForm, AssignInstitutionForm, RejectForm } from './TransferActionForms'
 import { ApproveForm, CompleteForm } from './TransferSignatureForms'
 
 interface TransferActiveCardProps {
@@ -44,9 +44,11 @@ export function TransferActiveCard({
                 <TransferStepper transfer={transfer} />
                 <TransferInfoGrid transfer={transfer} />
                 {canVetEvaluate && <VetEvaluateForm transferId={transfer.id} invalidate={invalidate} />}
-                {canAssignPlan && <AssignPlanForm transfer={transfer} invalidate={invalidate} />}
+                {canAssignPlan && (transfer.transfer_type === 'external'
+                    ? <AssignInstitutionForm transfer={transfer} invalidate={invalidate} />
+                    : <AssignPlanForm transfer={transfer} invalidate={invalidate} />)}
                 {canApprove && <ApproveForm transferId={transfer.id} invalidate={invalidate} />}
-                {canComplete && <CompleteForm transferId={transfer.id} invalidate={invalidate} />}
+                {canComplete && <CompleteForm transferId={transfer.id} external={transfer.transfer_type === 'external'} invalidate={invalidate} />}
                 {canReject && <RejectForm transferId={transfer.id} invalidate={invalidate} />}
             </CardContent>
         </Card>
@@ -67,9 +69,17 @@ function TransferInfoGrid({ transfer }: { transfer: AnimalTransfer }) {
                 <span className="text-muted-foreground">{t('animalActions.transfer.active.fromPlan')}</span>
                 <p className="font-medium">{transfer.from_iacuc_no}</p>
             </div>
+            {transfer.to_institution && (
+                <div>
+                    <span className="text-muted-foreground">{t('animalActions.transfer.active.toInstitution')}</span>
+                    <p className="font-medium">{transfer.to_institution}</p>
+                </div>
+            )}
             {transfer.to_iacuc_no && (
                 <div>
-                    <span className="text-muted-foreground">{t('animalActions.transfer.active.toPlan')}</span>
+                    <span className="text-muted-foreground">
+                        {t(transfer.to_institution ? 'animalActions.transfer.active.externalNo' : 'animalActions.transfer.active.toPlan')}
+                    </span>
                     <p className="font-medium">{transfer.to_iacuc_no}</p>
                 </div>
             )}

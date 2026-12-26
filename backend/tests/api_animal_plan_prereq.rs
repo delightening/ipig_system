@@ -168,6 +168,10 @@ async fn surgery_blocked_when_animal_has_no_protocol() {
 // 並把動物轉為 euthanized。放行條件：view_all 類身分（`has_protocol_view_all`）；
 // 確認犧牲時犧牲日期必填。有計畫的動物行為不變。
 
+fn admin_password() -> String {
+    std::env::var("ADMIN_INITIAL_PASSWORD").expect("TestApp::spawn 已設定")
+}
+
 async fn post_sacrifice(
     app: &TestApp,
     token: &str,
@@ -217,7 +221,22 @@ async fn sacrifice_without_protocol_confirmed_euthanizes_animal() {
         .await
         .expect("set pen_location");
 
-    let body = serde_json::json!({ "sacrifice_date": "2026-06-15", "confirmed_sacrifice": true });
+    // 沒簽名、密碼錯誤都不得確認，且整筆回滾、不留半套紀錄。
+    let mut body =
+        serde_json::json!({ "sacrifice_date": "2026-06-15", "confirmed_sacrifice": true });
+    let res = post_sacrifice(&app, &token, animal_id, &body).await;
+    assert!(res.status().is_client_error(), "沒有簽名不得確認犧牲");
+    body["signature"] = serde_json::json!({ "password": "Wrong$Pw1" });
+    let res = post_sacrifice(&app, &token, animal_id, &body).await;
+    assert_eq!(
+        res.status().as_u16(),
+        400,
+        "密碼錯誤不得確認犧牲，也不得回 401 讓前端把人登出"
+    );
+    assert_eq!(animal_status(&app, animal_id).await, "in_experiment");
+    assert_eq!(sacrifice_row_count(&app, animal_id).await, 0);
+
+    body["signature"] = serde_json::json!({ "password": admin_password() });
     let res = post_sacrifice(&app, &token, animal_id, &body).await;
     assert!(
         res.status().is_success(),
@@ -257,7 +276,10 @@ async fn sacrifice_without_protocol_confirmed_requires_date() {
     let user_id = create_test_user(&app, "sacr-nodate").await;
     let animal_id = seed_animal(&app, None, user_id).await;
 
-    let body = serde_json::json!({ "confirmed_sacrifice": true });
+    let body = serde_json::json!({
+        "confirmed_sacrifice": true,
+        "signature": { "password": admin_password() }
+    });
     let res = post_sacrifice(&app, &token, animal_id, &body).await;
 
     assert_eq!(res.status().as_u16(), 422, "無計畫動物確認犧牲須填日期");
@@ -275,8 +297,11 @@ async fn sacrifice_without_protocol_allowed_for_internal_view_all_roles() {
     for role in ["EXPERIMENT_STAFF", "INTERN"] {
         let token = login_token_with_role(&app, role, role).await;
         let animal_id = seed_animal(&app, None, user_id).await;
-        let body =
-            serde_json::json!({ "sacrifice_date": "2026-06-15", "confirmed_sacrifice": true });
+        let body = serde_json::json!({
+            "sacrifice_date": "2026-06-15",
+            "confirmed_sacrifice": true,
+            "signature": { "password": LOGIN_PASSWORD }
+        });
         let res = post_sacrifice(&app, &token, animal_id, &body).await;
 
         assert!(
@@ -319,7 +344,10 @@ async fn sacrifice_with_protocol_unchanged_date_not_required() {
     let (_proto_id, iacuc) = seed_protocol(&app, user_id).await;
     let animal_id = seed_animal(&app, Some(&iacuc), user_id).await;
 
-    let body = serde_json::json!({ "confirmed_sacrifice": true });
+    let body = serde_json::json!({
+        "confirmed_sacrifice": true,
+        "signature": { "password": admin_password() }
+    });
     let res = post_sacrifice(&app, &token, animal_id, &body).await;
 
     assert!(
