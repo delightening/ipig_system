@@ -27,6 +27,7 @@ import {
     TableHeader,
     TableRow,
 } from '@/components/ui/table'
+import { getApiErrorMessage } from '@/lib/apiError'
 import { toast } from '@/components/ui/use-toast'
 import { DeleteReasonDialog } from '@/components/ui/delete-reason-dialog'
 import { Plus, Eye, Edit2, Trash2, AlertCircle, FileText, Download } from 'lucide-react'
@@ -117,6 +118,7 @@ export function BloodTestTab({ animalId, afterParam = '' }: BloodTestTabProps) {
         mutationFn: async () => {
             const res = await api.get(`/animals/${animalId}/export-blood-test-pdf`, {
                 responseType: 'blob',
+                _silentError: true,
             })
             const url = window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
             const link = document.createElement('a')
@@ -127,8 +129,12 @@ export function BloodTestTab({ animalId, afterParam = '' }: BloodTestTabProps) {
             link.remove()
             window.URL.revokeObjectURL(url)
         },
-        onError: () => {
-            toast({ title: t('common.error'), description: t('animalRecords.bloodTest.pdfDownloadFailed'), variant: 'destructive' })
+        onError: (error: unknown) => {
+            toast({
+                title: t('common.error'),
+                description: getApiErrorMessage(error, t('animalRecords.bloodTest.pdfDownloadFailed')),
+                variant: 'destructive',
+            })
         },
     })
 

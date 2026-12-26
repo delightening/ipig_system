@@ -177,7 +177,11 @@ export const CommentsTab = React.memo(function CommentsTab({
     },
     onError: (error) => {
       logger.error('PDF export error:', error)
-      toast({ title: t('common.exportFailed'), variant: 'destructive' })
+      toast({
+        title: t('common.exportFailed'),
+        description: getApiErrorMessage(error, t('common.exportFailed')),
+        variant: 'destructive',
+      })
     },
   })
 
@@ -203,7 +207,11 @@ export const CommentsTab = React.memo(function CommentsTab({
     },
     onError: (error) => {
       logger.error('Review result PDF export error:', error)
-      toast({ title: t('common.exportFailed'), variant: 'destructive' })
+      toast({
+        title: t('common.exportFailed'),
+        description: getApiErrorMessage(error, t('common.exportFailed')),
+        variant: 'destructive',
+      })
     },
   })
 

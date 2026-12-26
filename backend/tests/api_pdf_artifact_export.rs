@@ -1,12 +1,13 @@
 //! PDF 匯出存證（`pdf_artifacts`）的整合測試。
 //!
 //! `pdf_artifacts` 表與 `services::pdf_artifact` 自 R32-A6 就存在，但在 2026-12 之前
-//! 沒有任何匯出端點呼叫它，表永遠是空的。這支測試釘住三件事：
+//! 沒有任何匯出端點呼叫它，表永遠是空的。這支測試釘住四件事：
 //!
 //! 1. 真的打一次匯出端點之後，表裡會多一筆，雜湊與大小等於使用者拿到的那份檔案，
 //!    並且連到同一次匯出的稽核事件。
 //! 2. 稽核事件與存證同進退：存證寫不進去時，稽核事件不會單獨留下。
-//! 3. 非 PDF 的匯出只寫稽核事件，不寫存證。
+//! 3. 存證寫不進去時，匯出端點回錯誤並說明原因，使用者拿不到檔案。
+//! 4. 非 PDF 的匯出只寫稽核事件，不寫存證。
 //!
 //! print-pdf 在測試環境不存在，所以這裡起一個只會回固定 bytes 的替身服務。
 
@@ -238,6 +239,80 @@ async fn blood_test_pdf_export_leaves_an_artifact_linked_to_its_audit_event() {
         audit.actor_user_id,
         Some(artifact.generated_by),
         "存證的產生者應與稽核事件的操作者是同一人"
+    );
+}
+
+/// 存證寫不進去時擋下匯出：使用者拿不到檔案，只看到原因；排除後可以再匯出。
+#[tokio::test]
+#[serial]
+async fn export_is_blocked_until_the_artifact_can_be_written() {
+    let app = spawn_app_with_stub_pdf_service().await;
+    let token = app.login_as_admin().await;
+    let created = common::create_animal_with_free_ear_tag(&app, &token, |ear_tag| {
+        serde_json::json!({
+            "ear_tag": ear_tag,
+            "breed": "white",
+            "gender": "female",
+            "entry_date": "2026-01-15",
+            "entry_weight": 25.5,
+            "pen_location": "A-01",
+            "force_create": true
+        })
+    })
+    .await;
+    let animal_id: Uuid = created["id"]
+        .as_str()
+        .expect("created animal has id")
+        .parse()
+        .expect("animal id is a uuid");
+    let path = format!("/api/v1/animals/{animal_id}/export-blood-test-pdf");
+    let exports_logged = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM user_activity_logs
+             WHERE entity_id = $1 AND event_type = 'EXPORT_BLOOD_TEST'",
+        )
+        .bind(animal_id)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("count export audit rows")
+    };
+
+    // 只讓這一隻動物的存證寫不進去，不影響其他測試
+    // SQL-SAFE: animal_id 是 Uuid；DDL 不能用 bind
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "ALTER TABLE pdf_artifacts ADD CONSTRAINT test_block_artifact
+         CHECK (resource_id <> '{animal_id}') NOT VALID"
+    )))
+    .execute(&app.db_pool)
+    .await
+    .expect("add blocking constraint");
+    let blocked = app.auth_get(&path, &token).await;
+    sqlx::raw_sql("ALTER TABLE pdf_artifacts DROP CONSTRAINT test_block_artifact")
+        .execute(&app.db_pool)
+        .await
+        .expect("drop blocking constraint");
+
+    assert_eq!(blocked.status().as_u16(), 500);
+    let body = blocked.bytes().await.expect("read blocked response");
+    assert!(!body.starts_with(b"%PDF"), "擋下時不可交付檔案");
+    let json: serde_json::Value = serde_json::from_slice(&body).expect("error body is json");
+    let message = json["error"]["message"].as_str().expect("has message");
+    assert!(
+        message.contains("PDF 存證寫入失敗"),
+        "應說明原因：{message}"
+    );
+    assert!(
+        !message.contains("test_block_artifact"),
+        "不可外洩資料庫的原始錯誤：{message}"
+    );
+    assert_eq!(exports_logged().await, 0, "沒有交付就不該有匯出紀錄");
+
+    let retried = app.auth_get(&path, &token).await;
+    assert_eq!(retried.status().as_u16(), 200, "排除後應可再匯出");
+    assert_eq!(exports_logged().await, 1);
+    assert_eq!(
+        artifact_rows_for_resource(&app.db_pool, &animal_id.to_string()).await,
+        1
     );
 }
 

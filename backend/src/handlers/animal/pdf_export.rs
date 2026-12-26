@@ -87,7 +87,7 @@ pub async fn export_animal_medical_pdf(
 
     let actor = ActorContext::User(current_user.clone());
     let resource_id = animal_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -104,10 +104,7 @@ pub async fn export_animal_medical_pdf(
             fingerprint,
         }),
     )
-    .await
-    {
-        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (MEDICAL_EXPORT): {}", e);
-    }
+    .await?;
 
     Ok(response)
 }
@@ -176,7 +173,7 @@ pub async fn export_surgery_pdf_v3(
     let display = format!("手術 {} ({})", surgery_id, surgery.surgery_date);
     let fingerprint = PdfFingerprint::of(&bytes);
     let resource_id = surgery_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -193,10 +190,7 @@ pub async fn export_surgery_pdf_v3(
             fingerprint: &fingerprint,
         }),
     )
-    .await
-    {
-        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (EXPORT_SURGERY): {e}");
-    }
+    .await?;
 
     let filename = format!(
         "surgery_{}_{}.{}",
@@ -264,7 +258,7 @@ pub async fn export_project_medical_pdf(
     // 回應產生成功才記 EXPORT_MEDICAL：渲染失敗不應在稽核留下「已匯出」
     let actor = ActorContext::User(current_user.clone());
     let resource_id = protocol_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -281,13 +275,7 @@ pub async fn export_project_medical_pdf(
             fingerprint,
         }),
     )
-    .await
-    {
-        tracing::error!(
-            protocol_id = %protocol_id,
-            "寫入匯出稽核與 PDF 存證失敗 (MEDICAL_EXPORT project): {e}"
-        );
-    }
+    .await?;
 
     Ok(response)
 }
@@ -595,7 +583,7 @@ pub async fn export_blood_test_pdf(
     let actor = ActorContext::User(current_user.clone());
     let export_display = format!("[{}] {}", iacuc, animal.ear_tag);
     let fingerprint = PdfFingerprint::of(&pdf_bytes);
-    log_blood_test_export(&state.db, &actor, animal_id, &export_display, &fingerprint).await;
+    log_blood_test_export(&state.db, &actor, animal_id, &export_display, &fingerprint).await?;
 
     let filename = format!("blood_test_{}_{}.pdf", iacuc, animal.ear_tag);
     crate::utils::http::file_response_with_renderer(
@@ -615,9 +603,9 @@ async fn log_blood_test_export(
     animal_id: Uuid,
     export_display: &str,
     fingerprint: &PdfFingerprint,
-) {
+) -> Result<()> {
     let resource_id = animal_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         db,
         actor,
         ActivityLogEntry {
@@ -635,9 +623,6 @@ async fn log_blood_test_export(
         }),
     )
     .await
-    {
-        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (EXPORT_BLOOD_TEST): {}", e);
-    }
 }
 
 /// R32-A3b 收尾：欄位巡視 v3 匯出（PDF）。

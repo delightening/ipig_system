@@ -46,17 +46,17 @@ struct ProtocolPdfExport<'a> {
 
 /// 寫入匯出稽核事件與 PDF 存證（同一個 tx，見 `pdf_artifact::record_export`）。
 ///
-/// 失敗只記 log、不擋下載，與動物病歷匯出的既有作法一致。
+/// 存證寫不進去時回錯誤，呼叫端以 `?` 中止，不交付檔案。
 async fn record_protocol_pdf_export(
     db: &sqlx::PgPool,
     current_user: &CurrentUser,
     export: ProtocolPdfExport<'_>,
     pdf_bytes: &[u8],
-) {
+) -> Result<()> {
     let actor = ActorContext::User(current_user.clone());
     let fingerprint = PdfFingerprint::of(pdf_bytes);
     let resource_id = export.protocol_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         db,
         &actor,
         ActivityLogEntry {
@@ -78,13 +78,6 @@ async fn record_protocol_pdf_export(
         }),
     )
     .await
-    {
-        tracing::error!(
-            protocol_id = %export.protocol_id,
-            "寫入匯出稽核與 PDF 存證失敗 ({}): {e}",
-            export.event_type
-        );
-    }
 }
 
 /// 驗證使用者對指定計畫的物件層存取權，通過則回傳已授權的 `Scoped<ProtocolId>` 證明。
@@ -143,7 +136,7 @@ pub async fn export_review_result(
         },
         &pdf_bytes,
     )
-    .await;
+    .await?;
     let filename = format!("{}_審核結果.pdf", iacuc);
     pdf_response(pdf_bytes, &filename, renderer)
 }
@@ -188,7 +181,7 @@ pub async fn export_review_comments(
         },
         &pdf_bytes,
     )
-    .await;
+    .await?;
     let filename = format!("{}_審查意見回覆表.pdf", no);
     pdf_response(pdf_bytes, &filename, renderer)
 }
@@ -368,7 +361,7 @@ pub async fn export_aup_v3(
         },
         &bytes,
     )
-    .await;
+    .await?;
     let filename = format!("{}_AUP計畫書.pdf", protocol.protocol.title);
     crate::utils::http::file_response_with_renderer(
         bytes,

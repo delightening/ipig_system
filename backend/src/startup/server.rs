@@ -2,11 +2,11 @@
 
 use axum::{
     extract::DefaultBodyLimit,
-    http::{header, HeaderValue, Method},
+    http::{header, request::Parts, HeaderValue, Method},
     Router,
 };
 use tower_http::{
-    cors::CorsLayer,
+    cors::{AllowOrigin, CorsLayer},
     request_id::{MakeRequestUuid, PropagateRequestIdLayer, SetRequestIdLayer},
     set_header::SetResponseHeaderLayer,
     trace::{DefaultOnResponse, TraceLayer},
@@ -15,6 +15,22 @@ use tracing::Level;
 
 use crate::config::Config;
 use crate::AppState;
+
+/// 場區 3D 圖是獨立的靜態網站，登入後以系統的 cookie 讀取標記。
+/// 只開放讀取場區圖端點，不加進 `CORS_ALLOWED_ORIGINS`，否則該網站可呼叫全部 API。
+const FACILITY_MAP_ORIGIN: &str = "https://3d.ipigsystem.asia";
+const FACILITY_MAP_PATH: &str = "/api/v1/facility-map";
+
+fn is_origin_allowed(allowed: &[HeaderValue], origin: &HeaderValue, req: &Parts) -> bool {
+    allowed.contains(origin)
+        || (origin == FACILITY_MAP_ORIGIN
+            && req.method == Method::GET
+            && req
+                .uri
+                .path()
+                .strip_prefix(FACILITY_MAP_PATH)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
 
 /// 依設定建立 CORS 層
 pub fn build_cors(config: &Config) -> CorsLayer {
@@ -25,7 +41,9 @@ pub fn build_cors(config: &Config) -> CorsLayer {
         .collect();
     tracing::info!("[CORS] 允許的 Origin: {:?}", config.cors_allowed_origins);
     CorsLayer::new()
-        .allow_origin(origins)
+        .allow_origin(AllowOrigin::predicate(move |origin, req| {
+            is_origin_allowed(&origins, origin, req)
+        }))
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -180,5 +198,64 @@ pub async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => tracing::info!("Received Ctrl+C, starting graceful shutdown..."),
         _ = terminate => tracing::info!("Received SIGTERM, starting graceful shutdown..."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn allowed(origin: &'static str, method: Method, path: &str) -> bool {
+        let system = [HeaderValue::from_static("https://ipigsystem.asia")];
+        let (parts, ()) = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .body(())
+            .expect("request")
+            .into_parts();
+        is_origin_allowed(&system, &HeaderValue::from_static(origin), &parts)
+    }
+
+    #[test]
+    fn map_site_can_only_read_facility_map() {
+        assert!(allowed(
+            FACILITY_MAP_ORIGIN,
+            Method::GET,
+            "/api/v1/facility-map"
+        ));
+        assert!(allowed(
+            FACILITY_MAP_ORIGIN,
+            Method::GET,
+            "/api/v1/facility-map/storage"
+        ));
+        // 預檢（OPTIONS）不放行，等於擋下從 3D 網站發出的寫入
+        for method in [Method::PUT, Method::OPTIONS] {
+            assert!(!allowed(
+                FACILITY_MAP_ORIGIN,
+                method,
+                "/api/v1/facility-map"
+            ));
+        }
+        for path in [
+            "/api/v1/me",
+            "/api/v1/facility-maps",
+            "/api/v1/auth/refresh",
+        ] {
+            assert!(!allowed(FACILITY_MAP_ORIGIN, Method::GET, path), "{path}");
+        }
+    }
+
+    #[test]
+    fn configured_origins_keep_full_access_and_others_get_none() {
+        assert!(allowed(
+            "https://ipigsystem.asia",
+            Method::OPTIONS,
+            "/api/v1/me"
+        ));
+        assert!(!allowed(
+            "https://example.com",
+            Method::GET,
+            "/api/v1/facility-map"
+        ));
     }
 }

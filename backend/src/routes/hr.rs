@@ -278,6 +278,15 @@ pub fn routes() -> Router<AppState> {
             "/equipment-annual-plans/{id}/delete",
             post(handlers::delete_annual_plan),
         )
+        // 場區 3D 圖標記
+        .route(
+            "/facility-map",
+            get(handlers::get_facility_map).put(handlers::put_facility_map),
+        )
+        .route(
+            "/facility-map/storage",
+            get(handlers::list_facility_map_storage),
+        )
         // Facility Management
         .route(
             "/facilities/species",

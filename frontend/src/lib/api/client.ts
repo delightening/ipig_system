@@ -1,5 +1,6 @@
 import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore, expiresInToTimestamp } from '@/stores/auth'
+import { unwrapBlobErrorData } from '@/lib/apiError'
 import i18n from '@/lib/i18n'
 import { toast } from '@/components/ui/use-toast'
 import { getGuestDemoData, getGuestWriteToast } from '@/lib/guest-demo/routes'
@@ -272,6 +273,9 @@ api.interceptors.response.use(
         })
       }
     }
+
+    // 下載請求的錯誤內容是 Blob，還原成 JSON 後呼叫端才讀得到後端給的原因
+    await unwrapBlobErrorData(error)
 
     // Non-401 errors: show global toast for server errors and network issues
     // Skip toast if the request opted-in to silent error handling

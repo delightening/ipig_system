@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { getApiErrorMessage } from '@/lib/apiError'
+import { getApiErrorMessage, unwrapBlobErrorData } from '@/lib/apiError'
 import { AxiosError, AxiosHeaders } from 'axios'
 
 // i18n.t() 回傳 key 本身；同專案其他測試的慣例，避免文案改寫影響斷言，
@@ -84,5 +84,32 @@ describe('getApiErrorMessage', () => {
     it('handles timeout error', () => {
         const error = new AxiosError('timeout', 'ECONNABORTED')
         expect(getApiErrorMessage(error)).toBe('errors.api.timeout')
+    })
+})
+
+describe('unwrapBlobErrorData', () => {
+    const blobError = (content: string, type: string) =>
+        new AxiosError('test', 'ERR', undefined, undefined, {
+            data: new Blob([content], { type }),
+            status: 500,
+            statusText: 'Internal Server Error',
+            headers: {},
+            config: { headers: new AxiosHeaders() },
+        })
+
+    it('lets a failed download show the reason sent by the backend', async () => {
+        const error = blobError('{"error":{"message":"PDF 存證寫入失敗"}}', 'application/json')
+        expect(getApiErrorMessage(error)).toBe('errors.api.status500')
+        await unwrapBlobErrorData(error)
+        expect(getApiErrorMessage(error)).toBe('PDF 存證寫入失敗')
+    })
+
+    it.each([
+        ['<html></html>', 'text/html'],
+        ['not json', 'application/json'],
+    ])('leaves %s (%s) alone and falls back to the status message', async (content, type) => {
+        const error = blobError(content, type)
+        await unwrapBlobErrorData(error)
+        expect(getApiErrorMessage(error)).toBe('errors.api.status500')
     })
 })

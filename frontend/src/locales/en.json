@@ -172,6 +172,28 @@
       "displayNameRequired": "Display name is required"
     }
   },
+  "facilityMap": {
+    "description": "Once signed in, the 3D site map shows electrical boxes, equipment, cameras and storage areas. Clients and reviewers cannot see them.",
+    "open": "Open 3D site map",
+    "current": "Current markers",
+    "never": "No marker file has been uploaded yet.",
+    "updatedAt": "Updated: {{time}}",
+    "layer": {
+      "electrical": "Electrical boxes",
+      "equipment": "Equipment",
+      "cameras": "Cameras",
+      "storage": "Storage areas"
+    },
+    "count": "{{count}} entries",
+    "upload": "Upload marker file",
+    "uploading": "Uploading",
+    "download": "Download current file",
+    "uploadHint": "Uploading replaces the current markers immediately. Earlier versions stay in the database.",
+    "uploaded": "Markers updated",
+    "uploadFailed": "The marker file was not uploaded",
+    "notJson": "This file is not valid JSON.",
+    "loadFailed": "Could not load markers"
+  },
   "nav": {
     "dashboard": "Dashboard",
     "myProjects": "My Projects",
@@ -215,6 +237,7 @@
     "erpInventory": "Inventory Lookup",
     "erpInventoryLedger": "Inventory Ledger",
     "erpEquipment": "Equipment Maintenance",
+    "erpFacilityMap": "3D Site Map",
     "erpPartners": "Suppliers / Customers",
     "admin": "Administration",
     "adminUsers": "User Management",

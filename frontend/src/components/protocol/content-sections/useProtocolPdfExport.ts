@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import api from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/apiError'
 import { logger } from '@/lib/logger'
 import { usePdfServiceHealth } from '@/hooks/usePdfServiceHealth'
 import { toast } from '@/components/ui/use-toast'
@@ -48,6 +49,7 @@ export function useProtocolPdfExport({ protocolId, protocolTitle, onExportPDF }:
 
       const response = await api.get(`/protocols/${protocolId}/export-aup-v3?format=pdf`, {
         responseType: 'blob',
+        _silentError: true,
       })
 
       const blob = new Blob([response.data], { type: 'application/pdf' })
@@ -59,7 +61,11 @@ export function useProtocolPdfExport({ protocolId, protocolTitle, onExportPDF }:
       window.URL.revokeObjectURL(url)
     } catch (error) {
       logger.error('PDF export error:', error)
-      alert(t('protocols.content.exportFailed'))
+      toast({
+        variant: 'destructive',
+        title: t('common.exportFailed'),
+        description: getApiErrorMessage(error, t('protocols.content.exportFailed')),
+      })
     } finally {
       setIsExporting(false)
     }
