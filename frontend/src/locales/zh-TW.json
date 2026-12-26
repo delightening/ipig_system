@@ -4036,6 +4036,8 @@
       "disableButton": "停用 2FA",
       "enableButton": "啟用 2FA",
       "enableFailed": "啟用失敗",
+      "reauthTitle": "確認密碼",
+      "reauthDescription": "啟用兩步驟驗證前，請重新輸入您的登入密碼",
       "setupDataFailed": "無法產生 2FA 設定",
       "enabledToastTitle": "2FA 已啟用",
       "enabledToastDescription": "您的帳號已受兩步驟驗證保護",

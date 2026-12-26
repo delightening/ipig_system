@@ -4036,6 +4036,8 @@
       "disableButton": "Disable 2FA",
       "enableButton": "Enable 2FA",
       "enableFailed": "Failed to enable",
+      "reauthTitle": "Confirm your password",
+      "reauthDescription": "Re-enter your login password before enabling two-factor authentication",
       "setupDataFailed": "Unable to generate 2FA setup",
       "enabledToastTitle": "2FA enabled",
       "enabledToastDescription": "Your account is now protected by two-step verification",

@@ -3,12 +3,13 @@ import { useMutation } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useDialogSet } from '@/hooks/useDialogSet'
 import { QRCodeSVG } from 'qrcode.react'
-import api from '@/lib/api'
+import api, { confirmPassword } from '@/lib/api'
 import { getErrorMessage } from '@/types/error'
 import type { TwoFactorSetupResponse } from '@/types/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ConfirmPasswordModal } from '@/components/auth/ConfirmPasswordModal'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from '@/components/ui/use-toast'
 import {
@@ -25,7 +26,7 @@ interface Props {
 export function TwoFactorSetup({ totpEnabled, onStatusChange }: Props) {
   const { t } = useTranslation()
   const [setupData, setSetupData] = useState<TwoFactorSetupResponse | null>(null)
-  const dialogs = useDialogSet(['setup', 'disable'] as const)
+  const dialogs = useDialogSet(['reauth', 'setup', 'disable'] as const)
   const [verifyCode, setVerifyCode] = useState('')
   const [disablePassword, setDisablePassword] = useState('')
   const [disableCode, setDisableCode] = useState('')
@@ -33,7 +34,11 @@ export function TwoFactorSetup({ totpEnabled, onStatusChange }: Props) {
   const [step, setStep] = useState<'qr' | 'backup'>('qr')
 
   const startSetupMutation = useMutation({
-    mutationFn: () => api.post<TwoFactorSetupResponse>('/auth/2fa/setup'),
+    // 啟用 2FA 屬憑證異動，後端要求 X-Reauth-Token（見 handlers/two_factor.rs::setup_2fa）
+    mutationFn: (reauthToken: string) =>
+      api.post<TwoFactorSetupResponse>('/auth/2fa/setup', undefined, {
+        headers: { 'X-Reauth-Token': reauthToken },
+      }),
     onSuccess: (res) => {
       setSetupData(res.data)
       dialogs.open('setup')
@@ -48,6 +53,11 @@ export function TwoFactorSetup({ totpEnabled, onStatusChange }: Props) {
       })
     },
   })
+
+  const handleReauthSubmit = async (password: string) => {
+    const { reauth_token } = await confirmPassword(password)
+    startSetupMutation.mutate(reauth_token)
+  }
 
   const confirmSetupMutation = useMutation({
     mutationFn: () => api.post('/auth/2fa/confirm', { code: verifyCode }),
@@ -136,7 +146,7 @@ export function TwoFactorSetup({ totpEnabled, onStatusChange }: Props) {
                 <ShieldOff className="mr-2 h-4 w-4" />{t('auth.twoFactor.disableButton')}
               </Button>
             ) : (
-              <Button size="sm" onClick={() => startSetupMutation.mutate()} disabled={loading}>
+              <Button size="sm" onClick={() => dialogs.open('reauth')} disabled={loading}>
                 {loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ShieldCheck className="mr-2 h-4 w-4" />}
                 {t('auth.twoFactor.enableButton')}
               </Button>
@@ -144,6 +154,14 @@ export function TwoFactorSetup({ totpEnabled, onStatusChange }: Props) {
           </div>
         </CardContent>
       </Card>
+
+      <ConfirmPasswordModal
+        open={dialogs.isOpen('reauth')}
+        onOpenChange={dialogs.setOpen('reauth')}
+        title={t('auth.twoFactor.reauthTitle')}
+        description={t('auth.twoFactor.reauthDescription')}
+        onSubmit={handleReauthSubmit}
+      />
 
       {/* Setup Dialog */}
       <Dialog open={dialogs.isOpen('setup')} onOpenChange={(open) => { if (!open && step === 'backup') finishSetup(); else if (!open) dialogs.close('setup') }}>
