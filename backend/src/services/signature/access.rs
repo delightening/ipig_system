@@ -95,6 +95,7 @@ impl SignatureService {
     /// 獸醫師的把關是前一段的 `vet_evaluate`，**不得**代 PI 同意（2026-12-24 使用者裁定，
     /// 取代 P0-3 當時「VET 亦可核准」的做法）。單純 co-editor / 其他成員不得簽。
     /// 無 admin escape（依使用者決策）。
+    /// external 的 to_iacuc_no 是對方機構的編號，即使與系統內某計畫同號也不代表該 PI 可簽。
     pub async fn check_transfer_signing_authority(
         pool: &PgPool,
         transfer_id: Uuid,
@@ -104,7 +105,7 @@ impl SignatureService {
             r#"SELECT 1::bigint FROM animal_transfers t
                JOIN protocols p
                  ON p.iacuc_no = t.from_iacuc_no
-                 OR p.iacuc_no = t.to_iacuc_no
+                 OR (p.iacuc_no = t.to_iacuc_no AND t.transfer_type <> 'external')
                WHERE t.id = $1 AND p.pi_user_id = $2"#,
         )
         .bind(transfer_id)

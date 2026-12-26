@@ -477,6 +477,7 @@ use utoipa::OpenApi;
             crate::models::CreateVaccinationRequest,
             crate::models::UpdateVaccinationRequest,
             crate::models::CreateSacrificeRequest,
+            crate::models::SacrificeSignature,
             crate::models::CreateTransferRequest,
             crate::models::VetEvaluateTransferRequest,
             crate::models::AssignTransferPlanRequest,

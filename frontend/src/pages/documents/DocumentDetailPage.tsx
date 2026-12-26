@@ -804,6 +804,7 @@ export function DocumentDetailPage() {
                         <div>
                           <div className="font-medium">{line.product_name}</div>
                           <div className="text-xs text-muted-foreground">{line.product_sku}</div>
+                          {line.remark && <div className="text-xs text-muted-foreground">{t('erpDocs.shared.remark')}：{line.remark}</div>}
                         </div>
                       </TableCell>
                       <TableCell className="text-right">{formatNumber(line.qty, 0)}</TableCell>
@@ -851,6 +852,7 @@ export function DocumentDetailPage() {
                       {line.expiry_date && t('erpDocs.documents.detail.expiryColon', { value: formatDate(line.expiry_date) })}
                     </div>
                   )}
+                  {line.remark && <div className="text-xs text-muted-foreground">{t('erpDocs.shared.remark')}：{line.remark}</div>}
                 </div>
               ))}
             </div>

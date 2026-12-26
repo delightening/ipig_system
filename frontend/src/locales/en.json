@@ -5949,7 +5949,7 @@
         "bloodSampled": "Blood Sampled (ml)",
         "bloodVolumeHint": "Enter blood sampling volume",
         "photoPlaceholder": "Drag photos here, or click to select photos",
-        "saveBeforeSign": "Save the current changes first, then reopen this record to sign."
+        "signToConfirm": "Confirming a sacrifice requires your signature. Signing saves and locks this record; it can no longer be edited."
       },
       "tab": {
         "description": "Record sacrifice and sampling information after the study ends",
@@ -6058,7 +6058,11 @@
         "title": "Assign New Protocol",
         "targetLabel": "Target IACUC No. *",
         "targetHint": "Select target protocol...",
-        "confirm": "Confirm Assignment"
+        "confirm": "Confirm Assignment",
+        "externalTitle": "Receiving Institution",
+        "institutionLabel": "Institution Name *",
+        "externalNoLabel": "Their protocol no. (optional)",
+        "externalNote": "Their protocol does not need to exist in this system. Once completed, the animal is marked as transferred and leaves its pen."
       },
       "reject": {
         "rejectedDescription": "The transfer request has been rejected",
@@ -6075,6 +6079,7 @@
       },
       "complete": {
         "completed": "Transfer completed; the animal has been assigned to the new protocol",
+        "completedExternal": "Transfer completed. The animal has left the facility.",
         "failed": "Completion failed",
         "button": "Complete Transfer",
         "confirmDescription": "Confirm that all steps are done and finish this transfer? This cannot be undone."
@@ -6083,7 +6088,7 @@
         "submitted": "Transfer request initiated",
         "failed": "Failed to initiate",
         "title": "Initiate Transfer — {{earTag}}",
-        "description": "Please explain the reason for the transfer. Once initiated, the animal's status will change to \"Transferred\" pending veterinary evaluation.",
+        "description": "Please explain the reason for the transfer. The request then awaits veterinary evaluation; the animal's status does not change until the transfer is completed.",
         "reasonLabel": "Transfer Reason *",
         "reasonHint": "Explain the reason for the transfer...",
         "externalHint": "To another institution: the pen will be cleared once the transfer is completed.",
@@ -6095,6 +6100,8 @@
         "title": "Transfer In Progress",
         "fromPlan": "Original Protocol",
         "toPlan": "New Protocol",
+        "toInstitution": "Receiving Institution",
+        "externalNo": "Their Protocol No.",
         "reason": "Reason",
         "initiatedAt": "Initiated At"
       },
@@ -8154,7 +8161,9 @@
         "empty": "No lines yet. Click \"Add Line\".",
         "selectUnit": "Select unit",
         "locationSelected": "Location selected",
-        "lineNumber": "Line #{{no}}"
+        "lineNumber": "Line #{{no}}",
+        "expiredReason": "Reason for issuing expired stock (required)",
+        "expiredReasonHint": "This batch has expired; a reason is required"
       },
       "batch": {
         "enterBatchNo": "Enter batch no.",
@@ -8225,7 +8234,8 @@
         "storageLocationRequired": "Storage location/shelf is required",
         "grnPriceRequired": "Unit price is required for a goods receipt and must be greater than 0",
         "batchRequired": "This item is batch-tracked, so a batch no. is required",
-        "expiryRequired": "This item is expiry-tracked, so an expiry date is required"
+        "expiryRequired": "This item is expiry-tracked, so an expiry date is required",
+        "expiredReasonRequired": "This batch has expired and cannot be issued. If it is truly needed, enter a reason"
       },
       "save": {
         "created": "Document created",

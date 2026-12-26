@@ -207,7 +207,7 @@ export function AnimalTimelineView({
             id: `transfer-${tr.id}`, originalId: 0, type: 'transferred' as const,
             date: new Date(tr.completed_at || tr.created_at),
             title: tr.status === 'completed' ? t('animalActions.transfer.status.completed') : tr.status === 'rejected' ? t('animalActions.timeline.transferRejected') : t('animalActions.timeline.transferInProgress'),
-            content: `${tr.from_iacuc_no} → ${tr.to_iacuc_no || t('animalActions.timeline.tbd')} · ${t(`animalActions.transfer.type.${tr.transfer_type === 'external' ? 'external' : 'internal'}`)} (${t(`animalActions.transfer.status.${tr.status}`)})`,
+            content: `${tr.from_iacuc_no} → ${[tr.to_institution, tr.to_iacuc_no].filter(Boolean).join(' ') || t('animalActions.timeline.tbd')} · ${t(`animalActions.transfer.type.${tr.transfer_type === 'external' ? 'external' : 'internal'}`)} (${t(`animalActions.transfer.status.${tr.status}`)})`,
             actor: null, raw: tr,
         })),
         ...(iacucEvents || []).map((evt) => {

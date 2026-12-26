@@ -148,6 +148,66 @@ export function AssignPlanForm({ transfer, invalidate }: { transfer: AnimalTrans
     )
 }
 
+// --- 轉給其他機構：只登記接收機構，不選系統內計畫 ---
+
+export function AssignInstitutionForm({ transfer, invalidate }: { transfer: AnimalTransfer; invalidate: () => void }) {
+    const { t } = useTranslation()
+    const [institution, setInstitution] = useState('')
+    const [externalNo, setExternalNo] = useState('')
+
+    const mutation = useMutation({
+        mutationFn: () => transferApi.assignPlan(transfer.id, {
+            to_institution: institution.trim(),
+            to_iacuc_no: externalNo.trim() || undefined,
+        }),
+        onSuccess: () => {
+            toast({ title: t('common.success'), description: t('animalActions.transfer.status.plan_assigned') })
+            invalidate()
+        },
+        onError: (e: unknown) => toast({ title: t('common.error'), description: getApiErrorMessage(e, t('animalActions.transfer.assignPlan.failed')), variant: 'destructive' }),
+    })
+
+    return (
+        <Card className="border-status-info-border">
+            <CardHeader>
+                <CardTitle className="text-base flex items-center gap-2">
+                    <FileCheck className="h-4 w-4 text-status-info-text" />
+                    {t('animalActions.transfer.assignPlan.externalTitle')}
+                </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+                <p className="text-sm text-muted-foreground">{t('animalActions.transfer.assignPlan.externalNote')}</p>
+                <div className="space-y-2">
+                    <Label htmlFor="transfer-institution">{t('animalActions.transfer.assignPlan.institutionLabel')}</Label>
+                    <Input
+                        id="transfer-institution"
+                        value={institution}
+                        maxLength={200}
+                        onChange={e => setInstitution(e.target.value)}
+                    />
+                </div>
+                <div className="space-y-2">
+                    <Label htmlFor="transfer-external-no">{t('animalActions.transfer.assignPlan.externalNoLabel')}</Label>
+                    <Input
+                        id="transfer-external-no"
+                        value={externalNo}
+                        maxLength={20}
+                        onChange={e => setExternalNo(e.target.value)}
+                    />
+                </div>
+                <Button
+                    onClick={() => mutation.mutate()}
+                    disabled={!institution.trim() || mutation.isPending}
+                    className="bg-primary hover:bg-primary/90"
+                >
+                    {mutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                    {t('animalActions.transfer.assignPlan.confirm')}
+                </Button>
+            </CardContent>
+        </Card>
+    )
+}
+
 // --- Reject Form ---
 
 export function RejectForm({ transferId, invalidate }: { transferId: string; invalidate: () => void }) {

@@ -23,7 +23,7 @@ use super::{AnnotationResponse, CreateAnnotationRequest};
     responses(
         (status = 200, description = "附註建立成功", body = AnnotationResponse),
         (status = 400, description = "只能對已鎖定的記錄新增附註或驗證失敗"),
-        (status = 401, description = "未授權或密碼錯誤")
+        (status = 401, description = "未授權")
     ),
     params(
         ("record_type" = String, Path, description = "紀錄類型 (sacrifice, observation 等)"),

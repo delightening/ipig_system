@@ -1,10 +1,9 @@
 /**
  * R97-3（純顯示階段）：批號效期狀態判斷。
  *
- * ⚠️ 這裡**只做視覺提示，不阻擋任何操作**。是否禁止領用過期批號，
- * 待實體盤點釐清「真過期」與「效期建檔錯誤」的比例後再定
- * （2026-08-16 實測：281 筆有效期在庫中 101 筆已過期，其中含 1991 年
- * 這種明顯打錯的日期，一刀切硬擋會誤傷仍可用的耗材）。
+ * 領用單（SO）的過期明細必須填寫原因才能送出（2026-12-26 使用者決定），後端
+ * `assert_expired_lines_have_reason` 為準；其他單據只做視覺提示。
+ * 不一刀切硬擋：在庫有 1991 年這種明顯打錯的效期，仍可用的耗材要能填原因領出。
  *
  * 獨立成檔而非放在 `BatchNumberSelect.tsx`：從元件檔匯出非元件會觸發
  * `react-refresh/only-export-components` 警告，且這組判斷未來會被
@@ -73,6 +72,11 @@ export function expiryStatus(expiry: string): ExpiryStatus {
   today.setHours(0, 0, 0, 0)
   const daysLeft = Math.round((due.getTime() - today.getTime()) / 86_400_000)
   return { expired: daysLeft < 0, daysLeft }
+}
+
+/** 領用已過期的批號，必須在該項填寫原因。 */
+export function needsExpiredReason(docType: string, expiry: string | undefined): boolean {
+  return docType === 'SO' && !!expiry && expiryStatus(expiry).expired
 }
 
 /** 是否落在「即將到期」區間（尚未過期、但剩餘天數已達門檻）。 */

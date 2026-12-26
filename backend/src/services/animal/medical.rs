@@ -13,7 +13,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, SignatureService,
+        AuditService, SignatureService, SignatureType,
     },
     AppError, Result,
 };
@@ -452,6 +452,27 @@ impl AnimalMedicalService {
             },
         )
         .await?;
+
+        // 簽章與確認同一筆交易：密碼錯誤時整筆回滾，動物狀態也不變。
+        if let (true, Some(sig)) = (req.confirmed_sacrifice, &req.signature) {
+            let content = SignatureService::fetch_sacrifice_content(&mut *tx, sacrifice.id).await?;
+            SignatureService::sign_record_tx(
+                &mut tx,
+                pool,
+                actor,
+                "sacrifice",
+                &sacrifice.id.to_string(),
+                user.id,
+                SignatureType::Confirm,
+                &content,
+                Some(&sig.password),
+                sig.handwriting_svg.as_deref(),
+                sig.stroke_data.as_ref(),
+            )
+            .await?;
+            SignatureService::lock_record_uuid(&mut *tx, "sacrifice", sacrifice.id, user.id)
+                .await?;
+        }
 
         tx.commit().await?;
         Ok(sacrifice)

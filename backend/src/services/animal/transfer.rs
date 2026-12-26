@@ -49,6 +49,20 @@ fn is_boundary_exempt(roles: &[String]) -> bool {
     })
 }
 
+/// 去除前後空白；空字串視為沒填。
+fn trimmed(s: Option<&str>) -> Option<&str> {
+    s.map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// 稽核顯示用的去向：外部為「機構（對方編號）」，內部為計畫編號。
+fn transfer_destination(t: &AnimalTransfer) -> String {
+    match (t.to_institution.as_deref(), t.to_iacuc_no.as_deref()) {
+        (Some(inst), Some(no)) => format!("{inst}（{no}）"),
+        (Some(only), None) | (None, Some(only)) => only.to_string(),
+        (None, None) => "未知".to_string(),
+    }
+}
+
 impl AnimalTransferService {
     // ============================================
     // 動物轉讓流程
@@ -57,6 +71,9 @@ impl AnimalTransferService {
     /// 取得資料隔離時間界線
     /// 回傳該動物最近一筆已完成轉讓的 completed_at
     /// 新 PI 應只看到 created_at > boundary 的紀錄
+    ///
+    /// 轉給其他機構（有 to_institution）不算：沒有新 PI，動物仍歸原計畫，
+    /// 原 PI 必須看得到自己計畫的完整紀錄。
     pub async fn get_data_boundary(
         pool: &PgPool,
         animal_id: Uuid,
@@ -73,6 +90,7 @@ impl AnimalTransferService {
             r#"
             SELECT completed_at FROM animal_transfers
             WHERE animal_id = $1 AND status = 'completed' AND completed_at IS NOT NULL
+              AND to_institution IS NULL
             ORDER BY completed_at DESC
             LIMIT 1
             "#,
@@ -357,20 +375,38 @@ impl AnimalTransferService {
             ));
         }
 
-        // 目標計劃須存在且已核准
-        super::AnimalService::ensure_protocol_assignable(&mut tx, &req.to_iacuc_no).await?;
+        let to_iacuc = trimmed(req.to_iacuc_no.as_deref());
+        let to_institution = trimmed(req.to_institution.as_deref());
+        let (to_iacuc, to_institution) = if before.transfer_type == "external" {
+            // 動物賣給其他機構後不歸本院管理：只登記對方是誰，不對照系統內的計畫。
+            let institution = to_institution
+                .ok_or_else(|| AppError::Validation("轉讓給其他機構時，請填寫機構名稱".into()))?;
+            if institution.chars().count() > 200 {
+                return Err(AppError::Validation("機構名稱不可超過 200 字".into()));
+            }
+            if to_iacuc.is_some_and(|no| no.chars().count() > 20) {
+                return Err(AppError::Validation("對方計畫編號不可超過 20 字".into()));
+            }
+            (to_iacuc, Some(institution))
+        } else {
+            let no = to_iacuc.ok_or_else(|| AppError::Validation("請選擇轉入的計畫".into()))?;
+            // 目標計劃須存在且已核准
+            super::AnimalService::ensure_protocol_assignable(&mut tx, no).await?;
+            (Some(no), None)
+        };
 
         // #179：WHERE 帶 status 防並發重複推進
         let updated = sqlx::query_as::<_, AnimalTransfer>(
-            "UPDATE animal_transfers SET to_iacuc_no = $1, status = 'plan_assigned', updated_at = NOW() WHERE id = $2 AND status = 'vet_evaluated' RETURNING *"
+            "UPDATE animal_transfers SET to_iacuc_no = $1, to_institution = $3, status = 'plan_assigned', updated_at = NOW() WHERE id = $2 AND status = 'vet_evaluated' RETURNING *"
         )
-        .bind(&req.to_iacuc_no)
+        .bind(to_iacuc)
         .bind(transfer_id)
+        .bind(to_institution)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::Conflict("此記錄已被其他人修改，請重新載入後再試。".to_string()))?;
 
-        let display = format!("轉讓指定新計劃：{}", req.to_iacuc_no);
+        let display = format!("轉讓指定去向：{}", transfer_destination(&updated));
         AuditService::log_activity_tx(
             &mut tx,
             actor,
@@ -449,6 +485,9 @@ impl AnimalTransferService {
 
     /// external 轉讓完成：動物交付其他機構、實際離場。
     ///
+    /// `iacuc_no` 維持轉出計畫：動物此後不歸本院管理，在本院的紀錄仍屬原計畫；
+    /// 去向記在 `animal_transfers.to_institution` / `to_iacuc_no`。
+    ///
     /// status 落到 `transferred`（終態）並清空 `pen_id` / `pen_location`；因動物離欄，
     /// 舊欄 `current_count` 需重算（豬離開後該欄少一隻）。
     ///
@@ -457,7 +496,6 @@ impl AnimalTransferService {
     async fn apply_external_completion_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         animal_id: Uuid,
-        to_iacuc: &str,
     ) -> Result<()> {
         // 先取舊 pen_id：下一句就會把它清成 NULL，之後拿不到。
         let old_pen_id: Option<Uuid> =
@@ -468,9 +506,8 @@ impl AnimalTransferService {
                 .flatten();
 
         sqlx::query(
-            "UPDATE animals SET iacuc_no = $1, status = 'transferred', pen_location = NULL, pen_id = NULL, updated_at = NOW() WHERE id = $2"
+            "UPDATE animals SET status = 'transferred', pen_location = NULL, pen_id = NULL, updated_at = NOW() WHERE id = $1"
         )
-        .bind(to_iacuc)
         .bind(animal_id)
         .execute(&mut **tx)
         .await?;
@@ -533,12 +570,6 @@ impl AnimalTransferService {
             )));
         }
 
-        let to_iacuc = before
-            .to_iacuc_no
-            .as_ref()
-            .ok_or_else(|| AppError::BadRequest("未指定目標 IACUC No.".to_string()))?
-            .clone();
-
         let mut tx = pool.begin().await?;
 
         // 鎖動物列並重驗狀態：發起時要求 `completed`，且 issue #180 起整個簽核期間狀態不變，
@@ -561,15 +592,19 @@ impl AnimalTransferService {
         }
 
         if before.transfer_type.as_str() == "external" {
-            Self::apply_external_completion_tx(&mut tx, before.animal_id, &to_iacuc).await?;
+            Self::apply_external_completion_tx(&mut tx, before.animal_id).await?;
         } else {
+            let to_iacuc = before
+                .to_iacuc_no
+                .as_deref()
+                .ok_or_else(|| AppError::BadRequest("未指定目標 IACUC No.".to_string()))?;
             super::AnimalService::ensure_quarantine_done(
                 &mut tx,
                 &[before.animal_id],
                 crate::time::today_taiwan_naive(),
             )
             .await?;
-            Self::apply_internal_completion_tx(&mut tx, before.animal_id, &to_iacuc).await?;
+            Self::apply_internal_completion_tx(&mut tx, before.animal_id, to_iacuc).await?;
         }
 
         // 更新轉讓狀態為完成（#179：WHERE 帶 status 防並發；0 row → Conflict → 整 tx 回滾，
@@ -585,7 +620,7 @@ impl AnimalTransferService {
         let display = format!(
             "轉讓完成：{} → {}",
             updated.from_iacuc_no,
-            updated.to_iacuc_no.as_deref().unwrap_or("未知")
+            transfer_destination(&updated)
         );
         AuditService::log_activity_tx(
             &mut tx,

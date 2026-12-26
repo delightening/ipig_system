@@ -202,6 +202,8 @@ fn sacrifice_request(row: &LegacySacRow) -> CreateSacrificeRequest {
         sampling_other: row.sampling_other.clone(),
         blood_volume_ml: row.blood_ml,
         confirmed_sacrifice: true,
+        // 歷史補登不代簽；由當時負責人自行在畫面補簽
+        signature: None,
     }
 }
 

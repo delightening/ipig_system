@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { AnimalSacrifice } from '@/lib/api'
@@ -43,6 +44,7 @@ interface Props {
 
 export function SacrificeFormDialog({ open, onOpenChange, animalId, earTag, sacrifice }: Props) {
   const { t } = useTranslation()
+  const formRef = useRef<HTMLFormElement>(null)
   const sf = useSacrificeForm({ open, animalId, sacrifice, onOpenChange })
 
   return (
@@ -53,7 +55,7 @@ export function SacrificeFormDialog({ open, onOpenChange, animalId, earTag, sacr
           <DialogDescription>{t('animalActions.common.earTagLabel', { earTag })}</DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={sf.handleSubmit} className="space-y-6">
+        <form ref={formRef} onSubmit={sf.handleSubmit} className="space-y-6">
           <div className="space-y-2">
             <Label htmlFor="sacrifice_date">{t('animalActions.sacrifice.form.sacrificeDateRequired')}</Label>
             <Input id="sacrifice_date" type="date" value={sf.formData.sacrifice_date}
@@ -149,16 +151,12 @@ export function SacrificeFormDialog({ open, onOpenChange, animalId, earTag, sacr
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <p className="text-sm text-muted-foreground">{sf.t('signature.signRequired')}</p>
-                  {sf.canSign ? (
-                    <PasswordSignatureForm
-                      onSign={(payload) => sf.signMutation.mutate(payload)}
-                      isPending={sf.signMutation.isPending} />
-                  ) : (
-                    <p className="text-sm text-status-warning-text">
-                      {t('animalActions.sacrifice.form.saveBeforeSign')}
-                    </p>
-                  )}
+                  <p className="text-sm text-muted-foreground">{t('animalActions.sacrifice.form.signToConfirm')}</p>
+                  <PasswordSignatureForm
+                    onSign={(payload) => {
+                      if (formRef.current?.reportValidity()) sf.handleSign(payload)
+                    }}
+                    isPending={sf.mutation.isPending || sf.signMutation.isPending} />
                 </div>
               )}
             </div>
@@ -174,11 +172,13 @@ export function SacrificeFormDialog({ open, onOpenChange, animalId, earTag, sacr
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
-            <Button type="submit" disabled={sf.mutation.isPending}
-              className="bg-status-success-solid hover:bg-status-success-solid/90">
-              {sf.mutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              {t('common.save')}
-            </Button>
+            {!sf.formData.confirmed_sacrifice && (
+              <Button type="submit" disabled={sf.mutation.isPending}
+                className="bg-status-success-solid hover:bg-status-success-solid/90">
+                {sf.mutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                {t('common.save')}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>
