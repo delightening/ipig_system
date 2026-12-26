@@ -30,12 +30,15 @@
 #   3. git pull origin main（-SkipPull 時跳過）
 #   4. build（本機）或 pull（GHCR）；本機 build 前自動以當前 HEAD 設定
 #      GIT_SHA（短 12 碼）與 BUILD_TIME（UTC），不必手動 export
-#   5. docker compose up -d <services>
-#   6. 健康檢查（服務清單含 api 時才做）
+#   5. 更新前備份：在 db-backup 容器內跑 pg_backup.sh（資料庫、附件、已設定的異地上傳）
+#   6. docker compose up -d <services>
+#   7. 健康檢查（服務清單含 api 時才做）
 #
 # 安全：
 #   - 不動 DB / Postgres container（migration 由 backend 啟動自動跑）
 #   - 失敗時不自動 rollback（保留錯誤狀態供 debug）
+#   - 更新前先備份，備份失敗就停止，執行中的容器維持原版。db-backup 沒在執行時，
+#     在 git pull 之前就停止。只部署 db-backup 時不備份，否則備份容器壞掉就無法靠本腳本修好。
 #   - 工作目錄不 clean 會拒絕跑（避免覆寫本地修改）
 #   - 所有結束路徑皆顯式 exit（成功 0 / 失敗 1），呼叫端才能靠 $LASTEXITCODE 判定
 #     （2026-08 code review Low-1：舊版成功路徑是 fall-through，會被殘留的 exit code 污染）
@@ -153,6 +156,8 @@ Write-Host ""
 
 $totalSteps = 3
 if (-not $SkipPull) { $totalSteps++ }
+$needsBackup = @($Services | Where-Object { $_ -ne 'db-backup' }).Count -gt 0
+if ($needsBackup) { $totalSteps++ }
 if ($Services -contains 'api') { $totalSteps++ }
 $step = 0
 
@@ -185,6 +190,21 @@ if ($dirty) {
     Abort "工作目錄有未 commit 變更，停下避免覆寫。" "請先 commit / stash 後再 deploy。"
 }
 Write-Host "[OK] branch=$currentBranch，工作目錄 clean" -ForegroundColor Green
+
+# 先確認備份容器在執行，免得 pull 與 build 跑完才發現不能備份
+if ($needsBackup) {
+    if ($DryRun) {
+        Write-Host "  DRYRUN> 確認 db-backup 容器執行中" -ForegroundColor Magenta
+    } else {
+        $running = docker compose @composeArgs ps --status running --services
+        if ($LASTEXITCODE -ne 0) { Abort "docker compose ps 失敗（exit $LASTEXITCODE）" }
+        if (@($running | ForEach-Object { "$_".Trim() }) -notcontains 'db-backup') {
+            Abort "db-backup 容器沒有在執行，無法在更新前備份，已停止部署。" `
+                  "查看原因：docker compose logs --tail=50 db-backup；修好後重跑，或先執行 -Services db-backup"
+        }
+        Write-Host "[OK] db-backup 執行中" -ForegroundColor Green
+    }
+}
 Write-Host ""
 
 # ---------------------------------------------------------------
@@ -286,7 +306,29 @@ if (-not $DryRun) { Write-Host "[OK] 映像就緒" -ForegroundColor Green }
 Write-Host ""
 
 # ---------------------------------------------------------------
-# 4. 套用新映像（保留 DB / monitoring 容器）
+# 4. 更新前備份（放在 build 之後，讓備份盡量貼近更新時間）
+# ---------------------------------------------------------------
+if ($needsBackup) {
+    $step++
+    Write-Host "[$step/$totalSteps] 更新前備份 ..." -ForegroundColor Cyan
+    # -T：排程執行時沒有 tty
+    $cmd = @('docker', 'compose') + $composeArgs + @('exec', '-T', 'db-backup', '/usr/local/bin/pg_backup.sh')
+    if ($DryRun) {
+        Write-Host "  DRYRUN> $($cmd -join ' ')" -ForegroundColor Magenta
+    } else {
+        Write-Host "  > $($cmd -join ' ')" -ForegroundColor DarkGray
+        docker compose @composeArgs exec -T db-backup /usr/local/bin/pg_backup.sh
+        if ($LASTEXITCODE -ne 0) {
+            Abort "更新前備份失敗（exit $LASTEXITCODE），已停止部署，執行中的容器沒有變動。" `
+                  "看上方的錯誤訊息，修好後重跑本腳本"
+        }
+        Write-Host "[OK] 備份完成" -ForegroundColor Green
+    }
+    Write-Host ""
+}
+
+# ---------------------------------------------------------------
+# 5. 套用新映像（保留 DB / monitoring 容器）
 # ---------------------------------------------------------------
 $step++
 Write-Host "[$step/$totalSteps] docker compose up -d ..." -ForegroundColor Cyan
@@ -304,7 +346,7 @@ if ($DryRun) {
 Write-Host ""
 
 # ---------------------------------------------------------------
-# 5. Health check（只在部署了 api 時才有意義）
+# 6. Health check（只在部署了 api 時才有意義）
 # ---------------------------------------------------------------
 if ($Services -contains 'api') {
     $step++

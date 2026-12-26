@@ -106,7 +106,7 @@ try {
     if ($deployExit -eq 0) {
         Write-Log "Deploy 成功。" "INFO"
     } else {
-        Write-Log "Deploy 失敗（exit $deployExit）。下一輪 watcher 不會重試（git 已 fast-forward），需手動處理：docker compose logs api" "ERROR"
+        Write-Log "Deploy 失敗（exit $deployExit）。下一輪 watcher 不會重試（git 已 fast-forward），請看上方 [ABORT] 訊息，修好後手動執行 scripts\deploy-prod.ps1" "ERROR"
     }
 }
 catch {
