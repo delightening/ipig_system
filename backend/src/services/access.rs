@@ -665,6 +665,32 @@ impl Scoped<AnimalWrite> {
         })
     }
 
+    /// 由**轉讓 ID** 建立寫入證明，只供「PI 同意」使用：簽署者須為轉出或轉入計畫的 PI。
+    ///
+    /// 動物在轉讓完成前仍屬轉出計畫，`authorize` 會把轉入計畫 PI 擋成 403，使其能簽章
+    /// 卻不能同意。這裡改以簽署權責本身授權，與簽章端點同一判準；不放寬其他寫入路徑。
+    pub async fn from_transfer_signing(
+        pool: &PgPool,
+        current_user: &CurrentUser,
+        transfer_id: Uuid,
+    ) -> Result<Self> {
+        crate::services::SignatureService::check_transfer_signing_authority(
+            pool,
+            transfer_id,
+            current_user,
+        )
+        .await?;
+        let animal_id: Uuid =
+            sqlx::query_scalar("SELECT animal_id FROM animal_transfers WHERE id = $1")
+                .bind(transfer_id)
+                .fetch_one(pool)
+                .await?;
+        Ok(Self {
+            id: animal_id,
+            _marker: PhantomData,
+        })
+    }
+
     /// 由**觀察紀錄 ID** 建立寫入證明（R94-4）。理由同
     /// `Scoped::<AnimalRead>::from_observation`，但走較嚴格的 `require_animal_access`
     /// （限動物所屬計畫成員 + view_all 角色）。

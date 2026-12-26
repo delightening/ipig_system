@@ -16,7 +16,8 @@ use crate::{
     services::{
         audit::{ActivityLogEntry, AuditEntity},
         signature::DelegationRef,
-        AuditService, NotificationService, OutboxService, SignatureService, SignatureType,
+        AnimalService, AuditService, NotificationService, OutboxService, SignatureService,
+        SignatureType,
     },
 };
 
@@ -1217,6 +1218,7 @@ impl EuthanasiaService {
         .bind(before.animal_id)
         .execute(&mut *tx)
         .await?;
+        AnimalService::refresh_pen_count_after_death_tx(&mut tx, before.animal_id).await?;
 
         // 自動建立空犧牲紀錄供執行者填寫
         sqlx::query(

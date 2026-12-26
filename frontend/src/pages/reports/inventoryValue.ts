@@ -7,8 +7,8 @@ export interface WarehouseValue {
   itemCount: number
 }
 
-/** 有庫存但沒有進價：價值會算成 0，讓合計偏低。 */
-export function isMissingCost(row: CostSummaryReport): boolean {
+/** 沒有進貨單價、無法估價（畫面標示「未估價」）；價值會算成 0，讓合計偏低。 */
+export function isMissingCost(row: { avg_cost?: string | null }): boolean {
   return !(parseFloat(row.avg_cost ?? '') > 0)
 }
 

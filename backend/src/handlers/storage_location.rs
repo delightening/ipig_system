@@ -8,9 +8,8 @@ use validator::Validate;
 use crate::{
     middleware::CurrentUser,
     models::{
-        CreateStorageLocationInventoryItemRequest, CreateStorageLocationRequest, StorageLocation,
-        StorageLocationInventoryItem, StorageLocationQuery, StorageLocationWithWarehouse,
-        UpdateStorageLayoutRequest, UpdateStorageLocationInventoryItemRequest,
+        CreateStorageLocationRequest, StorageLocation, StorageLocationInventoryItem,
+        StorageLocationQuery, StorageLocationWithWarehouse, UpdateStorageLayoutRequest,
         UpdateStorageLocationRequest,
     },
     require_permission,
@@ -214,65 +213,4 @@ pub async fn get_storage_location_inventory(
 
     let items = StorageLocationService::get_inventory(&state.db, id).await?;
     Ok(Json(items))
-}
-
-/// 更新儲位庫存項目數量
-#[utoipa::path(
-    put,
-    path = "/api/v1/storage-locations/inventory/{item_id}",
-    params(("item_id" = Uuid, Path, description = "庫存項目 ID")),
-    request_body = UpdateStorageLocationInventoryItemRequest,
-    responses(
-        (status = 200, description = "更新成功", body = StorageLocationInventoryItem),
-        (status = 401, description = "未認證"),
-        (status = 404, description = "找不到項目"),
-    ),
-    tag = "儲位管理",
-    security(("bearer" = []))
-)]
-pub async fn update_storage_location_inventory_item(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(item_id): Path<Uuid>,
-    Json(req): Json<UpdateStorageLocationInventoryItemRequest>,
-) -> Result<Json<StorageLocationInventoryItem>> {
-    // 特定權限：僅管理員可直接修改庫存
-    require_permission!(current_user, "erp.storage.inventory.edit");
-    // Note: validation for rust_decimal::Decimal is done in the service layer
-
-    let actor = crate::middleware::ActorContext::User(current_user.clone());
-    let item =
-        StorageLocationService::update_inventory_item(&state.db, &actor, item_id, &req).await?;
-    Ok(Json(item))
-}
-
-/// 新增儲位庫存項目
-#[utoipa::path(
-    post,
-    path = "/api/v1/storage-locations/{storage_location_id}/inventory",
-    params(("storage_location_id" = Uuid, Path, description = "儲位 ID")),
-    request_body = CreateStorageLocationInventoryItemRequest,
-    responses(
-        (status = 200, description = "建立成功", body = StorageLocationInventoryItem),
-        (status = 400, description = "驗證失敗"),
-        (status = 401, description = "未認證"),
-        (status = 404, description = "找不到儲位"),
-    ),
-    tag = "儲位管理",
-    security(("bearer" = []))
-)]
-pub async fn create_storage_location_inventory_item(
-    State(state): State<AppState>,
-    Extension(current_user): Extension<CurrentUser>,
-    Path(storage_location_id): Path<Uuid>,
-    Json(req): Json<CreateStorageLocationInventoryItemRequest>,
-) -> Result<Json<StorageLocationInventoryItem>> {
-    require_permission!(current_user, "erp.storage.inventory.edit");
-    req.validate()?;
-
-    let actor = crate::middleware::ActorContext::User(current_user.clone());
-    let item =
-        StorageLocationService::create_inventory_item(&state.db, &actor, storage_location_id, &req)
-            .await?;
-    Ok(Json(item))
 }

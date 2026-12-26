@@ -70,8 +70,11 @@ impl AlertThresholdService {
         Self::get(pool, "alert_escalation_dedup_mins", 30).await
     }
 
-    /// R22-6: IDOR 探測自動封鎖開關（預設啟用）。設為 0 可關閉自動封鎖。
+    /// R22-6: IDOR 探測自動封鎖開關（預設**關閉**，只通知管理員、由人判斷）。設為 1 可開啟。
+    ///
+    /// 使用者 2026-12-26 裁定：一般同仁打開幾個沒有權限的頁面就會累積到門檻，
+    /// 自動停用帳號並封鎖來源 IP 會連帶擋掉整個辦公室。
     pub async fn idor_auto_block_enabled(pool: &PgPool) -> bool {
-        Self::get(pool, "idor_auto_block_enabled", 1).await != 0
+        Self::get(pool, "idor_auto_block_enabled", 0).await != 0
     }
 }
