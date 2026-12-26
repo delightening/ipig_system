@@ -980,9 +980,16 @@ pub struct ElectronicSignature {
 
 /// 可申請修正的欄位
 ///
-/// 資料庫有同一份清單的 CHECK（`chk_field_name`，migration 025 起含 `entry_date`），
+/// 資料庫有同一份清單的 CHECK（`chk_field_name`，migration 040 起含 `exit_status`），
 /// 新增欄位時兩邊要一起改。
-pub const CORRECTABLE_FIELDS: &[&str] = &["ear_tag", "birth_date", "gender", "breed", "entry_date"];
+pub const CORRECTABLE_FIELDS: &[&str] = &[
+    "ear_tag",
+    "birth_date",
+    "gender",
+    "breed",
+    "entry_date",
+    "exit_status",
+];
 
 /// 建立動物欄位修正申請
 #[derive(Debug, Deserialize, Validate, ToSchema)]
@@ -991,6 +998,18 @@ pub struct CreateAnimalFieldCorrectionRequest {
     pub new_value: String,
     #[validate(length(min = 1, message = "修正原因為必填"))]
     pub reason: String,
+    /// 僅 `field_name = exit_status`（更正誤登離場）使用，此時必填
+    pub exit_status: Option<ExitStatusCorrection>,
+}
+
+/// 更正誤登離場的附帶資料；更正後的狀態放在 `new_value`
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ExitStatusCorrection {
+    /// 動物目前實際所在的欄位代碼
+    pub pen_location: String,
+    /// 內容把動物記為已離場、需要加註的觀察紀錄
+    #[serde(default)]
+    pub observation_ids: Vec<Uuid>,
 }
 
 /// 審核動物欄位修正申請
@@ -1016,4 +1035,6 @@ pub struct AnimalFieldCorrectionRequestListItem {
     pub reviewed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub animal_ear_tag: Option<String>,
+    /// `exit_status` 申請的目標欄位、要註記的觀察紀錄與要作廢的犧牲日期
+    pub details: Option<serde_json::Value>,
 }

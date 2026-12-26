@@ -19,7 +19,7 @@ impl SignatureService {
                 ',animal_id:', animal_id::text,
                 ',date:', COALESCE(sacrifice_date::text, ''),
                 ',confirmed:', confirmed_sacrifice::text
-            ) FROM animal_sacrifices WHERE id = $1"#,
+            ) FROM animal_sacrifices WHERE id = $1 AND voided_at IS NULL"#,
         )
         .bind(id)
         .fetch_optional(executor)

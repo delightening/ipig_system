@@ -5927,6 +5927,26 @@
       "vetRecommendationHint": "請至詳情頁查看獸醫師建議",
       "saveChanges": "儲存變更"
     },
+    "exitCorrection": {
+      "title": "更正誤登離場",
+      "description": "耳號 {{earTag}} 已登記為犧牲。如果是登記錯誤、動物仍在場內，請填寫目前狀況並送出申請。由另一人核准後才會改回在場，原本的犧牲紀錄會標為作廢並保留。",
+      "status": "更正後的狀態",
+      "pen": "目前所在欄位 *",
+      "penHint": "如：G02",
+      "reasonHint": "請說明如何確認動物仍在場內（例如：現場核對耳號的日期與人員）",
+      "observations": "要加註的觀察紀錄",
+      "observationsHint": "勾選把這隻動物記為已離場的紀錄。原內容不會改動，只在備註加上更正說明。",
+      "noObservations": "這隻動物沒有觀察紀錄",
+      "submitted": "申請已送出，等待另一人核准"
+    },
+    "voidedSacrifice": {
+      "title": "已作廢的犧牲紀錄",
+      "description": "經核准更正為誤登，僅供追溯",
+      "method": "犧牲方式",
+      "voidedAt": "作廢日期",
+      "voidedBy": "核准人",
+      "reason": "作廢原因"
+    },
     "correction": {
       "earTagHint": "如：001",
       "genderHint": "選擇性別",
@@ -9106,7 +9126,13 @@
         "requester": "申請人",
         "requestedAt": "申請時間"
       },
+      "exit": {
+        "pen": "欄位：{{pen}}",
+        "sacrifice": "作廢犧牲紀錄：{{date}}",
+        "observation": "加註觀察紀錄：{{date}} {{content}}"
+      },
       "field": {
+        "exitStatus": "離場狀態（更正誤登）",
         "earTag": "耳號",
         "birthDate": "出生日期",
         "entryDate": "進場日期",
@@ -9127,6 +9153,7 @@
       "approve": "批准",
       "reject": "拒絕",
       "confirm": {
+        "exitDescription": "批准後，動物 {{earTag}} 會改回在場，犧牲紀錄標為作廢，所選觀察紀錄加上更正說明，原內容都會保留。確認批准？",
         "title": "確認批准修正",
         "description": "批准後將直接套用此修正至動物 {{earTag}} 的識別欄位（耳號／出生日期／進場日期／性別／品種），此動作不可逆。確認批准？",
         "label": "確認批准"
@@ -9688,6 +9715,7 @@
         "vaccinationUpdate": "更新疫苗",
         "vaccinationDelete": "刪除疫苗",
         "sacrificeUpsert": "犧牲/安樂死",
+        "sacrificeVoid": "犧牲紀錄作廢",
         "pathologyUpsert": "病理報告",
         "vetRecommendationAdd": "獸醫建議",
         "medicalExport": "匯出醫療資料",

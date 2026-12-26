@@ -197,6 +197,10 @@ pub fn routes() -> Router<AppState> {
             "/animals/{id}/sacrifice",
             get(handlers::get_animal_sacrifice).post(handlers::upsert_animal_sacrifice),
         )
+        .route(
+            "/animals/{id}/sacrifice/voided",
+            get(handlers::list_voided_sacrifices),
+        )
         // Animal Records - Sudden Death
         .route(
             "/animals/{id}/sudden-death",

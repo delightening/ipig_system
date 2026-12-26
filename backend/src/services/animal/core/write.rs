@@ -335,6 +335,17 @@ impl AnimalService {
         Self::refresh_pen_count(conn, pen_id).await
     }
 
+    /// 重算多個欄位的在欄頭數（同 tx）。呼叫前須先 `lock_pens_for_assignment`。
+    pub(in crate::services::animal) async fn refresh_pen_counts_tx(
+        conn: &mut sqlx::PgConnection,
+        pen_ids: &[Uuid],
+    ) -> Result<()> {
+        for pen_id in pen_ids {
+            Self::refresh_pen_count(&mut *conn, Some(*pen_id)).await?;
+        }
+        Ok(())
+    }
+
     /// 建立初始體重紀錄。
     ///
     /// 刻意排在動物交易 commit 之後、且失敗只記 warning：體重紀錄是附屬資料，

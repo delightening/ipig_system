@@ -73,6 +73,7 @@ const EVENT_TYPE_CONFIG: Record<string, { labelKey: string; color: string }> = {
   VACCINATION_UPDATE: { labelKey: 'adminUsers.audit.eventType.vaccinationUpdate', color: 'bg-status-info-text' },
   VACCINATION_DELETE: { labelKey: 'adminUsers.audit.eventType.vaccinationDelete', color: 'bg-status-error-text' },
   SACRIFICE_UPSERT: { labelKey: 'adminUsers.audit.eventType.sacrificeUpsert', color: 'bg-audit-sacrifice' },
+  SACRIFICE_VOID: { labelKey: 'adminUsers.audit.eventType.sacrificeVoid', color: 'bg-status-warning-text' },
   PATHOLOGY_UPSERT: { labelKey: 'adminUsers.audit.eventType.pathologyUpsert', color: 'bg-status-purple-text' },
   VET_RECOMMENDATION_ADD: { labelKey: 'adminUsers.audit.eventType.vetRecommendationAdd', color: 'bg-audit-medical' },
   MEDICAL_EXPORT: { labelKey: 'adminUsers.audit.eventType.medicalExport', color: 'bg-audit-medical' },

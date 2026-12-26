@@ -1229,7 +1229,7 @@ impl EuthanasiaService {
                 confirmed_sacrifice, created_by, created_at, updated_at
             )
             VALUES ($1, $3, NULL, false, false, false, $2, NOW(), NOW())
-            ON CONFLICT (animal_id) DO NOTHING
+            ON CONFLICT (animal_id) WHERE voided_at IS NULL DO NOTHING
             "#,
         )
         .bind(before.animal_id)

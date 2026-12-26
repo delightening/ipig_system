@@ -12,6 +12,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Label } from '@/components/ui/label'
 import { Plus, Edit2, Heart } from 'lucide-react'
 import { SacrificeFormDialog } from './SacrificeFormDialog'
+import { VoidedSacrifices } from './VoidedSacrifices'
 import { ByproductSamplesPanel } from './ByproductSamplesPanel'
 
 interface SacrificeTabProps {
@@ -109,6 +110,8 @@ export function SacrificeTab({ animalId, earTag, sacrifice }: SacrificeTabProps)
           )}
         </CardContent>
       </Card>
+
+      <VoidedSacrifices animalId={animalId} />
 
       {/* R53-5 廢棄物再利用紀錄（byproduct samples）— 僅 view 權限可見 */}
       <ByproductSamplesPanel

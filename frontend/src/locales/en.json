@@ -5927,6 +5927,26 @@
       "vetRecommendationHint": "See the detail page for veterinarian recommendations",
       "saveChanges": "Save Changes"
     },
+    "exitCorrection": {
+      "title": "Correct Mistaken Exit",
+      "description": "Ear tag {{earTag}} is recorded as sacrificed. If that was entered by mistake and the animal is still on site, enter its current details and submit a request. The change takes effect only after another person approves it, and the original sacrifice record is kept and marked as voided.",
+      "status": "Corrected Status",
+      "pen": "Current Pen *",
+      "penHint": "e.g. G02",
+      "reasonHint": "Explain how you confirmed the animal is still on site (e.g. who checked the ear tag, and when)",
+      "observations": "Observations to Annotate",
+      "observationsHint": "Select the records that say this animal has left. Their content is not changed; a correction note is added to the remarks.",
+      "noObservations": "This animal has no observation records",
+      "submitted": "Request submitted and waiting for another person to approve"
+    },
+    "voidedSacrifice": {
+      "title": "Voided Sacrifice Records",
+      "description": "Approved as entered by mistake; kept for traceability only",
+      "method": "Method",
+      "voidedAt": "Voided On",
+      "voidedBy": "Approved By",
+      "reason": "Reason"
+    },
     "correction": {
       "earTagHint": "e.g. 001",
       "genderHint": "Select gender",
@@ -9106,7 +9126,13 @@
         "requester": "Requested By",
         "requestedAt": "Requested At"
       },
+      "exit": {
+        "pen": "Pen: {{pen}}",
+        "sacrifice": "Voids sacrifice record: {{date}}",
+        "observation": "Annotates observation: {{date}} {{content}}"
+      },
       "field": {
+        "exitStatus": "Exit Status (Mistaken Entry)",
         "earTag": "Ear Tag No.",
         "birthDate": "Birth Date",
         "entryDate": "Entry Date",
@@ -9127,6 +9153,7 @@
       "approve": "Approve",
       "reject": "Reject",
       "confirm": {
+        "exitDescription": "Approving returns animal {{earTag}} to on-site status, voids the sacrifice record and adds a correction note to the selected observations. All original content is kept. Approve?",
         "title": "Confirm Correction Approval",
         "description": "Approving will apply this correction directly to the identification fields (ear tag no. / birth date / entry date / gender / breed) of animal {{earTag}}. This action cannot be undone. Confirm approval?",
         "label": "Confirm Approval"
@@ -9688,6 +9715,7 @@
         "vaccinationUpdate": "Update Vaccination",
         "vaccinationDelete": "Delete Vaccination",
         "sacrificeUpsert": "Sacrifice / Euthanasia",
+        "sacrificeVoid": "Void Sacrifice Record",
         "pathologyUpsert": "Pathology Report",
         "vetRecommendationAdd": "Veterinary Recommendation",
         "medicalExport": "Export Medical Data",

@@ -229,7 +229,7 @@ async fn finalize_import_batch(
         crate::models::ImportStatus::Completed,
         success_count,
         error_count,
-        error_details.as_ref().map(|v| v.to_string()).as_deref(),
+        error_details.as_ref(),
     )
     .await?;
 

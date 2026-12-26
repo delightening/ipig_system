@@ -33,7 +33,8 @@ impl SacrificeBackfillRepository {
         let rows = sqlx::query_as::<_, AnimalCandidate>(
             r#"
             SELECT a.id, a.status::text AS status, a.iacuc_no, a.pen_id, a.version,
-                   EXISTS (SELECT 1 FROM animal_sacrifices s WHERE s.animal_id = a.id)
+                   EXISTS (SELECT 1 FROM animal_sacrifices s
+                           WHERE s.animal_id = a.id AND s.voided_at IS NULL)
                        AS has_sacrifice
             FROM animals a
             WHERE a.deleted_at IS NULL
