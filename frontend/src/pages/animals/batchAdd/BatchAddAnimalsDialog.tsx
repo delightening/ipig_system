@@ -142,7 +142,9 @@ export function BatchAddAnimalsDialog({ open, onOpenChange, sourcesData }: Props
     setTagText('')
     setTagNote(null)
     setPenAutoSwitched(false)
-  }, [open])
+    // 欄位剩餘空位要看最新頭數；欄位資料平時快取 10 分鐘
+    queryClient.invalidateQueries({ queryKey: ['facility-pens'] })
+  }, [open, queryClient])
 
   // ── 欄位與品種選項 ────────────────────────────────────────────────────
   const pens = useMemo(

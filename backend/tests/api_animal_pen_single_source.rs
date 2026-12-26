@@ -107,6 +107,8 @@ async fn update_with_only_pen_location_moves_pen_id_and_counts() {
     assert_eq!(after["pen_location"], to_code.as_str());
     assert_eq!(pen_row(&app, from_pen).await, 0, "原欄位頭數應扣掉");
     assert_eq!(pen_row(&app, to_pen).await, 1, "新欄位頭數應加上");
+    assert_eq!(common::displayed_pen_count(&app, from_pen).await, 0);
+    assert_eq!(common::displayed_pen_count(&app, to_pen).await, 1);
 }
 
 #[tokio::test]

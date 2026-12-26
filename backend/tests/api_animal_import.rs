@@ -28,6 +28,11 @@ async fn import_reports_result_and_records_batch() {
          {},white,female,2026-08-01,2026-12-03,,A01\n",
         free[0], free[1]
     );
+    let pen: Uuid = sqlx::query_scalar("SELECT id FROM pens WHERE code = 'A01' AND is_active")
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("pen A01");
+    let shown_before = common::displayed_pen_count(&app, pen).await;
     let part = reqwest::multipart::Part::bytes(csv.into_bytes())
         .file_name("animals.csv")
         .mime_str("text/csv")
@@ -45,6 +50,11 @@ async fn import_reports_result_and_records_batch() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["success_count"], 1, "{body}");
     assert_eq!(body["error_count"], 1, "{body}");
+    assert_eq!(
+        common::displayed_pen_count(&app, pen).await,
+        shown_before + 1,
+        "匯入的動物應立即計入顯示的頭數"
+    );
 
     let batch_id = Uuid::parse_str(body["batch_id"].as_str().expect("batch id")).expect("uuid");
     let (batch_status, finished, errors): (String, bool, Value) = sqlx::query_as(
