@@ -477,3 +477,35 @@ async fn ear_tag_guard_still_counts_transferred_animals_as_live() {
         }
     }
 }
+
+/// 顯示的頭數直接數在場動物：死亡、刪除後立即正確，與資料表另存的數字無關。
+#[tokio::test]
+#[serial]
+async fn displayed_count_follows_animals_that_left() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let (site, dying) = site_with_two(&app).await;
+    let deleted = seed_animal(&app, &site, AnimalStatus::Completed, "LV").await;
+    assert_eq!(common::displayed_pen_count(&app, site.pen).await, 3);
+
+    post_ok(
+        &app,
+        &token,
+        &format!("/api/v1/animals/{dying}/sacrifice"),
+        &json!({
+            "sacrifice_date": "2026-06-15", "confirmed_sacrifice": true,
+            "signature": { "password": admin_password() }
+        }),
+    )
+    .await;
+    assert_eq!(common::displayed_pen_count(&app, site.pen).await, 2);
+
+    post_ok(
+        &app,
+        &token,
+        &format!("/api/v1/animals/{deleted}/delete"),
+        &json!({ "reason": "離場測試" }),
+    )
+    .await;
+    assert_eq!(common::displayed_pen_count(&app, site.pen).await, 1);
+}

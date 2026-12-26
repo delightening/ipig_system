@@ -278,6 +278,8 @@ pub struct PenDetails {
     pub code: String,
     pub name: Option<String>,
     pub capacity: i32,
+    /// 目前在場頭數；由後端即時計算，不讀資料表另存的值
+    #[sqlx(skip)]
     pub current_count: i32,
     pub status: String,
     pub row_index: Option<i32>,

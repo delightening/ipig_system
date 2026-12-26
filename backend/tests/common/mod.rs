@@ -588,3 +588,45 @@ pub async fn ensure_approved_protocol(app: &TestApp, iacuc_no: &str) {
     .await
     .expect("seed approved protocol");
 }
+
+/// 畫面顯示的欄位頭數（欄位清單與單筆端點的來源）。兩者必須一致。
+///
+/// 讀取時先把資料表另存的 `current_count` 寫成錯的（讀完還原），證明顯示值不依賴它。
+pub async fn displayed_pen_count(app: &TestApp, pen: uuid::Uuid) -> i32 {
+    let stored: i32 = sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
+        .bind(pen)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("stored current_count");
+    set_stored_pen_count(app, pen, 77).await;
+    let query = erp_backend::models::PenQuery {
+        zone_id: None,
+        building_id: None,
+        facility_id: None,
+        status: None,
+        is_active: None,
+    };
+    let listed = erp_backend::services::FacilityService::list_pens(&app.db_pool, &query)
+        .await
+        .expect("list_pens")
+        .into_iter()
+        .find(|p| p.id == pen)
+        .expect("pen listed")
+        .current_count;
+    let single = erp_backend::services::FacilityService::get_pen(&app.db_pool, pen)
+        .await
+        .expect("get_pen")
+        .current_count;
+    set_stored_pen_count(app, pen, stored).await;
+    assert_eq!(listed, single, "清單與單筆端點的頭數應一致");
+    listed
+}
+
+async fn set_stored_pen_count(app: &TestApp, pen: uuid::Uuid, count: i32) {
+    sqlx::query("UPDATE pens SET current_count = $2 WHERE id = $1")
+        .bind(pen)
+        .bind(count)
+        .execute(&app.db_pool)
+        .await
+        .expect("set stored current_count");
+}

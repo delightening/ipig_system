@@ -65,6 +65,7 @@ export function PenTab({ canManage }: { canManage: boolean }) {
   const { data: pens = [], isLoading, isError } = useQuery({
     queryKey: ['pens'],
     queryFn: async () => (await facilityApi.listPens()).data,
+    staleTime: 0, // 頭數隨動物異動改變，每次進入都重新讀取
   })
 
   const { sortedData: sortedPens, sort, toggleSort } = useTableSort(pens)
