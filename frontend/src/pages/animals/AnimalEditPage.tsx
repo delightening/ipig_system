@@ -169,6 +169,12 @@ export function AnimalEditPage() {
                     </SelectContent>
                   </Select>
                 )}
+                {animal.status === 'unassigned' && watchedIacucNo && (
+                  <Button type="button" variant="link" size="sm" className="h-auto p-0"
+                    onClick={() => setValue('iacuc_no', '', { shouldValidate: true, shouldDirty: true })}>
+                    {t('animalPages.editPage.clearIacuc')}
+                  </Button>
+                )}
                 {errors.iacuc_no && <p className="text-sm text-destructive">{errors.iacuc_no.message}</p>}
               </div>
 

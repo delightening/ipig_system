@@ -84,6 +84,7 @@ pub struct UpdateAnimalRequest {
     pub pen_location: Option<String>,
     pub pen_id: Option<Uuid>,
     pub species_id: Option<Uuid>,
+    /// 沒帶＝不變；空字串＝清除（只限維持未分配的動物）
     pub iacuc_no: Option<String>,
     pub experiment_date: Option<NaiveDate>,
     pub remark: Option<String>,

@@ -64,7 +64,8 @@ export function useAnimalEdit(animalId: string) {
             return api.put(`/animals/${animalId}`, {
                 status: data.status || undefined,
                 pen_location: data.pen_location || undefined,
-                iacuc_no: data.iacuc_no || undefined,
+                // 空字串＝清除計畫，只在使用者真的把原有計畫清掉時送出
+                iacuc_no: data.iacuc_no || (animal?.status === 'unassigned' && animal.iacuc_no ? '' : undefined),
                 experiment_date: data.experiment_date || undefined,
                 remark: data.remark || undefined,
                 // R30-B: optimistic lock — 從 query 結果取當前 version 防 lost update

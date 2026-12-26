@@ -5350,6 +5350,7 @@
       "title": "耳號重複警告"
     },
     "editPage": {
+      "clearIacuc": "清除計畫編號",
       "backToDetail": "回到動物詳情",
       "basicInfo": "基本資料",
       "basicInfoDescription": "編輯動物的基本資訊",
