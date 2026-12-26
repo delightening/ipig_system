@@ -169,6 +169,18 @@ pub struct SignatureInfoDto {
 
 pub struct SignatureService;
 
+/// 簽章密碼錯誤回 400，不回 401：前端把 401 當成登入失效，會先重送同一組密碼
+/// （失敗次數多算一次）再把人登出，填到一半的內容全部消失。作法同 `change_own_password`。
+/// 其餘錯誤（例如失敗太多次的暫時鎖定）原樣傳出，讓使用者看得到原因。
+fn signature_password_error(e: AppError) -> AppError {
+    match e {
+        AppError::Unauthorized => {
+            AppError::Validation("登入密碼錯誤，沒有完成簽章，請重新輸入".into())
+        }
+        other => other,
+    }
+}
+
 impl SignatureService {
     /// 計算內容雜湊 (SHA-256)
     pub fn compute_hash(content: &str) -> String {
@@ -550,7 +562,7 @@ impl SignatureService {
     ///   record 將形成無止境鏈）。
     ///
     /// 流程：
-    ///   1. `verify_password_by_id`（read-only，與 tx 隔離無關）— 失敗回 `Unauthorized`，
+    ///   1. `verify_password_by_id`（read-only，與 tx 隔離無關）— 密碼錯誤回 `Validation`，
     ///      不寫 audit、不改 signature
     ///   2. tx.begin → SELECT before snapshot（FOR UPDATE）
     ///   3. UPDATE is_valid = false + invalidated_*
@@ -570,10 +582,10 @@ impl SignatureService {
         let user = actor.require_user()?;
         let invalidated_by = user.id;
 
-        // 步驟 1：密碼驗證（read-only，先於 tx，失敗 → Unauthorized 不寫 audit）
+        // 步驟 1：密碼驗證（read-only，先於 tx，失敗 → 400 不寫 audit）
         AuthService::verify_password_by_id(pool, invalidated_by, password)
             .await
-            .map_err(|_| AppError::Unauthorized)?;
+            .map_err(signature_password_error)?;
 
         // 步驟 2–4（SELECT FOR UPDATE + UPDATE is_valid=false + audit）委派 tx 版共用實作，
         // 確保 pool 版與 tx 內流程（如維修重簽取代殘留孤兒簽章）走同一份作廢 SQL + 稽核邏輯。
@@ -759,12 +771,15 @@ impl SignatureService {
     /// `locked_at` / `locked_by`——鎖定人因此變成「最後一個簽的人」，稽核上是錯的，
     /// 而且鎖定欄位在 DB 層的 `check_locked_record_immutable` 觸發器內不可變更，
     /// 覆寫會直接被擋成 DB 例外。改為只有「未鎖定 → 鎖定」那一次真的寫入。
-    pub async fn lock_record_uuid(
-        pool: &PgPool,
+    pub async fn lock_record_uuid<'e, E>(
+        executor: E,
         record_type: &str,
         record_id: Uuid,
         locked_by: Uuid,
-    ) -> Result<()> {
+    ) -> Result<()>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
         let table_name = Self::lockable_table_uuid(record_type)?;
 
         let query = format!(
@@ -776,7 +791,7 @@ impl SignatureService {
         sqlx::query(sqlx::AssertSqlSafe(query))
             .bind(record_id)
             .bind(locked_by)
-            .execute(pool)
+            .execute(executor)
             .await?;
 
         Ok(())
@@ -1035,7 +1050,7 @@ impl SignatureService {
         })?;
         let user = AuthService::verify_password_by_id(pool, signer_id, pwd)
             .await
-            .map_err(|_| AppError::Unauthorized)?;
+            .map_err(signature_password_error)?;
 
         // R30-7: signature_data 改 HMAC-SHA256 v2
         let content_hash = Self::compute_hash(content);
@@ -1282,7 +1297,7 @@ impl SignatureService {
                 .ok_or_else(|| AppError::Validation("手寫簽章仍需輸入密碼以驗證身分".into()))?;
             let _user = AuthService::verify_password_by_id(pool, signer_id, pwd)
                 .await
-                .map_err(|_| AppError::Unauthorized)?;
+                .map_err(signature_password_error)?;
 
             let svg = handwriting_svg
                 .ok_or_else(|| AppError::Internal("missing handwriting SVG".into()))?;
@@ -1304,7 +1319,7 @@ impl SignatureService {
             let pwd = password.ok_or_else(|| AppError::Internal("missing password".into()))?;
             let user = AuthService::verify_password_by_id(pool, signer_id, pwd)
                 .await
-                .map_err(|_| AppError::Unauthorized)?;
+                .map_err(signature_password_error)?;
             Self::sign(
                 pool,
                 entity_type,

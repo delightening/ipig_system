@@ -219,6 +219,52 @@ impl DocumentService {
         result
     }
 
+    /// 過期品預設不得領用；確有需要時，須在該項明細備註寫明原因（2026-12-26 使用者決定）。
+    ///
+    /// 明細沒填效期時改看該儲位的現貨：同品項（同批號）全部過期才算過期，
+    /// 避免「不填效期」成為繞過的方法。只擋領用（SO）——報廢、調撥、盤點本來就要能處理過期品。
+    async fn assert_expired_lines_have_reason(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        document_id: Uuid,
+    ) -> Result<()> {
+        let expired: Vec<(i32, String, chrono::NaiveDate)> = sqlx::query_as(
+            r#"
+            SELECT l.line_no, p.name, COALESCE(l.expiry_date, shelf.expiry_date) AS expiry_date
+            FROM document_lines l
+            JOIN products p ON p.id = l.product_id
+            LEFT JOIN LATERAL (
+                SELECT CASE WHEN bool_or(s.expiry_date IS NULL) THEN NULL
+                            ELSE MAX(s.expiry_date) END AS expiry_date
+                FROM storage_location_inventory s
+                WHERE s.storage_location_id = l.storage_location_id
+                  AND s.product_id = l.product_id
+                  AND s.on_hand_qty > 0
+                  AND (NULLIF(l.batch_no, '') IS NULL OR s.batch_no = l.batch_no)
+            ) shelf ON true
+            WHERE l.document_id = $1
+              AND COALESCE(l.expiry_date, shelf.expiry_date) < $2
+              AND NULLIF(BTRIM(l.remark), '') IS NULL
+            ORDER BY l.line_no
+            "#,
+        )
+        .bind(document_id)
+        .bind(crate::time::today_taiwan_naive())
+        .fetch_all(&mut **tx)
+        .await?;
+
+        if expired.is_empty() {
+            return Ok(());
+        }
+        let items = expired
+            .iter()
+            .map(|(no, name, expiry)| format!("第 {no} 項 {name}（效期 {expiry}）"))
+            .collect::<Vec<_>>()
+            .join("、");
+        Err(AppError::BusinessRule(format!(
+            "已過期，不能領用：{items}。確需領用時，請編輯單據並填寫該項的過期品領用原因"
+        )))
+    }
+
     /// 送審 — Service-driven audit
     /// 對於調整單(ADJ)，若報廢金額超過門檻，需要主管簽核
     pub async fn submit(
@@ -251,6 +297,10 @@ impl DocumentService {
         .fetch_all(&mut *tx)
         .await?;
         let before_doc = document.clone();
+
+        if document.doc_type == DocType::SO {
+            Self::assert_expired_lines_have_reason(&mut tx, id).await?;
+        }
 
         // 對於調整單(報廢)，計算總金額並檢查是否需要主管簽核
         let doc_type = document.doc_type;

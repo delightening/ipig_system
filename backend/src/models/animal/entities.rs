@@ -277,7 +277,10 @@ pub struct AnimalTransfer {
     pub id: Uuid,
     pub animal_id: Uuid,
     pub from_iacuc_no: String,
+    /// internal：轉入計畫的 IACUC No.；external：對方機構自己的計畫編號（可不填，不對照系統內計畫）
     pub to_iacuc_no: Option<String>,
+    /// external 專用：接收動物的機構名稱
+    pub to_institution: Option<String>,
     pub status: super::AnimalTransferStatus,
     /// 轉讓類型：external = 轉給其他機構（完成時清空欄位），internal = 仍在機構內（保留欄位）
     #[serde(default = "default_transfer_type_entity")]

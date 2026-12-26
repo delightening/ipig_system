@@ -256,7 +256,8 @@ async fn sacrifice_can_be_confirmed_after_euthanasia_order_executed() {
                 "sacrifice_date": "2026-12-24",
                 "method_electrocution": true,
                 "method_bloodletting": true,
-                "confirmed_sacrifice": true
+                "confirmed_sacrifice": true,
+                "signature": { "password": PASSWORD }
             }),
             &sd.token,
         )
@@ -264,6 +265,17 @@ async fn sacrifice_can_be_confirmed_after_euthanasia_order_executed() {
     let code = res.status();
     let text = res.text().await.unwrap_or_default();
     assert!(code.is_success(), "應可確認犧牲紀錄，實得 {code}：{text}");
+    let (locked, signer): (bool, Uuid) = sqlx::query_as(
+        r#"SELECT s.is_locked, e.signer_id FROM animal_sacrifices s
+           JOIN electronic_signatures e ON e.entity_type = 'sacrifice' AND e.entity_id = s.id::text
+           WHERE s.id = $1"#,
+    )
+    .bind(sacrifice_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("確認後應恰有一筆簽章");
+    assert!(locked, "簽章後應鎖定");
+    assert_eq!(signer, sd.id);
 
     let (confirmed, status): (bool, String) = sqlx::query_as(
         r#"SELECT s.confirmed_sacrifice, a.status::text

@@ -267,6 +267,24 @@ pub struct CreateSacrificeRequest {
     pub blood_volume_ml: Option<rust_decimal::Decimal>,
     #[serde(default)]
     pub confirmed_sacrifice: bool,
+    /// 確認犧牲時必填：確認與簽章在同一筆交易完成，不會留下「已確認但沒簽名」的紀錄
+    #[serde(default)]
+    pub signature: Option<SacrificeSignature>,
+}
+
+/// 確認犧牲時一併送出的簽章（密碼必填，手寫簽名選填）
+#[derive(Deserialize, ToSchema)]
+pub struct SacrificeSignature {
+    pub password: String,
+    pub handwriting_svg: Option<String>,
+    pub stroke_data: Option<serde_json::Value>,
+}
+
+/// 密碼不得隨 `{:?}` 進日誌
+impl std::fmt::Debug for SacrificeSignature {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SacrificeSignature(<redacted>)")
+    }
 }
 
 /// 猝死登記請求
@@ -305,7 +323,12 @@ pub struct VetEvaluateTransferRequest {
 /// 指定新計劃請求
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct AssignTransferPlanRequest {
-    pub to_iacuc_no: String,
+    /// internal 必填（系統內已核准的計畫）；external 可不填（對方機構的計畫編號）
+    #[serde(default)]
+    pub to_iacuc_no: Option<String>,
+    /// external 必填：接收動物的機構名稱
+    #[serde(default)]
+    pub to_institution: Option<String>,
 }
 
 /// 拒絕轉讓請求

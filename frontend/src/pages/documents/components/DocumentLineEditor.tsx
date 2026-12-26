@@ -33,6 +33,7 @@ import { BatchNumberSelect } from './BatchNumberSelect'
 import { ProductSearchDialog, type ProductSelectExtraData } from './ProductSearchDialog'
 import { ShelfPickerDialog } from './ShelfPickerDialog'
 import { warehouseChipStyle, warehouseColor } from '../warehouseColors'
+import { needsExpiredReason } from '../expiry'
 
 /**
  * 明細單位選擇器。
@@ -453,6 +454,27 @@ function SoShelfCell({
   )
 }
 
+/** 過期品領用原因：只在領用已過期的批號時出現，存進該項明細的備註 */
+function ExpiredReasonField({
+  line,
+  docType,
+  updateLineField,
+}: Pick<LineRowProps, 'line' | 'docType' | 'updateLineField'>) {
+  const { t } = useTranslation()
+  if (!needsExpiredReason(docType, line.expiry_date)) return null
+  return (
+    <div className="mt-2 space-y-1">
+      <Label className="text-xs text-status-error-text">{t('erpDocs.documents.lines.expiredReason')}</Label>
+      <Input
+        value={line.remark}
+        onChange={(e) => updateLineField(line.id, 'remark', e.target.value)}
+        placeholder={t('erpDocs.documents.lines.expiredReasonHint')}
+        aria-label={t('erpDocs.documents.lines.expiredReason')}
+      />
+    </div>
+  )
+}
+
 /** SO 行的批號過濾倉：行倉庫（儲位所屬倉）優先，未選儲位時退回表頭預設倉 */
 function soLineWarehouseId(line: DocumentLine, soShelf: SoShelfContext, headerWarehouseId: string): string {
   return (
@@ -510,6 +532,7 @@ function LineRow({
             {t('erpDocs.shared.selectItem')}
           </Button>
         )}
+        <ExpiredReasonField line={line} docType={docType} updateLineField={updateLineField} />
       </TableCell>
       <TableCell>
         <Input
@@ -844,6 +867,8 @@ function LineCard({
           />
         </div>
       )}
+
+      <ExpiredReasonField line={line} docType={docType} updateLineField={updateLineField} />
     </div>
   )
 }

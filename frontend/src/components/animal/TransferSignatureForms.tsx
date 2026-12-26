@@ -62,14 +62,14 @@ export function ApproveForm({ transferId, invalidate }: { transferId: string; in
 
 // --- Complete Form（執行秘書確認即可，不需簽章）---
 
-export function CompleteForm({ transferId, invalidate }: { transferId: string; invalidate: () => void }) {
+export function CompleteForm({ transferId, external, invalidate }: { transferId: string; external: boolean; invalidate: () => void }) {
     const { t } = useTranslation()
     const { dialogState, confirm } = useConfirmDialog()
 
     const mutation = useMutation({
         mutationFn: () => transferApi.complete(transferId),
         onSuccess: () => {
-            toast({ title: t('common.success'), description: t('animalActions.transfer.complete.completed') })
+            toast({ title: t('common.success'), description: t(external ? 'animalActions.transfer.complete.completedExternal' : 'animalActions.transfer.complete.completed') })
             invalidate()
         },
         onError: (e: unknown) => toast({ title: t('common.error'), description: getApiErrorMessage(e, t('animalActions.transfer.complete.failed')), variant: 'destructive' }),

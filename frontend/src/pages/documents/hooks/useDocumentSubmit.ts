@@ -13,6 +13,7 @@ import type { DocumentLine, DocumentFormData } from '../types'
 import { scopeForPayload } from '../stocktakeScope'
 import { lineQtyError } from '../lineQtyRules'
 import { sourceDocIdForPayload } from '../sourceDocRules'
+import { needsExpiredReason } from '../expiry'
 import type { InputRefs } from './useDocumentLines'
 
 interface UseDocumentSubmitOptions {
@@ -147,6 +148,10 @@ export function useDocumentSubmit({
           // 確保 payload 帶上 DOM 讀到的值
           if (!line.expiry_date?.trim() && domExpiry) line.expiry_date = domExpiry
           if (!line.batch_no?.trim() && domBatch) line.batch_no = domBatch
+
+          if (needsExpiredReason(mergedData.doc_type, line.expiry_date) && !line.remark?.trim()) {
+            throw new Error(lineMessage(idx + 1, t('erpDocs.documents.validation.expiredReasonRequired')))
+          }
         }
       }
 

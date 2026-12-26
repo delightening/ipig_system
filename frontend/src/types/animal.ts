@@ -561,7 +561,10 @@ export interface AnimalTransfer {
     id: string
     animal_id: string
     from_iacuc_no: string
+    /** internal：轉入計畫；external：對方機構的計畫編號（可能沒有） */
     to_iacuc_no?: string
+    /** external 專用：接收機構名稱 */
+    to_institution?: string
     status: AnimalTransferStatus
     /** 轉讓類型：external = 轉給其他機構，internal = 仍在機構內。舊資料可能無此欄位，視為 internal */
     transfer_type?: TransferType
@@ -600,7 +603,10 @@ export interface VetEvaluateTransferRequest {
 }
 
 export interface AssignTransferPlanRequest {
-    to_iacuc_no: string
+    /** internal 必填 */
+    to_iacuc_no?: string
+    /** external 必填 */
+    to_institution?: string
 }
 
 export interface RejectTransferRequest {

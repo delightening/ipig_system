@@ -8,6 +8,9 @@
 //! ——兩者相加即隱形庫存：新的 GRN/TR 核准、或倉庫停用與入庫交易並發交錯，都能
 //! 讓已停用倉庫繼續累積帳上有、畫面上找不到的庫存。
 //!
+//! （`StorageLocationService` 那兩條「直接改貨架數量」的路徑已於 2026-12-26 移除：
+//! 它們不寫 `stock_ledger`，會讓貨架與流水對不起來。）
+//!
 //! 修復：`WarehouseService::ensure_active_for_location_tx` 只守「增加」路徑
 //! （decrement 不受限，讓已停用倉庫底下的殘留庫存仍可被領用/轉出清空），
 //! 以 `FOR SHARE OF w` 鎖倉庫列，與 `update_tx` / `delete_tx` 停用時取的
@@ -19,10 +22,7 @@ use uuid::Uuid;
 
 use erp_backend::constants::ROLE_SYSTEM_ADMIN;
 use erp_backend::middleware::CurrentUser;
-use erp_backend::models::{
-    CreateStorageLocationInventoryItemRequest, UpdateStorageLocationInventoryItemRequest,
-};
-use erp_backend::services::{DocumentService, StorageLocationService};
+use erp_backend::services::DocumentService;
 use erp_backend::{ActorContext, AppError, SYSTEM_USER_ID};
 
 #[path = "common/test_db.rs"]
@@ -36,20 +36,6 @@ async fn setup_pool() -> PgPool {
         .await
         .expect("run migrations on test db");
     pool
-}
-
-/// migration 033 的 SYSTEM user 當 actor，documents/audit 的 FK 都指向它，
-/// 不必額外種 user row（與 `erp_doc_no_concurrency.rs` / `erp_adj_storage_floor.rs` 同作法）。
-fn actor() -> ActorContext {
-    ActorContext::User(CurrentUser {
-        id: SYSTEM_USER_ID,
-        email: "inactive-wh-guard@test.local".into(),
-        roles: vec![ROLE_SYSTEM_ADMIN.into()],
-        permissions: vec![],
-        jti: "test".into(),
-        exp: 0,
-        impersonated_by: None,
-    })
 }
 
 /// R97-1：GRN / ADJ 禁止自核，而本檔的 fixture 以 `SYSTEM_USER_ID` 當建單者。
@@ -310,107 +296,6 @@ async fn adj_out_from_inactive_warehouse_still_succeeds() {
         sli_qty(&pool, fx.storage_location_id, fx.product_id).await,
         Some(Decimal::ZERO),
         "殘留庫存應可被清空至 0"
-    );
-}
-
-// ── 寫入路徑 2：StorageLocationService::create_inventory_item（INSERT 分支） ──
-#[tokio::test]
-async fn create_inventory_item_into_inactive_warehouse_is_rejected() {
-    let pool = setup_pool().await;
-    let fx = seed_base(&pool, false).await;
-
-    let req = CreateStorageLocationInventoryItemRequest {
-        product_id: fx.product_id,
-        on_hand_qty: Decimal::new(5, 0),
-        batch_no: None,
-        expiry_date: None,
-    };
-    let result = StorageLocationService::create_inventory_item(
-        &pool,
-        &actor(),
-        fx.storage_location_id,
-        &req,
-    )
-    .await;
-    assert_rejected_as_inactive(result, "停用倉庫手動新增儲位庫存（INSERT）");
-
-    assert_eq!(
-        sli_qty(&pool, fx.storage_location_id, fx.product_id).await,
-        None,
-        "被拒絕後不應留下任何庫存列"
-    );
-}
-
-// ── 寫入路徑 2b：create_inventory_item 的 UPDATE 分支（既有 row 再疊加） ──
-#[tokio::test]
-async fn create_inventory_item_update_branch_on_inactive_warehouse_is_rejected() {
-    let pool = setup_pool().await;
-    let fx = seed_base(&pool, false).await;
-
-    sqlx::query(
-        "INSERT INTO storage_location_inventory (id, storage_location_id, product_id, on_hand_qty, updated_at) \
-         VALUES ($1, $2, $3, $4, NOW())",
-    )
-    .bind(Uuid::new_v4())
-    .bind(fx.storage_location_id)
-    .bind(fx.product_id)
-    .bind(Decimal::new(3, 0))
-    .execute(&pool)
-    .await
-    .expect("seed existing inventory row");
-
-    let req = CreateStorageLocationInventoryItemRequest {
-        product_id: fx.product_id,
-        on_hand_qty: Decimal::new(5, 0),
-        batch_no: None,
-        expiry_date: None,
-    };
-    let result = StorageLocationService::create_inventory_item(
-        &pool,
-        &actor(),
-        fx.storage_location_id,
-        &req,
-    )
-    .await;
-    assert_rejected_as_inactive(result, "停用倉庫手動疊加儲位庫存（UPDATE 分支）");
-
-    assert_eq!(
-        sli_qty(&pool, fx.storage_location_id, fx.product_id).await,
-        Some(Decimal::new(3, 0)),
-        "被拒絕後既有庫存不應被疊加"
-    );
-}
-
-// ── 寫入路徑 3：StorageLocationService::update_inventory_item（直接設定數量） ──
-#[tokio::test]
-async fn update_inventory_item_on_inactive_warehouse_is_rejected() {
-    let pool = setup_pool().await;
-    let fx = seed_base(&pool, false).await;
-
-    let item_id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO storage_location_inventory (id, storage_location_id, product_id, on_hand_qty, updated_at) \
-         VALUES ($1, $2, $3, $4, NOW())",
-    )
-    .bind(item_id)
-    .bind(fx.storage_location_id)
-    .bind(fx.product_id)
-    .bind(Decimal::new(3, 0))
-    .execute(&pool)
-    .await
-    .expect("seed existing inventory row");
-
-    let req = UpdateStorageLocationInventoryItemRequest {
-        on_hand_qty: Decimal::new(999, 0),
-    };
-    let result =
-        StorageLocationService::update_inventory_item(&pool, &actor(), item_id, &req).await;
-    assert_rejected_as_inactive(result, "停用倉庫手動設定儲位庫存數量");
-
-    assert_eq!(
-        sli_qty(&pool, fx.storage_location_id, fx.product_id).await,
-        Some(Decimal::new(3, 0)),
-        "被拒絕後數量不應被覆蓋"
     );
 }
 

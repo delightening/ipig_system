@@ -79,12 +79,7 @@ fn storage_location_routes() -> Router<AppState> {
         )
         .route(
             "/storage-locations/{id}/inventory",
-            get(handlers::storage_location::get_storage_location_inventory)
-                .post(handlers::storage_location::create_storage_location_inventory_item),
-        )
-        .route(
-            "/storage-locations/inventory/{item_id}",
-            put(handlers::storage_location::update_storage_location_inventory_item),
+            get(handlers::storage_location::get_storage_location_inventory),
         )
 }
 

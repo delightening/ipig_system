@@ -159,23 +159,17 @@ pub async fn approve_transfer(
     Extension(current_user): Extension<CurrentUser>,
     Path(transfer_id): Path<Uuid>,
 ) -> Result<Json<AnimalTransfer>> {
-    // SEC-IDOR: 經轉讓記錄反查 animal_id，驗證計畫存取權限
-    let existing = AnimalTransferService::get_transfer(&state.db, transfer_id).await?;
-    let scope = access::Scoped::<access::AnimalWrite>::authorize(
-        &state.db,
-        &current_user,
-        existing.animal_id,
-    )
-    .await?;
+    // 先確認轉讓存在（404），再驗權責。
+    AnimalTransferService::get_transfer(&state.db, transfer_id).await?;
     // #179 SoD：核准（PI 同意）須具轉讓簽署權責——轉出/入計劃 PI。
     // 發起人自核另由 service 層擋。
     //
     // 簽署權責由 check_transfer_signing_authority 單獨認定，不另加權限碼閘：PI 角色沒有
     // `animal.record.create`，疊上去會讓唯一有權同意的人先被 403 擋掉（P0-3，2026-09-05）。
-    crate::services::SignatureService::check_transfer_signing_authority(
+    let scope = access::Scoped::<access::AnimalWrite>::from_transfer_signing(
         &state.db,
-        transfer_id,
         &current_user,
+        transfer_id,
     )
     .await?;
 

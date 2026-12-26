@@ -39,7 +39,7 @@ export function TransferHistoryList({ transfers }: TransferHistoryListProps) {
                                             <XCircle className="h-4 w-4 text-status-error-text" />
                                         )}
                                         <span className="text-sm font-medium">
-                                            {record.from_iacuc_no} → {record.to_iacuc_no || '—'}
+                                            {record.from_iacuc_no} → {[record.to_institution, record.to_iacuc_no].filter(Boolean).join(' ') || '—'}
                                         </span>
                                     </div>
                                     <Badge className={record.status === 'completed' ? 'bg-status-success-bg text-status-success-text' : 'bg-status-error-bg text-status-error-text'}>

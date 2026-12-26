@@ -9,7 +9,10 @@ use super::SignatureService;
 
 impl SignatureService {
     /// 取得犧牲記錄內容（用於生成簽章雜湊）
-    pub async fn fetch_sacrifice_content(pool: &PgPool, id: Uuid) -> Result<String> {
+    pub async fn fetch_sacrifice_content<'e, E>(executor: E, id: Uuid) -> Result<String>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
         sqlx::query_scalar(
             r#"SELECT CONCAT(
                 'sacrifice_id:', id::text,
@@ -19,7 +22,7 @@ impl SignatureService {
             ) FROM animal_sacrifices WHERE id = $1"#,
         )
         .bind(id)
-        .fetch_optional(pool)
+        .fetch_optional(executor)
         .await?
         .ok_or_else(|| AppError::NotFound("找不到犧牲記錄".into()))
     }
@@ -65,7 +68,10 @@ impl SignatureService {
                 'transfer_id:', id::text,
                 ',animal_id:', animal_id::text,
                 ',from_iacuc:', from_iacuc_no,
-                ',status:', status
+                ',status:', status,
+                CASE WHEN to_institution IS NOT NULL
+                     THEN CONCAT(',to_institution:', to_institution, ',to_iacuc:', to_iacuc_no)
+                END
             ) FROM animal_transfers WHERE id = $1"#,
         )
         .bind(id)

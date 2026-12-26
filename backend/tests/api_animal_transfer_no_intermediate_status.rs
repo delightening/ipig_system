@@ -245,7 +245,8 @@ async fn advance_to_pi_approved(
         scope_for(app, &fx.initiator, fx.animal_id).await,
         record.id,
         &AssignTransferPlanRequest {
-            to_iacuc_no: to_iacuc.into(),
+            to_iacuc_no: (transfer_type == "internal").then(|| to_iacuc.into()),
+            to_institution: (transfer_type == "external").then(|| to_iacuc.into()),
         },
     )
     .await
@@ -414,10 +415,16 @@ async fn internal_transfer_completes_into_new_protocol_without_pen_drift() {
 async fn external_transfer_completes_into_terminal_transferred() {
     let app = TestApp::spawn().await;
     let fx = setup(&app).await;
-    let to_iacuc = seed_protocol(&app, fx.approver.id).await;
+    let from_iacuc: Option<String> =
+        sqlx::query_scalar("SELECT iacuc_no FROM animals WHERE id = $1")
+            .bind(fx.animal_id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("query iacuc_no");
 
     let count_before = pen_count(&app, fx.pen_id).await;
-    let transfer_id = advance_to_pi_approved(&app, &fx, "external", &to_iacuc).await;
+    // 對方機構不在系統內、也沒有提供計畫編號，仍應走得完。
+    let transfer_id = advance_to_pi_approved(&app, &fx, "external", "測試大學").await;
 
     AnimalTransferService::complete_transfer(
         &app.db_pool,
@@ -441,6 +448,28 @@ async fn external_transfer_completes_into_terminal_transferred() {
             .expect("query animal");
     assert_eq!(pen_id, None, "離場動物須清空 pen_id");
     assert_eq!(pen_location, None, "離場動物須清空 pen_location");
+    let (iacuc, institution): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT a.iacuc_no, t.to_institution FROM animals a \
+         JOIN animal_transfers t ON t.animal_id = a.id WHERE t.id = $1",
+    )
+    .bind(transfer_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("query transfer");
+    assert_eq!(iacuc, from_iacuc, "離場後，在本院的紀錄仍屬原計畫");
+    assert_eq!(institution.as_deref(), Some("測試大學"));
+    let boundary = AnimalTransferService::get_data_boundary(
+        &app.db_pool,
+        fx.animal_id,
+        fx.approver.id,
+        &["PI".to_string()],
+    )
+    .await
+    .expect("boundary");
+    assert!(
+        boundary.boundary.is_none(),
+        "轉給其他機構後，原 PI 仍須看得到轉出前的紀錄"
+    );
     assert_eq!(
         pen_count(&app, fx.pen_id).await,
         count_before - 1,

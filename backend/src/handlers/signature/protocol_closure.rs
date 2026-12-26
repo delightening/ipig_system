@@ -200,7 +200,7 @@ pub async fn get_protocol_closure_status(
     request_body = SignRecordRequest,
     responses(
         (status = 200, description = "簽章成功；若此為第二簽，計畫同時轉為已結案"),
-        (status = 400, description = "請提供密碼或手寫簽名"),
+        (status = 400, description = "請提供密碼或手寫簽名，或密碼錯誤"),
         (status = 403, description = "不是本計畫的 PI"),
         (status = 404, description = "找不到計劃書"),
         (status = 422, description = "狀態不允許簽結案，或已重複簽署")
@@ -247,7 +247,7 @@ pub async fn sign_protocol_closure_pi(
     request_body = SignRecordRequest,
     responses(
         (status = 200, description = "簽章成功；若此為第二簽，計畫同時轉為已結案"),
-        (status = 400, description = "請提供密碼或手寫簽名"),
+        (status = 400, description = "請提供密碼或手寫簽名，或密碼錯誤"),
         (status = 403, description = "不是本計畫的計劃負責人"),
         (status = 404, description = "找不到計劃書"),
         (status = 422, description = "狀態不允許簽結案，或已重複簽署")

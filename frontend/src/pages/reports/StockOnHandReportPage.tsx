@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/table'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { Download, Package } from 'lucide-react'
+import { isMissingCost } from './inventoryValue'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
 
 export function StockOnHandReportPage() {
@@ -39,8 +40,8 @@ export function StockOnHandReportPage() {
       r.category_name || '',
       formatUom(r.base_uom),
       r.qty_on_hand,
-      r.avg_cost || '',
-      r.total_value || '',
+      isMissingCost(r) ? '' : r.avg_cost || '',
+      isMissingCost(r) ? t('reportsPages.costSummary.noCost') : r.total_value || '',
       r.safety_stock || '',
       r.reorder_point || '',
     ])
@@ -110,10 +111,10 @@ export function StockOnHandReportPage() {
                     {formatNumber(row.qty_on_hand, 0)}
                   </TableCell>
                   <TableCell className="text-right">
-                    {row.avg_cost ? `$${formatNumber(row.avg_cost, 2)}` : '-'}
+                    {row.avg_cost && !isMissingCost(row) ? `$${formatNumber(row.avg_cost, 2)}` : '-'}
                   </TableCell>
                   <TableCell className="text-right font-medium">
-                    {row.total_value ? `$${formatNumber(row.total_value, 2)}` : '-'}
+                    {isMissingCost(row) ? t('reportsPages.costSummary.noCost') : `$${formatNumber(row.total_value ?? 0, 2)}`}
                   </TableCell>
                   <TableCell className="text-right">
                     {row.safety_stock ? formatNumber(row.safety_stock, 0) : '-'}

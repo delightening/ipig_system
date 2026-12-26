@@ -126,7 +126,7 @@ async fn invalidate_success_writes_audit_event() {
 
 #[tokio::test]
 #[serial]
-async fn invalidate_with_wrong_password_returns_unauthorized_and_no_audit() {
+async fn invalidate_with_wrong_password_is_rejected_and_no_audit() {
     let app = TestApp::spawn().await;
     let (admin_id, email, _password) = admin_credentials(&app).await;
     let signature_id = insert_test_signature(&app, admin_id).await;
@@ -142,8 +142,8 @@ async fn invalidate_with_wrong_password_returns_unauthorized_and_no_audit() {
     .await
     .expect_err("wrong password should fail");
     assert!(
-        matches!(err, AppError::Unauthorized),
-        "expected Unauthorized, got {err:?}"
+        matches!(err, AppError::Validation(_)),
+        "密碼錯誤應回 400（401 會讓前端把人登出），實得 {err:?}"
     );
 
     // 驗 signature 未變動
