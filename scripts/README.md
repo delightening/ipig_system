@@ -115,7 +115,7 @@ scripts/
 | `deploy/rollback.sh` | 回滾至指定 commit 映像 | `bash scripts/deploy/rollback.sh <commit-sha>` |
 | `deploy/gen-secrets.sh` | 產生一套部署用的 secrets。落點是現役 prod 的 `secrets/`，執行前先讀檔頭警告 | 初次佈建 `./scripts/deploy/gen-secrets.sh`；既有部署重跑須加 `--allow-existing` |
 | `deploy/verify-ghcr-image.sh` | 唯讀驗證 CD 為某個 commit 建好的 GHCR 映像，不動執行中的容器 | 見檔頭說明 |
-| `deploy-prod.ps1` | 把 `main` 最新程式碼部署到 prod 機器的 Docker 容器 | `.\scripts\deploy-prod.ps1` |
+| `deploy-prod.ps1` | 把 `main` 最新程式碼部署到 prod 機器的 Docker 容器；更新前先備份，備份失敗就停止 | `.\scripts\deploy-prod.ps1` |
 | `auto-deploy-watcher.ps1` | 定期檢查 `origin/main` 有無新 commit，有則觸發 `deploy-prod.ps1` | 由 Task Scheduler 觸發 |
 | `install-auto-deploy.ps1` | 註冊執行 `auto-deploy-watcher.ps1` 的 Windows 排程工作 | 需管理員，`.\scripts\install-auto-deploy.ps1` |
 
