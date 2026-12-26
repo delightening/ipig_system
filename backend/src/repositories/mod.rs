@@ -40,6 +40,21 @@ pub mod user;
 pub mod user_preference;
 pub mod warehouse;
 
+/// SQL 條件「動物在場」：狀態不是安樂死、猝死或已轉出。離場狀態清單只寫在這裡，
+/// Rust 端的對應是 `AnimalStatus::is_terminal`（由下方測試鎖住兩邊一致）。
+///
+/// 展開成字串常值，供 `concat!` 組成靜態 SQL；參數是狀態欄位，例如 `"a.status"`。
+/// 不含 `deleted_at IS NULL`，呼叫端要自行加上。
+#[macro_export]
+macro_rules! animal_on_site {
+    ($status:literal) => {
+        concat!(
+            $status,
+            " NOT IN ('euthanized', 'sudden_death', 'transferred')"
+        )
+    };
+}
+
 /// 以台灣時間的日曆日（含起訖兩日）篩選 `timestamptz` 欄位，附加在既有的 `WHERE` 之後。
 ///
 /// 裸日期直接跟 `timestamptz` 比時，PostgreSQL 會用 session 時區（實際上是 UTC）解讀成午夜，
@@ -61,5 +76,27 @@ pub fn push_taiwan_date_range(
         qb.push(format!(" AND {column} < (("));
         qb.push_bind(to);
         qb.push("::date + 1)::timestamp AT TIME ZONE 'Asia/Taipei')");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::models::AnimalStatus;
+
+    #[test]
+    fn animal_on_site_matches_is_terminal() {
+        let sql = animal_on_site!("status");
+        for status in [
+            AnimalStatus::Unassigned,
+            AnimalStatus::InExperiment,
+            AnimalStatus::Completed,
+            AnimalStatus::Euthanized,
+            AnimalStatus::SuddenDeath,
+            AnimalStatus::Transferred,
+        ] {
+            let code = serde_json::to_value(status).expect("serialize status");
+            let listed = sql.contains(&format!("'{}'", code.as_str().expect("string")));
+            assert_eq!(listed, status.is_terminal(), "{status:?}");
+        }
     }
 }

@@ -514,7 +514,7 @@ impl AnimalTransferService {
 
         if let Some(pid) = old_pen_id {
             sqlx::query(
-                "UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND status NOT IN ('euthanized', 'sudden_death', 'transferred')) WHERE id = $1"
+                concat!("UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND ", crate::animal_on_site!("status"), ") WHERE id = $1")
             )
             .bind(pid)
             .execute(&mut **tx)

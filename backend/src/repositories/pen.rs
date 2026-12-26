@@ -87,7 +87,7 @@ impl PenRepository {
         conn: &mut PgConnection,
         pen_ids: &[Uuid],
     ) -> Result<Vec<(Uuid, Option<Decimal>)>> {
-        let rows = sqlx::query_as::<_, (Uuid, Option<Decimal>)>(
+        let rows = sqlx::query_as::<_, (Uuid, Option<Decimal>)>(concat!(
             r#"
             SELECT a.pen_id, COALESCE(w.weight, a.entry_weight)
             FROM animals a
@@ -100,10 +100,12 @@ impl PenRepository {
             ) w ON true
             WHERE a.pen_id = ANY($1)
               AND a.deleted_at IS NULL
-              AND a.status NOT IN ('euthanized', 'sudden_death', 'transferred')
+              AND "#,
+            crate::animal_on_site!("a.status"),
+            r#"
             ORDER BY a.pen_id, a.id
-            "#,
-        )
+            "#
+        ))
         .bind(pen_ids)
         .fetch_all(conn)
         .await?;
@@ -129,14 +131,16 @@ impl PenRepository {
 
     /// 計算欄位中存活動物數量（排除終態）
     pub async fn count_active_animals_in_pen(conn: &mut PgConnection, pen_id: Uuid) -> Result<i64> {
-        let count = sqlx::query_scalar::<_, i64>(
+        let count = sqlx::query_scalar::<_, i64>(concat!(
             r#"
             SELECT COUNT(*) FROM animals
             WHERE pen_id = $1
             AND deleted_at IS NULL
-            AND status NOT IN ('euthanized', 'sudden_death', 'transferred')
-            "#,
-        )
+            AND "#,
+            crate::animal_on_site!("status"),
+            r#"
+            "#
+        ))
         .bind(pen_id)
         .fetch_one(conn)
         .await?;

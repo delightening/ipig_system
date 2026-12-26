@@ -7,6 +7,21 @@ use uuid::Uuid;
 use crate::models::ai::AiApiKey;
 use crate::AppError;
 
+/// 動物列表的一頁；參數是寫死的 `ORDER BY` 內容，每種排序各展開成一份靜態 SQL。
+macro_rules! animals_page_sql {
+    ($order:literal) => {
+        concat!(
+            "SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, \
+             entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL \
+             AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR ",
+            crate::animal_on_site!("status::text"),
+            ") AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY ",
+            $order,
+            " LIMIT $3 OFFSET $4"
+        )
+    };
+}
+
 pub struct AiRepository;
 
 impl AiRepository {
@@ -86,14 +101,14 @@ impl AiRepository {
 
     pub async fn query_system_overview(pool: &PgPool) -> Result<serde_json::Value, AppError> {
         let row = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64)>(
-            r#"SELECT
+            concat!(r#"SELECT
                 (SELECT COUNT(*) FROM animals) as total_animals,
-                (SELECT COUNT(*) FROM animals WHERE deleted_at IS NULL AND status::text NOT IN ('euthanized','sudden_death','transferred')) as active_animals,
+                (SELECT COUNT(*) FROM animals WHERE deleted_at IS NULL AND "#, crate::animal_on_site!("status::text"), r#") as active_animals,
                 (SELECT COUNT(*) FROM protocols) as total_protocols,
                 (SELECT COUNT(*) FROM protocols WHERE status::text = 'approved') as active_protocols,
                 (SELECT COUNT(*) FROM animal_observations WHERE created_at >= now() - INTERVAL '30 days' AND animal_id IN (SELECT id FROM animals WHERE deleted_at IS NULL)) as observations_30d,
                 (SELECT COUNT(*) FROM animal_surgeries WHERE created_at >= now() - INTERVAL '30 days' AND animal_id IN (SELECT id FROM animals WHERE deleted_at IS NULL)) as surgeries_30d,
-                (SELECT COUNT(*) FROM facilities WHERE is_active = true) as facilities_count"#,
+                (SELECT COUNT(*) FROM facilities WHERE is_active = true) as facilities_count"#),
         )
         .fetch_one(pool)
         .await?;
@@ -133,13 +148,15 @@ impl AiRepository {
         let status = filters.get("status").and_then(|v| v.as_str());
         let keyword = filters.get("keyword").and_then(|v| v.as_str());
 
-        let count: (i64,) = sqlx::query_as(
+        let count: (i64,) = sqlx::query_as(concat!(
             r#"SELECT COUNT(*) FROM animals
                WHERE deleted_at IS NULL
                  AND ($1::text IS NULL OR status::text = $1)
-                 AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred'))
-                 AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%')"#,
-        )
+                 AND ($1::text IS NOT NULL OR "#,
+            crate::animal_on_site!("status::text"),
+            r#")
+                 AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%')"#
+        ))
         .bind(status)
         .bind(keyword)
         .fetch_one(pool)
@@ -148,36 +165,16 @@ impl AiRepository {
         // SEC-AUDIT-007: 使用靜態 SQL 查詢取代 format!() 動態建構，
         // 透過 match 分派到預定義的 ORDER BY 子句，消除 SQL injection 風險
         let query_str = match (sort_col, order) {
-            ("ear_tag", "ASC") => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY ear_tag ASC LIMIT $3 OFFSET $4"#
-            }
-            ("ear_tag", _) => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY ear_tag DESC LIMIT $3 OFFSET $4"#
-            }
-            ("status", "ASC") => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY status ASC LIMIT $3 OFFSET $4"#
-            }
-            ("status", _) => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY status DESC LIMIT $3 OFFSET $4"#
-            }
-            ("gender", "ASC") => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY gender ASC LIMIT $3 OFFSET $4"#
-            }
-            ("gender", _) => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY gender DESC LIMIT $3 OFFSET $4"#
-            }
-            ("entry_date", "ASC") => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY entry_date ASC LIMIT $3 OFFSET $4"#
-            }
-            ("entry_date", _) => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY entry_date DESC LIMIT $3 OFFSET $4"#
-            }
-            (_, "ASC") => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY created_at ASC LIMIT $3 OFFSET $4"#
-            }
-            _ => {
-                r#"SELECT id, ear_tag, animal_no, breed::text, gender::text, status::text, birth_date, entry_date, pen_location, iacuc_no, created_at FROM animals WHERE deleted_at IS NULL AND ($1::text IS NULL OR status::text = $1) AND ($1::text IS NOT NULL OR status::text NOT IN ('euthanized','sudden_death','transferred')) AND ($2::text IS NULL OR ear_tag ILIKE '%' || $2 || '%') ORDER BY created_at DESC LIMIT $3 OFFSET $4"#
-            }
+            ("ear_tag", "ASC") => animals_page_sql!("ear_tag ASC"),
+            ("ear_tag", _) => animals_page_sql!("ear_tag DESC"),
+            ("status", "ASC") => animals_page_sql!("status ASC"),
+            ("status", _) => animals_page_sql!("status DESC"),
+            ("gender", "ASC") => animals_page_sql!("gender ASC"),
+            ("gender", _) => animals_page_sql!("gender DESC"),
+            ("entry_date", "ASC") => animals_page_sql!("entry_date ASC"),
+            ("entry_date", _) => animals_page_sql!("entry_date DESC"),
+            (_, "ASC") => animals_page_sql!("created_at ASC"),
+            _ => animals_page_sql!("created_at DESC"),
         };
 
         let rows = sqlx::query_as::<

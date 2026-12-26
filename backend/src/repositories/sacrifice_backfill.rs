@@ -53,7 +53,7 @@ impl SacrificeBackfillRepository {
     /// 重算單一欄位的 current_count（只動 `pens.current_count` 這個快取欄）。
     pub async fn recount_pen(pool: &PgPool, pen_id: Uuid) -> Result<()> {
         sqlx::query(
-            "UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND status NOT IN ('euthanized', 'sudden_death', 'transferred')) WHERE id = $1",
+            concat!("UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND ", crate::animal_on_site!("status"), ") WHERE id = $1"),
         )
         .bind(pen_id)
         .execute(pool)

@@ -42,15 +42,17 @@ pub struct PenAlignmentRepository;
 impl PenAlignmentRepository {
     /// 全部在場（未刪除、非終態）動物。
     pub async fn list_live_animals(pool: &PgPool) -> Result<Vec<AnimalSnap>> {
-        let rows = sqlx::query_as::<_, AnimalSnap>(
+        let rows = sqlx::query_as::<_, AnimalSnap>(concat!(
             r#"
             SELECT id, ear_tag, pen_id, pen_location, birth_date, version
             FROM animals
             WHERE deleted_at IS NULL
-              AND status NOT IN ('euthanized', 'sudden_death', 'transferred')
+              AND "#,
+            crate::animal_on_site!("status"),
+            r#"
             ORDER BY ear_tag, id
-            "#,
-        )
+            "#
+        ))
         .fetch_all(pool)
         .await?;
         Ok(rows)
@@ -58,19 +60,21 @@ impl PenAlignmentRepository {
 
     /// 欄位快照；`only_ids` 為 `None` 取全部，否則只取指定的欄。
     pub async fn list_pens(pool: &PgPool, only_ids: Option<&[Uuid]>) -> Result<Vec<PenSnap>> {
-        let rows = sqlx::query_as::<_, PenSnap>(
+        let rows = sqlx::query_as::<_, PenSnap>(concat!(
             r#"
             SELECT p.id, p.code, p.capacity, p.current_count, p.status, p.is_active,
                    (SELECT COUNT(*) FROM animals a
                      WHERE a.pen_id = p.id
                        AND a.deleted_at IS NULL
-                       AND a.status NOT IN ('euthanized', 'sudden_death', 'transferred')
+                       AND "#,
+            crate::animal_on_site!("a.status"),
+            r#"
                    ) AS live_count
             FROM pens p
             WHERE ($1::uuid[] IS NULL OR p.id = ANY($1))
             ORDER BY p.code, p.id
-            "#,
-        )
+            "#
+        ))
         .bind(only_ids)
         .fetch_all(pool)
         .await?;
