@@ -94,13 +94,17 @@ impl AnimalService {
     ///
     /// 計畫有變更就算。計畫原本就在、狀態卻停在未分配的舊資料，要連同**新的**實驗日期一起
     /// 送出才算：只改備註或欄位時不該順便改狀態，也不該替使用者猜分配日。
-    fn plan_assigns_animal(before: &Animal, req: &UpdateAnimalRequest, plan_changed: bool) -> bool {
+    fn plan_assigns_animal(
+        before: &Animal,
+        req: &UpdateAnimalRequest,
+        iacuc_no: Option<&str>,
+        plan_changed: bool,
+    ) -> bool {
         before.status == AnimalStatus::Unassigned
             && matches!(req.status, None | Some(AnimalStatus::Unassigned))
+            && iacuc_no.is_some()
             && (plan_changed
-                || (req.iacuc_no.is_some()
-                    && req.experiment_date.is_some()
-                    && req.experiment_date != before.experiment_date))
+                || (req.experiment_date.is_some() && req.experiment_date != before.experiment_date))
     }
 
     async fn update_inner(
@@ -141,6 +145,20 @@ impl AnimalService {
         let current_status = before.status;
         let existing_iacuc = before.iacuc_no.clone();
 
+        // 計畫編號：沒帶＝不變，空字串＝清除（填錯計畫時改回沒有計畫）。
+        // 只有未分配的動物能清除；進入實驗後，計畫是紀錄的一部分。
+        let requested_iacuc = req.iacuc_no.as_deref().filter(|s| !s.trim().is_empty());
+        let clearing_iacuc =
+            req.iacuc_no.is_some() && requested_iacuc.is_none() && existing_iacuc.is_some();
+        if clearing_iacuc
+            && (current_status != AnimalStatus::Unassigned
+                || req.status.is_some_and(|s| s != AnimalStatus::Unassigned))
+        {
+            return Err(AppError::BadRequest(
+                "只有維持「未分配」的動物可以清除計畫編號".to_string(),
+            ));
+        }
+
         if let Some(new_status) = req.status {
             if current_status != new_status && !current_status.can_transition_to(new_status) {
                 return Err(AppError::BadRequest(format!(
@@ -151,7 +169,7 @@ impl AnimalService {
             }
 
             if new_status == AnimalStatus::InExperiment
-                && req.iacuc_no.is_none()
+                && requested_iacuc.is_none()
                 && existing_iacuc.is_none()
             {
                 return Err(AppError::BadRequest(
@@ -178,7 +196,7 @@ impl AnimalService {
         }
 
         if current_status == AnimalStatus::InExperiment {
-            if let Some(ref new_iacuc) = req.iacuc_no {
+            if let Some(new_iacuc) = requested_iacuc {
                 if let Some(ref old) = existing_iacuc {
                     if old != new_iacuc {
                         return Err(AppError::BadRequest(
@@ -189,7 +207,12 @@ impl AnimalService {
             }
         }
 
-        let iacuc_change = if let Some(ref new_iacuc) = req.iacuc_no {
+        let iacuc_change = if clearing_iacuc {
+            Some(IacucChangeInfo {
+                old_iacuc_no: existing_iacuc.clone(),
+                new_iacuc_no: None,
+            })
+        } else if let Some(new_iacuc) = requested_iacuc {
             let changed = match &existing_iacuc {
                 Some(old) => old != new_iacuc,
                 None => true,
@@ -197,7 +220,7 @@ impl AnimalService {
             if changed {
                 Some(IacucChangeInfo {
                     old_iacuc_no: existing_iacuc.clone(),
-                    new_iacuc_no: new_iacuc.clone(),
+                    new_iacuc_no: Some(new_iacuc.to_string()),
                 })
             } else {
                 None
@@ -209,7 +232,7 @@ impl AnimalService {
         // 未分配的動物填了計畫編號就是分配，自動轉為「實驗中」（使用者 2026-12-26 裁定）。
         // 歷史補登（犧牲補登）不轉：計畫可能早已結案，之後會由犧牲紀錄決定狀態。
         let assigned_by_plan = require_assignable_protocol
-            && Self::plan_assigns_animal(&before, req, iacuc_change.is_some());
+            && Self::plan_assigns_animal(&before, req, requested_iacuc, iacuc_change.is_some());
         let new_status = if assigned_by_plan {
             Some(AnimalStatus::InExperiment)
         } else {
@@ -219,9 +242,7 @@ impl AnimalService {
 
         // 只驗證「換了計畫」或「因計畫而分配」的情況：整份表單送出會帶原值，
         // 原計畫後來結案不該擋住其他欄位。
-        if let Some(iacuc_no) = req
-            .iacuc_no
-            .as_deref()
+        if let Some(iacuc_no) = requested_iacuc
             .filter(|_| require_assignable_protocol && (iacuc_change.is_some() || assigned_by_plan))
         {
             Self::ensure_protocol_assignable(&mut tx, iacuc_no).await?;
@@ -230,7 +251,7 @@ impl AnimalService {
         // 隔離期以「實際分配日」判斷，補登過去的分配也適用（TU-03-07 §6.3）。
         if require_assignable_protocol
             && current_status != AnimalStatus::InExperiment
-            && (is_assigning_to_experiment || iacuc_change.is_some())
+            && (is_assigning_to_experiment || (iacuc_change.is_some() && !clearing_iacuc))
         {
             let assigned_on = req
                 .experiment_date
@@ -350,10 +371,10 @@ impl AnimalService {
                 pen_id = COALESCE($10, pen_id),
                 species_id = COALESCE($11, species_id),
                 breed = COALESCE($13, breed),
-                iacuc_no = COALESCE($4, iacuc_no),
+                iacuc_no = CASE WHEN $15 THEN NULL ELSE COALESCE($4, iacuc_no) END,
                 -- 首次分配（轉入實驗中且尚無實驗日期）：請求有帶日期就採用（補登過去的分配），
                 -- 沒帶才用今天。舊寫法無條件取 CURRENT_DATE，補登時填的過去日期會被蓋掉。
-                experiment_date = CASE WHEN $7 AND experiment_date IS NULL THEN COALESCE($5, $14) ELSE COALESCE($5, experiment_date) END,
+                experiment_date = CASE WHEN $15 THEN NULL WHEN $7 AND experiment_date IS NULL THEN COALESCE($5, $14) ELSE COALESCE($5, experiment_date) END,
                 remark = COALESCE($6, remark),
                 experiment_assigned_by = CASE WHEN $7 THEN $8 ELSE experiment_assigned_by END,
                 -- 正式分配進實驗時清空預約，與 `batch_assign` 一致；留著會擋住原預約計畫結案
@@ -371,7 +392,7 @@ impl AnimalService {
         .bind(id)
         .bind(new_status)
         .bind(&pen_location_bind)
-        .bind(&req.iacuc_no)
+        .bind(requested_iacuc)
         .bind(req.experiment_date)
         .bind(&req.remark)
         .bind(is_assigning_to_experiment)
@@ -382,6 +403,7 @@ impl AnimalService {
         .bind(leaving_facility)
         .bind(new_breed)
         .bind(crate::time::today_taiwan_naive())
+        .bind(clearing_iacuc)
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| {
@@ -414,7 +436,8 @@ impl AnimalService {
         // 所以 before/after 只放時間軸要用的欄位（見 `IacucChangeSnapshot`）。
         if let Some(ref change) = iacuc_change {
             let old = change.old_iacuc_no.as_deref().unwrap_or("(無)");
-            let display = format!("[{} → {}] {}", old, change.new_iacuc_no, animal.ear_tag);
+            let new = change.new_iacuc_no.as_deref().unwrap_or("(無)");
+            let display = format!("[{old} → {new}] {}", animal.ear_tag);
             let (before_snapshot, after_snapshot) = IacucChangeSnapshot::pair(&before, &animal);
             AuditService::log_activity_tx(
                 &mut tx,

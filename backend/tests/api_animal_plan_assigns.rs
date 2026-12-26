@@ -201,3 +201,49 @@ async fn import_assigns_or_explains_why_not() {
     assert_eq!(row(&tags[2]), ("unassigned", Some(plan.as_str()), None));
     assert_eq!(row(&tags[3]), ("unassigned", None, None));
 }
+
+/// 填錯計畫的未分配動物可以清除計畫；已進入實驗的不行。
+#[tokio::test]
+#[serial]
+async fn plan_can_be_cleared_only_while_unassigned() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let plan = new_plan(&app).await;
+    let id = seed_animal(&app, "unassigned", Some(&plan)).await;
+
+    let body = json!({"status": "in_experiment", "iacuc_no": ""});
+    let (code, text) = put(&app, &token, id, body).await;
+    assert_eq!(code, 400, "{text}");
+
+    // 隔離期未滿也能清除：清除不是分配
+    sqlx::query("UPDATE animals SET entry_date = $2 WHERE id = $1")
+        .bind(id)
+        .bind(days_ago(1))
+        .execute(&app.db_pool)
+        .await
+        .expect("still in quarantine");
+    let body = json!({"status": "unassigned", "iacuc_no": ""});
+    let (code, text) = put(&app, &token, id, body).await;
+    assert_eq!(code, 200, "{text}");
+    assert_eq!(
+        state(&app, id).await,
+        ("unassigned".to_string(), None, None)
+    );
+    let (before, after): (Value, Value) = sqlx::query_as(
+        "SELECT before_data, after_data FROM user_activity_logs \
+         WHERE entity_id = $1 AND event_type = 'IACUC_CHANGE'",
+    )
+    .bind(id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("清除要留下稽核");
+    assert_eq!(before["iacuc_no"], plan.as_str());
+    assert!(after["iacuc_no"].is_null(), "{after}");
+
+    for status in ["in_experiment", "completed"] {
+        let id = seed_animal(&app, status, Some(&plan)).await;
+        let (code, text) = put(&app, &token, id, json!({"iacuc_no": ""})).await;
+        assert_eq!(code, 400, "{status}: {text}");
+        assert_eq!(state(&app, id).await.1.as_deref(), Some(plan.as_str()));
+    }
+}

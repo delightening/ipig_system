@@ -5350,6 +5350,7 @@
       "title": "Duplicate Ear Tag Warning"
     },
     "editPage": {
+      "clearIacuc": "Clear protocol number",
       "backToDetail": "Back to Animal Details",
       "basicInfo": "Basic Information",
       "basicInfoDescription": "Edit the animal's basic information",
