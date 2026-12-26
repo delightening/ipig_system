@@ -9,6 +9,22 @@ import { AxiosError } from 'axios'
 import i18n from '@/lib/i18n'
 
 /**
+ * 下載檔案的請求（`responseType: 'blob'`）失敗時，後端回的 JSON 錯誤也會被 axios
+ * 包成 Blob，`getApiErrorMessage` 讀不到訊息。這裡就地還原成 JSON 物件；
+ * 不是 JSON 或解析失敗就保持原樣。
+ */
+export async function unwrapBlobErrorData(error: AxiosError): Promise<void> {
+    const response = error.response
+    if (!response || !(response.data instanceof Blob)) return
+    if (!response.data.type.includes('application/json')) return
+    try {
+        response.data = JSON.parse(await response.data.text())
+    } catch {
+        // 保留原本的 Blob，由呼叫端顯示預設訊息
+    }
+}
+
+/**
  * 從 Axios 錯誤中取得使用者友善的錯誤訊息
  *
  * 後端回傳格式：

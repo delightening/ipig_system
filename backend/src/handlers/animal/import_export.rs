@@ -80,7 +80,7 @@ pub async fn export_animal_medical_data(
 
     let actor = ActorContext::User(current_user.clone());
     let resource_id = animal_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -97,10 +97,7 @@ pub async fn export_animal_medical_data(
             fingerprint,
         }),
     )
-    .await
-    {
-        tracing::error!("寫入匯出稽核與 PDF 存證失敗 (MEDICAL_EXPORT): {}", e);
-    }
+    .await?;
 
     Ok(response)
 }
@@ -153,7 +150,7 @@ pub async fn export_project_medical_data(
     // 回應產生成功才記 EXPORT_MEDICAL：渲染失敗不應在稽核留下「已匯出」
     let actor = ActorContext::User(current_user.clone());
     let resource_id = protocol_id.to_string();
-    if let Err(e) = pdf_artifact::record_export(
+    pdf_artifact::record_export_before_delivery(
         &state.db,
         &actor,
         ActivityLogEntry {
@@ -170,13 +167,7 @@ pub async fn export_project_medical_data(
             fingerprint,
         }),
     )
-    .await
-    {
-        tracing::error!(
-            protocol_id = %protocol_id,
-            "寫入匯出稽核與 PDF 存證失敗 (MEDICAL_EXPORT project): {e}"
-        );
-    }
+    .await?;
 
     Ok(response)
 }
