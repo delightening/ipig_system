@@ -18,6 +18,8 @@ interface BatchAssignDialogProps {
   selectedCount: number
   iacucNo: string
   onIacucNoChange: (value: string) => void
+  experimentDate: string
+  onExperimentDateChange: (value: string) => void
   onSubmit: () => void
   isPending: boolean
 }
@@ -28,6 +30,8 @@ export function BatchAssignDialog({
   selectedCount,
   iacucNo,
   onIacucNoChange,
+  experimentDate,
+  onExperimentDateChange,
   onSubmit,
   isPending,
 }: BatchAssignDialogProps) {
@@ -50,6 +54,16 @@ export function BatchAssignDialog({
               onChange={(e) => onIacucNoChange(e.target.value)}
               placeholder={t('animalPages.batchAssign.placeholder')}
             />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="experiment_date">{t('animalPages.editPage.experimentDate')}</Label>
+            <Input
+              id="experiment_date"
+              type="date"
+              value={experimentDate}
+              onChange={(e) => onExperimentDateChange(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">{t('animalPages.batchAssign.experimentDateHint')}</p>
           </div>
         </div>
         <DialogFooter>

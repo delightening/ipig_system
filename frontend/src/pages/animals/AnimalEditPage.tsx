@@ -15,6 +15,7 @@ import { toast } from '@/components/ui/use-toast'
 import { ArrowLeft, Loader2, Save, AlertCircle, FileEdit } from 'lucide-react'
 import { RequestCorrectionDialog } from '@/components/animal/RequestCorrectionDialog'
 import { SearchableSelect } from '@/components/ui/searchable-select'
+import { PlanAssignHint } from '@/components/animal/PlanAssignHint'
 import { AnimalEditReadOnlyFields } from './components/AnimalEditReadOnlyFields'
 import { useAnimalEdit } from './hooks/useAnimalEdit'
 
@@ -172,8 +173,9 @@ export function AnimalEditPage() {
               </div>
 
               <div className="space-y-2">
-                <Label>{t('animalPages.editPage.experimentDate')}</Label>
-                <Input type="date" {...register('experiment_date')} />
+                <Label htmlFor="experiment_date">{t('animalPages.editPage.experimentDate')}</Label>
+                <Input id="experiment_date" type="date" {...register('experiment_date')} />
+                <PlanAssignHint animal={animal} iacucNo={watchedIacucNo} />
               </div>
 
               {/* 備註 */}

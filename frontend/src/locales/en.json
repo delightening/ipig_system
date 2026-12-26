@@ -5321,7 +5321,12 @@
       "weightMax": "Max Weight (kg)",
       "weightMin": "Min Weight (kg)"
     },
+    "planAssignHint": {
+      "newPlan": "Saving with a protocol changes the status to In Experiment, and the protocol can no longer be changed. Today is used if no experiment date is given.",
+      "existingPlan": "This animal has a protocol but is still unassigned. Enter the experiment date and save to change it to In Experiment."
+    },
     "batchAssign": {
+      "experimentDateHint": "The actual assignment date. Today is used if left blank.",
       "confirm": "Confirm Assignment",
       "description": "Assign the {{count}} selected animals to the specified IACUC protocol",
       "placeholder": "e.g. PIG-114017",
@@ -5868,7 +5873,9 @@
         "dateFormat": "Date format: YYYY-MM-DD",
         "manualEntry": "Manual Entry",
         "batchImport": "Batch Import",
+        "warningsTitle": "Created, but some rows need attention",
         "basicNotes": {
+          "plan": "Protocol number (optional): assigns the animal to that protocol and sets it to In Experiment. Today is used if no experiment date is given",
           "earTagRequired": "Ear tag number is required and must be unique",
           "earTagRule": "Ear tag rule: numeric values are automatically converted to three digits (e.g. 1 becomes 001)",
           "entryWeightRequired": "Entry weight is required and must be a number greater than 0",
