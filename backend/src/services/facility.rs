@@ -913,7 +913,7 @@ impl FacilityService {
 
     /// 為清單內每個欄位算出在場頭數與地板面積檢視（一次查完所有欄位的動物體重，不逐欄查）。
     ///
-    /// 頭數直接數在場動物。資料表的 `pens.current_count` 已不再維護，不可讀取。
+    /// 頭數直接數在場動物，資料表不另存。
     async fn attach_live_animals(pool: &PgPool, pens: &mut [PenDetails]) -> Result<()> {
         if pens.is_empty() {
             return Ok(());

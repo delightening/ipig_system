@@ -27,8 +27,8 @@ async fn make_pen(
     let length = dimensions.map(|(l, _)| Decimal::from_str(l).expect("length"));
     let width = dimensions.map(|(_, w)| Decimal::from_str(w).expect("width"));
     sqlx::query(
-        "INSERT INTO pens (id, zone_id, code, capacity, current_count, length_m, width_m) \
-         VALUES ($1, $2, $3, $4, 0, $5, $6)",
+        "INSERT INTO pens (id, zone_id, code, capacity, length_m, width_m) \
+         VALUES ($1, $2, $3, $4, $5, $6)",
     )
     .bind(id)
     .bind(zone_id)

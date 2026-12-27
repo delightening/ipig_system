@@ -36,16 +36,14 @@ async fn seed(app: &TestApp, new_pen_capacity: i32) -> Seed {
     for capacity in [8, new_pen_capacity] {
         let id = Uuid::new_v4();
         let code = format!("X{}", id.simple().to_string()[..8].to_uppercase());
-        sqlx::query(
-            "INSERT INTO pens (id, zone_id, code, capacity, current_count) VALUES ($1,$2,$3,$4,0)",
-        )
-        .bind(id)
-        .bind(zone_id)
-        .bind(&code)
-        .bind(capacity)
-        .execute(&app.db_pool)
-        .await
-        .expect("insert pen");
+        sqlx::query("INSERT INTO pens (id, zone_id, code, capacity) VALUES ($1,$2,$3,$4)")
+            .bind(id)
+            .bind(zone_id)
+            .bind(&code)
+            .bind(capacity)
+            .execute(&app.db_pool)
+            .await
+            .expect("insert pen");
         pens.push((id, code));
     }
     let animal = insert_animal(app, user, pens[0].0, "euthanized", "PIG-TEST-EXIT").await;
