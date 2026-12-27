@@ -112,8 +112,14 @@ async fn check_attachment_permission(
             let protocol_id = parse_entity_uuid(entity_id)?;
             access::require_protocol_related_access(db, current_user, protocol_id).await?;
         }
-        "animal" | "pathology" => {
+        "animal" => {
             require_permission!(current_user, "animal.animal.edit");
+            let animal_id = parse_entity_uuid(entity_id)?;
+            access::require_animal_access(db, current_user, animal_id).await?;
+        }
+        "pathology" => {
+            // 與病理頁籤同一個權限碼（`get_animal_pathology_report`）。
+            require_permission!(current_user, "animal.pathology.view");
             let animal_id = parse_entity_uuid(entity_id)?;
             access::require_animal_access(db, current_user, animal_id).await?;
         }
@@ -330,8 +336,10 @@ pub async fn upload_pathology_report(
     Path(animal_id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Result<Json<Vec<UploadResponse>>> {
-    require_permission!(current_user, "animal.animal.edit");
+    require_permission!(current_user, "animal.pathology.upload");
     access::require_animal_access(&state.db, &current_user, animal_id).await?;
+    // 與 `upsert_pathology_report` 同一個前置條件：病理報告須先指派計畫。
+    access::require_animal_has_protocol(&state.db, animal_id).await?;
     let results = handle_upload(
         &state.db,
         current_user.id,

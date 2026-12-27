@@ -5931,7 +5931,6 @@
       "description": "Edit the animal's basic information (only fields marked as editable can be changed)",
       "readonlySection": "Basic Information (Read-only)",
       "editableSection": "Editable Fields",
-      "entryWeightHint": "Enter weight",
       "penHint": "e.g. A01",
       "iacucHint": "Select IACUC No.",
       "statusSection": "Status Information (For Reference Only)",

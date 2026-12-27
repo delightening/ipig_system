@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Download, Loader2, Trash2, Upload } from 'lucide-react'
 
-import api from '@/lib/api'
 import {
   listTemplateVersionDocuments,
   uploadTemplateVersionDocument,
@@ -15,6 +14,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { downloadFile } from '@/lib/download'
 
 /** 某計畫書範本版本的現行 SOP / 表單文件：列表 + 上傳 + 下載 + 刪除。 */
 export function TemplateVersionDocuments({ versionId }: { versionId: string }) {
@@ -45,17 +45,8 @@ export function TemplateVersionDocuments({ versionId }: { versionId: string }) {
   })
 
   const downloadMutation = useMutation({
-    mutationFn: async (doc: TemplateVersionDocument) => {
-      const res = await api.get(`/attachments/${doc.id}/download`, { responseType: 'blob' })
-      const url = window.URL.createObjectURL(new Blob([res.data]))
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', doc.file_name)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      window.URL.revokeObjectURL(url)
-    },
+    mutationFn: (doc: TemplateVersionDocument) =>
+      downloadFile(`/attachments/${doc.id}`, doc.file_name),
     onError: (e: unknown) => toast({ title: t('common.error'), description: getApiErrorMessage(e, t('protocolPages.templateVersions.documents.downloadFailed')), variant: 'destructive' }),
   })
 

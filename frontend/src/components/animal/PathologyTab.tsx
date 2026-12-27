@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { GuestHide } from '@/components/ui/guest-hide'
 import { Can } from '@/components/auth'
 import { PERMISSIONS } from '@/lib/permissions.generated'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import api, { AnimalPathologyReport } from '@/lib/api'
+import api from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { FileUpload, FileInfo } from '@/components/ui/file-upload'
@@ -26,11 +26,19 @@ import {
 } from '@/components/ui/dialog'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { downloadFile } from '@/lib/download'
 import { Upload, Download, FileText, Loader2 } from 'lucide-react'
 import { TableEmptyRow } from '@/components/ui/empty-state'
 import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { formatFileSize, uiLocale } from '@/lib/utils'
+
+interface PathologyAttachment {
+  id: string
+  file_name: string
+  file_size: number
+  created_at: string
+}
 
 interface PathologyTabProps {
   animalId: string
@@ -44,36 +52,73 @@ export function PathologyTab({ animalId, earTag }: PathologyTabProps) {
   const [showUploadDialog, setShowUploadDialog] = useState(false)
   const [files, setFiles] = useState<FileInfo[]>([])
 
-  const { data: pathology } = useQuery({
+  // 選檔後先留在瀏覽器，按「上傳」才送出；FileInfo 只有檔名與大小，檔案本體存在這裡
+  const pendingFilesRef = useRef<Map<string, File>>(new Map())
+
+  const { data: attachments } = useQuery({
     queryKey: ['animal-pathology', animalId],
     queryFn: async () => {
-      const res = await api.get<AnimalPathologyReport>(`/animals/${animalId}/pathology`)
+      const res = await api.get<PathologyAttachment[]>('/attachments', {
+        params: { entity_type: 'pathology', entity_id: animalId },
+      })
       return res.data
     },
     staleTime: 30_000,
   })
 
-  const { sortedData: sortedAttachments, sort, toggleSort } = useTableSort(pathology?.attachments)
+  const { sortedData: sortedAttachments, sort, toggleSort } = useTableSort(attachments)
+  const rows = sortedAttachments ?? attachments ?? []
+
+  const holdFile = async (file: File): Promise<FileInfo> => {
+    const id = crypto.randomUUID()
+    pendingFilesRef.current.set(id, file)
+    return { id, file_name: file.name, file_path: '', file_size: file.size, file_type: file.type }
+  }
+
+  const closeUploadDialog = () => {
+    setShowUploadDialog(false)
+    setFiles([])
+    pendingFilesRef.current.clear()
+  }
 
   const uploadMutation = useMutation({
+    // 一次送一個檔案：後端限制的是整個請求的大小
     mutationFn: async (uploadFiles: FileInfo[]) => {
-      return api.post(`/animals/${animalId}/pathology/upload`, {
-        files: uploadFiles.map((f) => ({
-          file_name: f.file_name,
-          file_size: f.file_size,
-        })),
-      })
+      for (const info of uploadFiles) {
+        const file = pendingFilesRef.current.get(info.id)
+        if (!file) continue
+        const body = new FormData()
+        body.append('file', file)
+        await api.post(`/animals/${animalId}/pathology/attachments`, body, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+        // 傳完就移除，中途失敗時重按「上傳」不會重複傳已成功的檔案
+        pendingFilesRef.current.delete(info.id)
+        setFiles((prev) => prev.filter((f) => f.id !== info.id))
+      }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['animal-pathology', animalId] })
       toast({ title: t('common.success'), description: t('animalRecords.pathology.uploaded') })
-      setShowUploadDialog(false)
-      setFiles([])
+      closeUploadDialog()
     },
     onError: (error: unknown) => {
       toast({
         title: t('common.error'),
         description: getApiErrorMessage(error, t('animalRecords.pathology.uploadFailed')),
+        variant: 'destructive',
+      })
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['animal-pathology', animalId] })
+    },
+  })
+
+  const downloadMutation = useMutation({
+    mutationFn: (file: PathologyAttachment) => downloadFile(`/attachments/${file.id}`, file.file_name),
+    onError: (error: unknown) => {
+      toast({
+        title: t('common.error'),
+        description: getApiErrorMessage(error, t('common.downloadFailed')),
         variant: 'destructive',
       })
     },
@@ -111,16 +156,16 @@ export function PathologyTab({ animalId, earTag }: PathologyTabProps) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {!pathology || !pathology.attachments || pathology.attachments.length === 0 ? (
+                  {rows.length === 0 ? (
                     <TableEmptyRow colSpan={4} icon={FileText} title={t('animalRecords.pathology.emptyTitle')} />
                   ) : (
-                    (sortedAttachments ?? pathology.attachments).map((file) => (
+                    rows.map((file) => (
                       <TableRow key={file.id}>
                         <TableCell style={{ minWidth: 150 }} className="font-medium whitespace-normal break-words">{file.file_name}</TableCell>
                         <TableCell style={{ width: 90 }}>{formatFileSize(file.file_size)}</TableCell>
                         <TableCell style={{ width: 160 }} className="text-xs text-muted-foreground">{new Date(file.created_at).toLocaleString(uiLocale(), { timeZone: 'Asia/Taipei' })}</TableCell>
                         <TableCell style={{ width: 48 }} className="text-right">
-                          <Button variant="outline" size="icon" title={t('animalRecords.pathology.download')}>
+                          <Button variant="outline" size="icon" title={t('animalRecords.pathology.download')} onClick={() => downloadMutation.mutate(file)} disabled={downloadMutation.isPending}>
                             <Download className="h-4 w-4" />
                           </Button>
                         </TableCell>
@@ -133,13 +178,13 @@ export function PathologyTab({ animalId, earTag }: PathologyTabProps) {
 
             {/* ── Card view: container < 600px ── */}
             <div className="@[600px]:hidden space-y-3 py-1">
-              {!pathology || !pathology.attachments || pathology.attachments.length === 0 ? (
+              {rows.length === 0 ? (
                 <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
                   <FileText className="h-8 w-8" />
                   <p className="text-sm">{t('animalRecords.pathology.emptyTitle')}</p>
                 </div>
               ) : (
-                (sortedAttachments ?? pathology.attachments).map((file) => (
+                rows.map((file) => (
                   <div key={file.id} className="rounded-lg border bg-card p-3 space-y-2">
                     <div className="flex items-start gap-2 text-sm font-medium text-foreground break-all">
                       <FileText className="h-4 w-4 shrink-0 mt-0.5 text-muted-foreground" />
@@ -151,7 +196,7 @@ export function PathologyTab({ animalId, earTag }: PathologyTabProps) {
                       {formatFileSize(file.file_size)}
                     </div>
                     <div className="flex justify-end pt-1 border-t">
-                      <Button variant="outline" size="icon" title={t('animalRecords.pathology.download')}>
+                      <Button variant="outline" size="icon" title={t('animalRecords.pathology.download')} onClick={() => downloadMutation.mutate(file)} disabled={downloadMutation.isPending}>
                         <Download className="h-4 w-4" />
                       </Button>
                     </div>
@@ -164,7 +209,7 @@ export function PathologyTab({ animalId, earTag }: PathologyTabProps) {
         </CardContent>
       </Card>
 
-      <Dialog open={showUploadDialog} onOpenChange={setShowUploadDialog}>
+      <Dialog open={showUploadDialog} onOpenChange={(open) => { if (open) setShowUploadDialog(true); else if (!uploadMutation.isPending) closeUploadDialog() }}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('animalRecords.pathology.uploadTitle')}</DialogTitle>
@@ -174,14 +219,16 @@ export function PathologyTab({ animalId, earTag }: PathologyTabProps) {
             <FileUpload
               value={files}
               onChange={setFiles}
-              accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,.tiff"
+              onUpload={holdFile}
+              disabled={uploadMutation.isPending}
+              accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
               placeholder={t('animalRecords.pathology.dropPlaceholder')}
-              maxSize={50}
+              maxSize={25}
               maxFiles={20}
             />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowUploadDialog(false)}>
+            <Button variant="outline" onClick={closeUploadDialog} disabled={uploadMutation.isPending}>
               {t('common.cancel')}
             </Button>
             <Button

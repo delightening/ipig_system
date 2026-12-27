@@ -264,6 +264,7 @@ impl EquipmentService {
             new_status = MaintenanceStatus::PendingReview;
         }
 
+        let reported_at = payload.reported_at.unwrap_or(existing.reported_at);
         let completed_at = payload.completed_at.or(existing.completed_at);
         let problem_desc = payload
             .problem_description
@@ -294,6 +295,7 @@ impl EquipmentService {
             SET status = $2, completed_at = $3, problem_description = $4,
                 repair_content = $5, repair_partner_id = $6,
                 maintenance_items = $7, performed_by = $8, notes = $9,
+                reported_at = $10,
                 updated_at = NOW()
             WHERE id = $1
             RETURNING *
@@ -308,6 +310,7 @@ impl EquipmentService {
         .bind(maint_items)
         .bind(performed)
         .bind(notes)
+        .bind(reported_at)
         .fetch_one(&mut **tx)
         .await?;
 

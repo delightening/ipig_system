@@ -18,7 +18,9 @@ export function ChairmanLetterUpload({ protocolId }: { protocolId: string }) {
   const { data: attachments = [] } = useQuery({
     queryKey: ['protocol-attachments', protocolId],
     queryFn: async () =>
-      (await api.get<{ id: string; file_name: string }[]>(`/protocols/${protocolId}/attachments`)).data,
+      (await api.get<{ id: string; file_name: string }[]>('/attachments', {
+        params: { entity_type: 'protocol', entity_id: protocolId },
+      })).data,
     enabled: !!protocolId,
   })
 

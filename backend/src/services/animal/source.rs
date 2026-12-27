@@ -43,7 +43,7 @@ impl AnimalSourceService {
         let source = sqlx::query_as::<_, AnimalSource>(
             r#"
             INSERT INTO animal_sources (id, code, name, address, contact, phone, phone_ext, is_active, sort_order, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, true, 0, NOW(), NOW())
+            VALUES ($1, $2, $3, $4, $5, $6, $7, true, COALESCE($8, 0), NOW(), NOW())
             RETURNING *
             "#,
         )
@@ -54,6 +54,7 @@ impl AnimalSourceService {
         .bind(&req.contact)
         .bind(&req.phone)
         .bind(&req.phone_ext)
+        .bind(req.sort_order)
         .fetch_one(&mut *tx)
         .await?;
 

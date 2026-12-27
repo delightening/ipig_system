@@ -5931,7 +5931,6 @@
       "description": "編輯動物的基本資訊（僅可編輯標示為可編輯的欄位）",
       "readonlySection": "基本資訊（不可編輯）",
       "editableSection": "可編輯欄位",
-      "entryWeightHint": "輸入體重",
       "penHint": "如：A01",
       "iacucHint": "選擇 IACUC No.",
       "statusSection": "狀態資訊（僅供參考）",

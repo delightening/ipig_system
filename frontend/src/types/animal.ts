@@ -223,23 +223,6 @@ export interface VoidedSacrifice extends AnimalSacrifice {
     voided_by_name: string | null
 }
 
-// 病理報告
-export interface AnimalPathologyReport {
-    id: number
-    animal_id: string
-    attachments?: {
-        id: string
-        file_name: string
-        file_path: string
-        file_size: number
-        created_at: string
-    }[]
-    created_by?: string
-    created_by_name?: string
-    created_at: string
-    updated_at: string
-}
-
 // 猝死記錄
 export interface AnimalSuddenDeath {
     id: string

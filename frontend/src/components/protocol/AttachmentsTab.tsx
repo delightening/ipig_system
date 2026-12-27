@@ -16,6 +16,7 @@ import { toast } from '@/components/ui/use-toast'
 import { Download, Loader2, Paperclip, Trash2, Upload } from 'lucide-react'
 import { formatDateTime, formatFileSize } from '@/lib/utils'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { downloadFile } from '@/lib/download'
 import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
@@ -96,18 +97,8 @@ export function AttachmentsTab({ protocolId, canManageAttachments }: Attachments
   }
 
   const downloadAttachmentMutation = useMutation({
-    mutationFn: async (attachment: ProtocolAttachment) => {
-      const response = await api.get(`/attachments/${attachment.id}/download`, {
-        responseType: 'blob',
-      })
-      const url = window.URL.createObjectURL(new Blob([response.data]))
-      const link = document.createElement('a')
-      link.href = url
-      link.setAttribute('download', attachment.file_name)
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-    },
+    mutationFn: (attachment: ProtocolAttachment) =>
+      downloadFile(`/attachments/${attachment.id}`, attachment.file_name),
     onError: () => {
       toast({ title: t('common.error'), description: t('common.downloadFailed'), variant: 'destructive' })
     },
