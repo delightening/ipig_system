@@ -120,15 +120,13 @@ async fn seed_pen(app: &TestApp) -> Uuid {
         .execute(&app.db_pool)
         .await
         .expect("insert zone");
-    sqlx::query(
-        "INSERT INTO pens (id, zone_id, code, capacity, current_count) VALUES ($1, $2, $3, 0, 1)",
-    )
-    .bind(pid)
-    .bind(zid)
-    .bind(format!("P{}", &s[..8]))
-    .execute(&app.db_pool)
-    .await
-    .expect("insert pen");
+    sqlx::query("INSERT INTO pens (id, zone_id, code, capacity) VALUES ($1, $2, $3, 0)")
+        .bind(pid)
+        .bind(zid)
+        .bind(format!("P{}", &s[..8]))
+        .execute(&app.db_pool)
+        .await
+        .expect("insert pen");
     pid
 }
 

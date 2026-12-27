@@ -1,6 +1,6 @@
 //! 動物欄位的寫入端以 `pen_id` 為唯一來源（B 方案第 2 階段）。
 //!
-//! 背景：前端移動／編輯動物只送 `pen_location` 文字，過去 `pen_id` 與 `pens.current_count`
+//! 背景：前端移動／編輯動物只送 `pen_location` 文字，過去 `pen_id`
 //! 因此不會跟著動，造成「畫面對、資料庫過期」。現在後端把代碼解析成 `pen_id`，並以解析出的
 //! 欄位代碼回寫文字欄，兩欄在寫入當下一致；找不到或有歧義的代碼回 400，不猜。
 //!
@@ -20,16 +20,14 @@ async fn make_pen(app: &TestApp, zone_id: Uuid, capacity: i32) -> (Uuid, String)
     // `T` 不在 A–G 範圍，後端不會對它補零／改寫；後綴取 UUID 前 6 碼，同一個丟棄庫內不會撞名
     let id = Uuid::new_v4();
     let code = format!("T{}", id.simple().to_string()[..6].to_uppercase());
-    sqlx::query(
-        "INSERT INTO pens (id, zone_id, code, capacity, current_count) VALUES ($1, $2, $3, $4, 0)",
-    )
-    .bind(id)
-    .bind(zone_id)
-    .bind(&code)
-    .bind(capacity)
-    .execute(&app.db_pool)
-    .await
-    .expect("insert pen");
+    sqlx::query("INSERT INTO pens (id, zone_id, code, capacity) VALUES ($1, $2, $3, $4)")
+        .bind(id)
+        .bind(zone_id)
+        .bind(&code)
+        .bind(capacity)
+        .execute(&app.db_pool)
+        .await
+        .expect("insert pen");
     (id, code)
 }
 
@@ -164,15 +162,13 @@ async fn ambiguous_pen_code_is_rejected_instead_of_guessed() {
         .execute(&app.db_pool)
         .await
         .expect("insert zone");
-    sqlx::query(
-        "INSERT INTO pens (id, zone_id, code, capacity, current_count) VALUES ($1, $2, $3, 4, 0)",
-    )
-    .bind(Uuid::new_v4())
-    .bind(other_zone)
-    .bind(&code)
-    .execute(&app.db_pool)
-    .await
-    .expect("insert duplicate-code pen");
+    sqlx::query("INSERT INTO pens (id, zone_id, code, capacity) VALUES ($1, $2, $3, 4)")
+        .bind(Uuid::new_v4())
+        .bind(other_zone)
+        .bind(&code)
+        .execute(&app.db_pool)
+        .await
+        .expect("insert duplicate-code pen");
 
     let res = app
         .auth_post(

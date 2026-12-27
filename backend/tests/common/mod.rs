@@ -71,8 +71,8 @@ pub async fn ensure_fixture_pen(pool: &PgPool) -> (uuid::Uuid, uuid::Uuid) {
     // 之後的 `A-01` 請求變成歧義。動態 SQL 已審視：只拼入寫死的運算式，沒有使用者輸入。
     let canonical_code = erp_backend::repositories::pen::canonical_code_expr("code");
     let seed_pen_sql = format!(
-        "INSERT INTO pens (id, zone_id, code, capacity, current_count) \
-         SELECT $1, $2, 'A01', 0, 0 \
+        "INSERT INTO pens (id, zone_id, code, capacity) \
+         SELECT $1, $2, 'A01', 0 \
          WHERE NOT EXISTS (SELECT 1 FROM pens WHERE is_active AND {canonical_code} = 'A01')"
     );
     sqlx::query(sqlx::AssertSqlSafe(seed_pen_sql))
