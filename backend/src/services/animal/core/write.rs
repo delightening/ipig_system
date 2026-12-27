@@ -174,21 +174,19 @@ impl AnimalService {
     /// 耳號重複守衛。
     ///
     /// 同耳號**且**同出生日期一律擋（`force_create` 也跳不過）；僅耳號相同時回可確認的
-    /// 警告，由呼叫端帶 `force_create` 再送一次。查詢僅含未刪除且未進終態的動物。
+    /// 警告，由呼叫端帶 `force_create` 再送一次。查詢僅含未刪除且在場的動物；
+    /// 已轉出的不算（使用者 2026-12-27 決定），耳號可以重新使用。
     async fn guard_duplicate_ear_tag(
         pool: &PgPool,
         ear_tag: &str,
         req: &CreateAnimalRequest,
     ) -> Result<()> {
         let existing: Vec<(Uuid, Option<chrono::NaiveDate>, String, Option<String>)> =
-            sqlx::query_as(
-                r#"
-            SELECT id, birth_date, status::text, pen_location
-            FROM animals
-            WHERE ear_tag = $1 AND deleted_at IS NULL
-            AND status NOT IN ('euthanized', 'sudden_death')
-            "#,
-            )
+            sqlx::query_as(concat!(
+                "SELECT id, birth_date, status::text, pen_location FROM animals \
+                 WHERE ear_tag = $1 AND deleted_at IS NULL AND ",
+                crate::animal_on_site!("status")
+            ))
             .bind(ear_tag)
             .fetch_all(pool)
             .await?;

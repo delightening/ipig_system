@@ -417,17 +417,17 @@ async fn active_in_overview(app: &TestApp) -> i64 {
         .expect("active_animals")
 }
 
-/// 耳號重複檢查的「存活」只排除死亡，**已轉出仍算存活**，與上面的規則不同。
-/// 是否要改由使用者決定；整併時不得順手統一。
+/// 耳號重複檢查只看在場動物：死亡或已轉出的，耳號可以重新使用。
 #[tokio::test]
 #[serial]
-async fn ear_tag_guard_still_counts_transferred_animals_as_live() {
+async fn ear_tag_of_an_animal_that_left_can_be_reused() {
     let app = TestApp::spawn().await;
     let token = app.login_as_admin().await;
     let site = seed_site(&app).await;
 
     for (status, blocked) in [
-        (AnimalStatus::Transferred, true),
+        (AnimalStatus::InExperiment, true),
+        (AnimalStatus::Transferred, false),
         (AnimalStatus::Euthanized, false),
         (AnimalStatus::SuddenDeath, false),
     ] {

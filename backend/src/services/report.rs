@@ -14,6 +14,37 @@ use crate::{
 
 pub struct ReportService;
 
+/// 領用／銷貨明細每一行的成本：接在 `d`（單據）、`od`（被沖銷的原單）、`dl`、`p` 之後，
+/// 提供 `cost.per_uom`（每一個單據單位的成本，查無成本時為 NULL）。
+fn issue_line_cost_join() -> String {
+    format!(
+        r#"
+            LEFT JOIN product_uom_conversions conv
+                ON conv.product_id = dl.product_id AND conv.uom = dl.uom
+            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = dl.product_id
+            -- 核准時記下的數量與成本。沖銷單的明細不會自己產生流水，要看原單的同一行。
+            LEFT JOIN LATERAL (
+                SELECT sl.qty_base, sl.unit_cost
+                FROM document_lines src
+                INNER JOIN stock_ledger sl
+                    ON sl.line_id = src.id AND sl.doc_id = src.document_id AND sl.direction = 'out'
+                WHERE src.document_id = COALESCE(od.id, d.id) AND src.line_no = dl.line_no
+                LIMIT 1
+            ) issued ON true
+            -- 換算成「每一個領用單位」的成本。未核准或舊單沒有記成本時，以目前平均成本估計。
+            CROSS JOIN LATERAL (
+                SELECT COALESCE(
+                    dl.unit_price,
+                    COALESCE(issued.unit_cost, pac.avg_cost) * COALESCE(
+                        issued.qty_base / NULLIF(dl.qty, 0),
+                        CASE WHEN dl.uom = p.base_uom THEN 1 ELSE conv.factor_to_base END
+                    )
+                ) AS per_uom
+            ) cost
+            "#
+    )
+}
+
 /// 庫存現況報表
 #[derive(Debug, FromRow, serde::Serialize)]
 pub struct StockOnHandReport {
@@ -372,7 +403,8 @@ impl ReportService {
 
     /// 銷貨明細報表
     pub async fn sales_lines(pool: &PgPool, query: &ReportQuery) -> Result<Vec<SalesLinesReport>> {
-        // SQL-SAFE: 只嵌入編譯期常數 PRODUCT_AVG_COST_SQL，篩選值一律 push_bind
+        let cost_join = issue_line_cost_join();
+        // SQL-SAFE: cost_join 只由編譯期常數組成，篩選值一律 push_bind
         let mut qb = sqlx::QueryBuilder::new(format!(
             r#"
             SELECT
@@ -401,28 +433,7 @@ impl ReportService {
             LEFT JOIN partners pa ON d.partner_id = pa.id
             INNER JOIN users u1 ON d.created_by = u1.id
             LEFT JOIN users u2 ON d.approved_by = u2.id
-            LEFT JOIN product_uom_conversions conv
-                ON conv.product_id = dl.product_id AND conv.uom = dl.uom
-            LEFT JOIN ({PRODUCT_AVG_COST_SQL}) pac ON pac.product_id = dl.product_id
-            -- 核准時記下的數量與成本。沖銷單的明細不會自己產生流水，要看原單的同一行。
-            LEFT JOIN LATERAL (
-                SELECT sl.qty_base, sl.unit_cost
-                FROM document_lines src
-                INNER JOIN stock_ledger sl
-                    ON sl.line_id = src.id AND sl.doc_id = src.document_id AND sl.direction = 'out'
-                WHERE src.document_id = COALESCE(od.id, d.id) AND src.line_no = dl.line_no
-                LIMIT 1
-            ) issued ON true
-            -- 換算成「每一個領用單位」的成本。未核准或舊單沒有記成本時，以目前平均成本估計。
-            CROSS JOIN LATERAL (
-                SELECT COALESCE(
-                    dl.unit_price,
-                    COALESCE(issued.unit_cost, pac.avg_cost) * COALESCE(
-                        issued.qty_base / NULLIF(dl.qty, 0),
-                        CASE WHEN dl.uom = p.base_uom THEN 1 ELSE conv.factor_to_base END
-                    )
-                ) AS per_uom
-            ) cost
+            {cost_join}
             WHERE COALESCE(od.doc_type, d.doc_type) = 'SO'
             "#
         ));
@@ -451,6 +462,35 @@ impl ReportService {
             .fetch_all(pool)
             .await?;
         Ok(results)
+    }
+
+    /// 月報的銷貨彙總：期間內已核准銷貨單的明細筆數與金額。
+    ///
+    /// 沒有單價的明細以加權平均成本計，並換算單位，與 [`Self::sales_lines`] 相同。
+    pub async fn sales_summary(
+        pool: &PgPool,
+        first_day: NaiveDate,
+        last_day: NaiveDate,
+    ) -> Result<(i64, Option<Decimal>)> {
+        let cost_join = issue_line_cost_join();
+        // SQL-SAFE: cost_join 只由編譯期常數組成，日期走 bind
+        let row = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            r#"
+            SELECT COUNT(*), SUM(ROUND(dl.qty * COALESCE(cost.per_uom, 0), 4))
+            FROM documents d
+            LEFT JOIN documents od ON od.id = d.reverses_doc_id
+            INNER JOIN document_lines dl ON d.id = dl.document_id
+            INNER JOIN products p ON dl.product_id = p.id
+            {cost_join}
+            WHERE d.doc_type = 'SO' AND d.status = 'approved'
+              AND d.doc_date BETWEEN $1 AND $2
+            "#
+        )))
+        .bind(first_day)
+        .bind(last_day)
+        .fetch_one(pool)
+        .await?;
+        Ok(row)
     }
 
     /// 案件消耗報表（依計畫 × 品項統計內部領用）
