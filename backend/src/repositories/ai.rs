@@ -105,7 +105,7 @@ impl AiRepository {
                 (SELECT COUNT(*) FROM animals) as total_animals,
                 (SELECT COUNT(*) FROM animals WHERE deleted_at IS NULL AND "#, crate::animal_on_site!("status::text"), r#") as active_animals,
                 (SELECT COUNT(*) FROM protocols) as total_protocols,
-                (SELECT COUNT(*) FROM protocols WHERE status::text = 'approved') as active_protocols,
+                (SELECT COUNT(*) FROM protocols WHERE status IN ('APPROVED', 'APPROVED_WITH_CONDITIONS')) as active_protocols,
                 (SELECT COUNT(*) FROM animal_observations WHERE created_at >= now() - INTERVAL '30 days' AND animal_id IN (SELECT id FROM animals WHERE deleted_at IS NULL)) as observations_30d,
                 (SELECT COUNT(*) FROM animal_surgeries WHERE created_at >= now() - INTERVAL '30 days' AND animal_id IN (SELECT id FROM animals WHERE deleted_at IS NULL)) as surgeries_30d,
                 (SELECT COUNT(*) FROM facilities WHERE is_active = true) as facilities_count"#),
@@ -294,7 +294,7 @@ impl AiRepository {
         let status = filters.get("status").and_then(|v| v.as_str());
 
         let count: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM protocols WHERE ($1::text IS NULL OR status::text = $1)",
+            "SELECT COUNT(*) FROM protocols WHERE ($1::text IS NULL OR status::text = UPPER($1))",
         )
         .bind(status)
         .fetch_one(pool)
@@ -305,7 +305,7 @@ impl AiRepository {
                       p.status::text, p.created_at
                FROM protocols p
                LEFT JOIN users u ON p.pi_user_id = u.id
-               WHERE ($1::text IS NULL OR p.status::text = $1)
+               WHERE ($1::text IS NULL OR p.status::text = UPPER($1))
                ORDER BY p.created_at DESC
                LIMIT $2 OFFSET $3"#,
             pi_name = crate::utils::pi_sql::pi_display_name("u.display_name"),
@@ -314,7 +314,7 @@ impl AiRepository {
             _,
             (
                 uuid::Uuid,
-                String,
+                Option<String>,
                 String,
                 Option<String>,
                 String,

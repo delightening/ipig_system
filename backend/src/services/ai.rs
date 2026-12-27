@@ -276,7 +276,7 @@ impl AiService {
                     name: "animals".to_string(),
                     description: "實驗動物基本資料，包含耳標、品種、狀態、所屬計畫等".to_string(),
                     available_filters: vec![
-                        filter_field("status", "string", "動物狀態", Some("alive")),
+                        filter_field("status", "string", "動物狀態", Some("in_experiment")),
                         filter_field("breed", "string", "品種", Some("Lanyu")),
                         filter_field("keyword", "string", "搜尋耳標或名稱", None),
                     ],
@@ -321,7 +321,7 @@ impl AiService {
                         "status",
                         "string",
                         "計畫狀態",
-                        Some("approved"),
+                        Some("APPROVED"),
                     )],
                     available_sort_fields: vec!["created_at".to_string()],
                 },
@@ -381,15 +381,15 @@ impl AiService {
     fn generate_summary(domain: &AiQueryDomain, total: i64, data: &[serde_json::Value]) -> String {
         match domain {
             AiQueryDomain::Animals => {
-                let alive = data
+                let in_experiment = data
                     .iter()
-                    .filter(|d| d["status"].as_str() == Some("alive"))
+                    .filter(|d| d["status"].as_str() == Some("in_experiment"))
                     .count();
                 format!(
-                    "共 {} 筆動物資料，本頁顯示 {} 筆（其中 {} 筆狀態為 alive）",
+                    "共 {} 筆動物資料，本頁顯示 {} 筆（其中 {} 筆實驗中）",
                     total,
                     data.len(),
-                    alive
+                    in_experiment
                 )
             }
             AiQueryDomain::Observations => {
@@ -398,7 +398,12 @@ impl AiService {
             AiQueryDomain::Protocols => {
                 let approved = data
                     .iter()
-                    .filter(|d| d["status"].as_str() == Some("approved"))
+                    .filter(|d| {
+                        matches!(
+                            d["status"].as_str(),
+                            Some("APPROVED" | "APPROVED_WITH_CONDITIONS")
+                        )
+                    })
                     .count();
                 format!(
                     "共 {} 筆計畫，本頁顯示 {} 筆（其中 {} 筆已核准）",
