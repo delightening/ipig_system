@@ -56,6 +56,24 @@ macro_rules! animal_on_site {
     };
 }
 
+/// SQL 運算式「計畫書核准的豬數」：動物清單每列 `number` 的前導整數加總，沒填為 0。
+///
+/// 展開成字串常值，供 `concat!` 組成靜態 SQL；參數是計畫書內容欄位，例如 `"p.working_content"`。
+#[macro_export]
+macro_rules! approved_pig_count {
+    ($content:literal) => {
+        concat!(
+            "CASE WHEN jsonb_typeof(",
+            $content,
+            "->'animals'->'animals') = 'array' THEN \
+             COALESCE((SELECT SUM(NULLIF(substring(e->>'number' FROM '^\\d+'), '')::int) \
+             FROM jsonb_array_elements(",
+            $content,
+            "->'animals'->'animals') e), 0)::bigint ELSE 0::bigint END"
+        )
+    };
+}
+
 /// 以台灣時間的日曆日（含起訖兩日）篩選 `timestamptz` 欄位，附加在既有的 `WHERE` 之後。
 ///
 /// 裸日期直接跟 `timestamptz` 比時，PostgreSQL 會用 session 時區（實際上是 UTC）解讀成午夜，

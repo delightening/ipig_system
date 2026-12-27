@@ -1,6 +1,6 @@
 //! AI 接口 Service 層：核心業務邏輯
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -13,6 +13,7 @@ use crate::services::{
     audit::{ActivityLogEntry, AuditEntity},
     AuditService,
 };
+use crate::time::today_taiwan_naive;
 use crate::{AppError, Result};
 
 pub struct AiService;
@@ -210,6 +211,22 @@ impl AiService {
         })
     }
 
+    /// 桌面工作儀表
+    pub async fn get_dashboard(pool: &PgPool) -> Result<AiDashboardResponse> {
+        let today = today_taiwan_naive();
+        let (pigs, rows, staff) = tokio::try_join!(
+            AiRepository::dashboard_pigs(pool, today),
+            AiRepository::dashboard_cases(pool),
+            AiRepository::dashboard_staff(pool),
+        )?;
+        Ok(AiDashboardResponse {
+            pigs,
+            active_cases: rows.len() as i64,
+            staff: group_cases_by_sd(staff, rows, today),
+            generated_at: Utc::now(),
+        })
+    }
+
     /// 執行 AI 資料查詢
     pub async fn execute_query(pool: &PgPool, req: &AiQueryRequest) -> Result<AiQueryResponse> {
         let per_page = req.per_page.clamp(1, 100);
@@ -276,7 +293,7 @@ impl AiService {
                     name: "animals".to_string(),
                     description: "實驗動物基本資料，包含耳標、品種、狀態、所屬計畫等".to_string(),
                     available_filters: vec![
-                        filter_field("status", "string", "動物狀態", Some("alive")),
+                        filter_field("status", "string", "動物狀態", Some("in_experiment")),
                         filter_field("breed", "string", "品種", Some("Lanyu")),
                         filter_field("keyword", "string", "搜尋耳標或名稱", None),
                     ],
@@ -321,7 +338,7 @@ impl AiService {
                         "status",
                         "string",
                         "計畫狀態",
-                        Some("approved"),
+                        Some("APPROVED"),
                     )],
                     available_sort_fields: vec!["created_at".to_string()],
                 },
@@ -381,15 +398,15 @@ impl AiService {
     fn generate_summary(domain: &AiQueryDomain, total: i64, data: &[serde_json::Value]) -> String {
         match domain {
             AiQueryDomain::Animals => {
-                let alive = data
+                let in_experiment = data
                     .iter()
-                    .filter(|d| d["status"].as_str() == Some("alive"))
+                    .filter(|d| d["status"].as_str() == Some("in_experiment"))
                     .count();
                 format!(
-                    "共 {} 筆動物資料，本頁顯示 {} 筆（其中 {} 筆狀態為 alive）",
+                    "共 {} 筆動物資料，本頁顯示 {} 筆（其中 {} 筆實驗中）",
                     total,
                     data.len(),
-                    alive
+                    in_experiment
                 )
             }
             AiQueryDomain::Observations => {
@@ -398,7 +415,12 @@ impl AiService {
             AiQueryDomain::Protocols => {
                 let approved = data
                     .iter()
-                    .filter(|d| d["status"].as_str() == Some("approved"))
+                    .filter(|d| {
+                        matches!(
+                            d["status"].as_str(),
+                            Some("APPROVED" | "APPROVED_WITH_CONDITIONS")
+                        )
+                    })
                     .count();
                 format!(
                     "共 {} 筆計畫，本頁顯示 {} 筆（其中 {} 筆已核准）",
@@ -410,6 +432,58 @@ impl AiService {
             _ => format!("共 {} 筆資料，本頁顯示 {} 筆", total, data.len()),
         }
     }
+}
+
+/// 把案子分到各 SD 底下。SD 已離職或不是試驗人員時仍列出，案子不會消失；
+/// 未指派的案子集中成最後一列。
+fn group_cases_by_sd(
+    staff: Vec<(Uuid, String)>,
+    rows: Vec<DashboardCaseRow>,
+    today: NaiveDate,
+) -> Vec<DashboardStaff> {
+    let mut groups: Vec<DashboardStaff> = staff
+        .into_iter()
+        .map(|(id, name)| DashboardStaff {
+            id: Some(id),
+            name,
+            cases: Vec::new(),
+        })
+        .collect();
+    let mut unassigned = Vec::new();
+    for row in rows {
+        let stage = DashboardStage::infer(&row);
+        let case = DashboardCase {
+            id: row.id,
+            iacuc_no: row.iacuc_no,
+            title: row.title,
+            pigs_approved: row.approved,
+            pigs_used: row.used,
+            has_surgery: row.has_surgery,
+            stage,
+            end_date: row.end_date,
+            overdue_days: row.end_date.map_or(0, |d| (today - d).num_days().max(0)),
+        };
+        let Some(sd_id) = row.sd_id else {
+            unassigned.push(case);
+            continue;
+        };
+        match groups.iter_mut().find(|g| g.id == Some(sd_id)) {
+            Some(group) => group.cases.push(case),
+            None => groups.push(DashboardStaff {
+                id: Some(sd_id),
+                name: row.sd_name.unwrap_or_default(),
+                cases: vec![case],
+            }),
+        }
+    }
+    if !unassigned.is_empty() {
+        groups.push(DashboardStaff {
+            id: None,
+            name: "未指派".to_string(),
+            cases: unassigned,
+        });
+    }
+    groups
 }
 
 fn filter_field(field: &str, field_type: &str, desc: &str, example: Option<&str>) -> AiFilterField {

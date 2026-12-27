@@ -472,18 +472,20 @@ impl PlannedExperimentService {
         // 3) 已核准 protocol 群組（Phase 5：列出全部 APPROVED / APPROVED_WITH_CONDITIONS，
         //    含尚無動物的空計劃以露出缺口；Closed / Suspended / 未核准由狀態過濾自動排除）。
         //    demand 取 animals[].number 前導整數加總。
-        let protocols = sqlx::query_as::<_, (Uuid, Option<String>, Option<String>, Option<String>, i64)>(
+        let protocols = sqlx::query_as::<
+            _,
+            (Uuid, Option<String>, Option<String>, Option<String>, i64),
+        >(concat!(
             r#"SELECT p.id, p.iacuc_no,
                       NULLIF(p.working_content->'basic'->'sponsor'->>'name', '') AS unit,
                       NULLIF(p.working_content->'basic'->'pi'->>'name', '') AS pi_name,
-                      CASE WHEN jsonb_typeof(p.working_content->'animals'->'animals') = 'array' THEN
-                          COALESCE((SELECT SUM(NULLIF(substring(e->>'number' FROM '^\d+'), '')::int)
-                                    FROM jsonb_array_elements(p.working_content->'animals'->'animals') e), 0)::bigint
-                          ELSE 0::bigint END AS demand
+                      "#,
+            crate::approved_pig_count!("p.working_content"),
+            r#" AS demand
                FROM protocols p
                WHERE p.status IN ('APPROVED', 'APPROVED_WITH_CONDITIONS') AND p.iacuc_no IS NOT NULL
-               ORDER BY p.iacuc_no"#,
-        )
+               ORDER BY p.iacuc_no"#
+        ))
         .fetch_all(pool)
         .await?;
         for (id, iacuc_no, unit, pi_name, demand) in protocols {

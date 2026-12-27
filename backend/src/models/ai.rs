@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use utoipa::ToSchema;
@@ -188,4 +188,137 @@ pub struct AiSystemOverview {
     pub total_surgeries_30d: i64,
     pub facilities_count: i64,
     pub generated_at: DateTime<Utc>,
+}
+
+// ── 桌面工作儀表 ──
+
+/// 桌面工作儀表（`GET /ai/dashboard`）
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AiDashboardResponse {
+    pub pigs: DashboardPigs,
+    /// 進行中案子總數（已核准、未結案，不含飼養計畫）
+    pub active_cases: i64,
+    /// 每位計劃負責人（SD）一列，沒有案子的員工也列出；未指派 SD 的案子歸在最後一列
+    pub staff: Vec<DashboardStaff>,
+    pub generated_at: DateTime<Utc>,
+}
+
+/// 在場豬隻。三個分項互斥，相加等於 `total`。
+#[derive(Debug, Serialize, FromRow, ToSchema)]
+pub struct DashboardPigs {
+    pub total: i64,
+    /// 實驗中（不含掛在飼養計畫底下的豬）
+    pub in_experiment: i64,
+    /// 未實驗：已過隔離期、目前沒有在做試驗（含實驗完成、飼養計畫）
+    pub idle: i64,
+    /// 隔離期內
+    pub quarantine: i64,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DashboardStaff {
+    /// None = 未指派 SD
+    pub id: Option<Uuid>,
+    pub name: String,
+    pub cases: Vec<DashboardCase>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DashboardCase {
+    pub id: Uuid,
+    pub iacuc_no: Option<String>,
+    pub title: String,
+    /// 計畫書核准的豬數；0 = 計畫書沒有填數量
+    pub pigs_approved: i64,
+    /// 已分配到本案的豬數（含已完成與離場）
+    pub pigs_used: i64,
+    /// 計畫書有填手術內容。沒有的案子不會進入手術與追蹤階段
+    pub has_surgery: bool,
+    pub stage: DashboardStage,
+    pub end_date: Option<NaiveDate>,
+    /// 已超過結束日的天數；未逾期為 0
+    pub overdue_days: i64,
+}
+
+/// 案子階段。由現有紀錄推算，不另存。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DashboardStage {
+    /// 目前沒有豬在試驗，且名額還沒用完
+    Preparing,
+    /// 有豬在試驗，計畫書沒有手術內容
+    Running,
+    /// 有豬在試驗，還有豬沒有手術紀錄
+    Surgery,
+    /// 在試驗的豬都已有手術紀錄
+    FollowUp,
+    /// 名額用完，豬都做完了，等報告與結案
+    Reporting,
+}
+
+impl DashboardStage {
+    pub fn infer(row: &DashboardCaseRow) -> Self {
+        if row.active > 0 {
+            if !row.has_surgery {
+                Self::Running
+            } else if row.active > row.active_with_surgery {
+                Self::Surgery
+            } else {
+                Self::FollowUp
+            }
+        } else if row.used > 0 && row.used >= row.approved {
+            Self::Reporting
+        } else {
+            Self::Preparing
+        }
+    }
+}
+
+/// 儀表用的案子原始列
+#[derive(Debug, Default, FromRow)]
+pub struct DashboardCaseRow {
+    pub id: Uuid,
+    pub iacuc_no: Option<String>,
+    pub title: String,
+    pub sd_id: Option<Uuid>,
+    pub sd_name: Option<String>,
+    pub end_date: Option<NaiveDate>,
+    pub approved: i64,
+    pub has_surgery: bool,
+    pub used: i64,
+    pub active: i64,
+    pub active_with_surgery: i64,
+}
+
+#[cfg(test)]
+mod dashboard_stage_tests {
+    use super::{DashboardCaseRow, DashboardStage as S};
+
+    fn infer(has_surgery: bool, approved: i64, used: i64, active: i64, operated: i64) -> S {
+        S::infer(&DashboardCaseRow {
+            has_surgery,
+            approved,
+            used,
+            active,
+            active_with_surgery: operated,
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn infers_stage_from_counts() {
+        assert_eq!(infer(true, 6, 0, 0, 0), S::Preparing);
+        assert_eq!(infer(true, 6, 3, 3, 1), S::Surgery);
+        assert_eq!(infer(true, 6, 3, 3, 3), S::FollowUp);
+        assert_eq!(infer(true, 6, 3, 0, 0), S::Preparing, "兩批之間");
+        assert_eq!(infer(true, 6, 6, 0, 0), S::Reporting);
+        assert_eq!(infer(true, 0, 0, 0, 0), S::Preparing, "計畫書沒填數量");
+    }
+
+    #[test]
+    fn case_without_surgery_skips_surgery_stages() {
+        assert_eq!(infer(false, 6, 0, 0, 0), S::Preparing);
+        assert_eq!(infer(false, 6, 3, 3, 0), S::Running);
+        assert_eq!(infer(false, 6, 6, 0, 0), S::Reporting);
+    }
 }

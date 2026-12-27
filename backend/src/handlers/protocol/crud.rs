@@ -611,8 +611,16 @@ pub async fn get_protocol_animal_stats(
         FROM animals WHERE iacuc_no = $1 AND deleted_at IS NULL"#
     ).bind(&iacuc_no).fetch_one(&state.db).await?;
     let approved_count: (Option<i64>,) = sqlx::query_as(
-        r#"SELECT (working_content->>'animal_count')::bigint as approved_count FROM protocols WHERE id = $1"#
-    ).bind(id).fetch_one(&state.db).await?;
+        // 計畫書沒填數量時回 NULL，下面改用已分配的豬數
+        concat!(
+            "SELECT NULLIF(",
+            crate::approved_pig_count!("working_content"),
+            ", 0) FROM protocols WHERE id = $1"
+        ),
+    )
+    .bind(id)
+    .fetch_one(&state.db)
+    .await?;
     let approved = approved_count.0.unwrap_or(stats.2);
     let remaining = approved - stats.2;
     Ok(Json(serde_json::json!({
