@@ -13,6 +13,7 @@ use crate::{
         PiApproveEuthanasiaRequest, WithdrawEuthanasiaOrderRequest, DECISION_APPROVE_APPEAL,
         DECISION_REJECT_APPEAL,
     },
+    repositories::animal::mark_left,
     services::{
         audit::{ActivityLogEntry, AuditEntity},
         signature::DelegationRef,
@@ -1206,17 +1207,7 @@ impl EuthanasiaService {
         .ok_or_else(|| AppError::Conflict(CONFLICT_MSG.to_string()))?;
 
         // 動物狀態 → Euthanized；移出欄位
-        sqlx::query(
-            r#"
-            UPDATE animals
-            SET status = $1, pen_location = NULL, updated_at = NOW()
-            WHERE id = $2
-            "#,
-        )
-        .bind(AnimalStatus::Euthanized as AnimalStatus)
-        .bind(before.animal_id)
-        .execute(&mut *tx)
-        .await?;
+        mark_left(&mut tx, before.animal_id, AnimalStatus::Euthanized).await?;
 
         // 自動建立空犧牲紀錄供執行者填寫
         sqlx::query(

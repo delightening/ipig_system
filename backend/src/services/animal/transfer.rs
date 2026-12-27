@@ -9,6 +9,7 @@ use crate::{
         AssignTransferPlanRequest, CreateTransferRequest, DataBoundaryResponse,
         RejectTransferRequest, TransferVetEvaluation, VetEvaluateTransferRequest,
     },
+    repositories::animal::mark_left,
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
@@ -483,29 +484,6 @@ impl AnimalTransferService {
         Ok(updated)
     }
 
-    /// external 轉讓完成：動物交付其他機構、實際離場。
-    ///
-    /// `iacuc_no` 維持轉出計畫：動物此後不歸本院管理，在本院的紀錄仍屬原計畫；
-    /// 去向記在 `animal_transfers.to_institution` / `to_iacuc_no`。
-    ///
-    /// status 落到 `transferred`（終態）並清空 `pen_id` / `pen_location`。
-    ///
-    /// issue #180 前此分支也寫 `in_experiment`，導致已送出場的動物永遠顯示「實驗中」、
-    /// 且被 `repositories/ai.rs` 的 active_animals 統計成在養動物。
-    async fn apply_external_completion_tx(
-        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-        animal_id: Uuid,
-    ) -> Result<()> {
-        sqlx::query(
-            "UPDATE animals SET status = 'transferred', pen_location = NULL, pen_id = NULL, updated_at = NOW() WHERE id = $1"
-        )
-        .bind(animal_id)
-        .execute(&mut **tx)
-        .await?;
-
-        Ok(())
-    }
-
     /// internal 轉讓完成：動物留在本院，直接由計畫 A 進計畫 B。
     ///
     /// status 落到 `in_experiment`、欄位不動。
@@ -553,7 +531,7 @@ impl AnimalTransferService {
 
         // 鎖動物列並重驗狀態：發起時要求 `completed`，且 issue #180 起整個簽核期間狀態不變，
         // 所以走到這裡動物應仍是 `completed`。簽核期間若被登記為犧牲／猝死／已轉出，
-        // 下面兩個 apply_* 的無條件 UPDATE 會把終態覆寫回 `in_experiment` / `transferred`。
+        // 下面兩個分支的無條件 UPDATE 會把終態覆寫回 `in_experiment` / `transferred`。
         // 鎖順序（動物 → 轉讓）與 `initiate_transfer` 一致。
         let animal_status: AnimalStatus = sqlx::query_scalar(
             "SELECT status FROM animals WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
@@ -571,7 +549,9 @@ impl AnimalTransferService {
         }
 
         if before.transfer_type.as_str() == "external" {
-            Self::apply_external_completion_tx(&mut tx, before.animal_id).await?;
+            // `iacuc_no` 維持轉出計畫：動物此後不歸本院管理，在本院的紀錄仍屬原計畫；
+            // 去向記在 `animal_transfers.to_institution` / `to_iacuc_no`。
+            mark_left(&mut tx, before.animal_id, AnimalStatus::Transferred).await?;
         } else {
             let to_iacuc = before
                 .to_iacuc_no

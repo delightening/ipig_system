@@ -17,6 +17,7 @@
 //! 2026-08-11 第五輪訂正，原記 39 誤含一筆日誌字串，口徑見 PLAN.md）。
 
 pub mod ai;
+pub(crate) mod animal;
 pub mod equipment;
 
 pub use ai::AiRepository;

@@ -11,6 +11,7 @@ use crate::{
         CreateVaccinationRequest, ImportStatus, ImportType, UpdateVaccinationRequest,
         VoidedSacrifice,
     },
+    repositories::animal::mark_left,
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
@@ -429,12 +430,7 @@ impl AnimalMedicalService {
         // 犧牲確認時自動將動物狀態設為 euthanized；animal 已在 tx 內 FOR UPDATE 鎖住，
         // 此 UPDATE 安全。上方已驗過 can_transition_to，這裡無需重複檢查。
         if req.confirmed_sacrifice && !already_euthanized {
-            sqlx::query(
-                "UPDATE animals SET status = 'euthanized', pen_location = NULL, updated_at = NOW() WHERE id = $1",
-            )
-            .bind(animal_id)
-            .execute(&mut *tx)
-            .await?;
+            mark_left(&mut tx, animal_id, AnimalStatus::Euthanized).await?;
         }
 
         let iacuc = animal.iacuc_no.as_deref().unwrap_or("未指派");
@@ -565,12 +561,8 @@ impl AnimalMedicalService {
         .fetch_one(&mut *tx)
         .await?;
 
-        // Gemini PR #183 HIGH：猝死比照犧牲紀錄清 pen_location（動物已移出欄位）；
         // animal 已鎖，此處無需額外 status check。
-        sqlx::query("UPDATE animals SET status = 'sudden_death', pen_location = NULL, updated_at = NOW() WHERE id = $1")
-            .bind(animal_id)
-            .execute(&mut *tx)
-            .await?;
+        mark_left(&mut tx, animal_id, AnimalStatus::SuddenDeath).await?;
 
         let iacuc = animal.iacuc_no.as_deref().unwrap_or("未指派");
         let display = format!("[{}] {} - 猝死", iacuc, animal.ear_tag);
