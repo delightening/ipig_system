@@ -13,6 +13,7 @@ use crate::{
         PiApproveEuthanasiaRequest, WithdrawEuthanasiaOrderRequest, DECISION_APPROVE_APPEAL,
         DECISION_REJECT_APPEAL,
     },
+    repositories::animal::mark_left,
     services::{
         audit::{ActivityLogEntry, AuditEntity},
         signature::DelegationRef,
@@ -1176,6 +1177,20 @@ impl EuthanasiaService {
             )));
         }
 
+        // 核准後、執行前動物可能已登記猝死、犧牲或轉出；照樣執行會覆寫原本的離場紀錄。
+        // 鎖住動物列，與其他離場流程序列化。
+        let animal_status: AnimalStatus =
+            sqlx::query_scalar("SELECT status FROM animals WHERE id = $1 FOR UPDATE")
+                .bind(before.animal_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if animal_status.is_terminal() {
+            return Err(AppError::BusinessRule(format!(
+                "動物已離場（{}），不可再執行安樂死單",
+                animal_status.display_name()
+            )));
+        }
+
         let witness_id = require_witness_tx(&mut tx, executor_id, req.witness_user_id).await?;
 
         // UPDATE order — version optimistic lock
@@ -1206,17 +1221,7 @@ impl EuthanasiaService {
         .ok_or_else(|| AppError::Conflict(CONFLICT_MSG.to_string()))?;
 
         // 動物狀態 → Euthanized；移出欄位
-        sqlx::query(
-            r#"
-            UPDATE animals
-            SET status = $1, pen_location = NULL, updated_at = NOW()
-            WHERE id = $2
-            "#,
-        )
-        .bind(AnimalStatus::Euthanized as AnimalStatus)
-        .bind(before.animal_id)
-        .execute(&mut *tx)
-        .await?;
+        mark_left(&mut tx, before.animal_id, AnimalStatus::Euthanized).await?;
 
         // 自動建立空犧牲紀錄供執行者填寫
         sqlx::query(
