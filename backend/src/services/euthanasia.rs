@@ -1177,6 +1177,20 @@ impl EuthanasiaService {
             )));
         }
 
+        // 核准後、執行前動物可能已登記猝死、犧牲或轉出；照樣執行會覆寫原本的離場紀錄。
+        // 鎖住動物列，與其他離場流程序列化。
+        let animal_status: AnimalStatus =
+            sqlx::query_scalar("SELECT status FROM animals WHERE id = $1 FOR UPDATE")
+                .bind(before.animal_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if animal_status.is_terminal() {
+            return Err(AppError::BusinessRule(format!(
+                "動物已離場（{}），不可再執行安樂死單",
+                animal_status.display_name()
+            )));
+        }
+
         let witness_id = require_witness_tx(&mut tx, executor_id, req.witness_user_id).await?;
 
         // UPDATE order — version optimistic lock

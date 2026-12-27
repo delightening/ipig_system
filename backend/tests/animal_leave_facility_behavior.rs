@@ -140,33 +140,9 @@ fn assert_died_in(site: &Site, after: (String, Option<Uuid>, Option<String>)) {
     );
 }
 
-#[tokio::test]
-#[serial]
-async fn confirmed_sacrifice_recounts_pen() {
-    let app = TestApp::spawn().await;
-    let token = app.login_as_admin().await;
-    let (site, animal) = site_with_two(&app).await;
-    let path = format!("/api/v1/animals/{animal}/sacrifice");
-
-    let mut body = json!({ "sacrifice_date": "2026-06-15", "confirmed_sacrifice": false });
-    post_ok(&app, &token, &path, &body).await;
-    assert_eq!(pen_count(&app, site.pen).await, 2, "未確認不算離場");
-    assert_eq!(placement(&app, animal).await.0, "in_experiment");
-
-    body["confirmed_sacrifice"] = json!(true);
-    body["signature"] = json!({ "password": admin_password() });
-    post_ok(&app, &token, &path, &body).await;
-    assert_eq!(pen_count(&app, site.pen).await, 1);
-    assert_died_in(&site, placement(&app, animal).await);
-}
-
-#[tokio::test]
-#[serial]
-async fn executed_euthanasia_recounts_pen_and_later_confirmation_changes_nothing() {
-    let app = TestApp::spawn().await;
-    let token = app.login_as_admin().await;
-    let (site, animal) = site_with_two(&app).await;
-    let owner = admin_id(&app).await;
+/// 建立一張已核准的安樂死單；回傳單號與執行請求的內容。
+async fn approved_order(app: &TestApp, animal: Uuid) -> (Uuid, Value) {
+    let owner = admin_id(app).await;
 
     let witness = Uuid::new_v4();
     sqlx::query(
@@ -196,14 +172,45 @@ async fn executed_euthanasia_recounts_pen_and_later_confirmation_changes_nothing
     .execute(&app.db_pool)
     .await
     .expect("insert order");
+    let body = json!({
+        "password": admin_password(), "handwriting_svg": "<svg/>", "witness_user_id": witness
+    });
+    (order, body)
+}
+
+#[tokio::test]
+#[serial]
+async fn confirmed_sacrifice_recounts_pen() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let (site, animal) = site_with_two(&app).await;
+    let path = format!("/api/v1/animals/{animal}/sacrifice");
+
+    let mut body = json!({ "sacrifice_date": "2026-06-15", "confirmed_sacrifice": false });
+    post_ok(&app, &token, &path, &body).await;
+    assert_eq!(pen_count(&app, site.pen).await, 2, "未確認不算離場");
+    assert_eq!(placement(&app, animal).await.0, "in_experiment");
+
+    body["confirmed_sacrifice"] = json!(true);
+    body["signature"] = json!({ "password": admin_password() });
+    post_ok(&app, &token, &path, &body).await;
+    assert_eq!(pen_count(&app, site.pen).await, 1);
+    assert_died_in(&site, placement(&app, animal).await);
+}
+
+#[tokio::test]
+#[serial]
+async fn executed_euthanasia_recounts_pen_and_later_confirmation_changes_nothing() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let (site, animal) = site_with_two(&app).await;
+    let (order, body) = approved_order(&app, animal).await;
 
     post_ok(
         &app,
         &token,
         &format!("/api/v1/euthanasia/orders/{order}/execute"),
-        &json!({
-            "password": admin_password(), "handwriting_svg": "<svg/>", "witness_user_id": witness
-        }),
+        &body,
     )
     .await;
     assert_eq!(pen_count(&app, site.pen).await, 1);
@@ -222,6 +229,44 @@ async fn executed_euthanasia_recounts_pen_and_later_confirmation_changes_nothing
     .await;
     assert_eq!(pen_count(&app, site.pen).await, 1, "已離場，頭數不變");
     assert_died_in(&site, placement(&app, animal).await);
+}
+
+/// 核准後動物已離場：執行要擋下並說明原因，原本的離場狀態與單據都不變。
+#[tokio::test]
+#[serial]
+async fn approved_euthanasia_cannot_run_on_an_animal_that_already_left() {
+    let app = TestApp::spawn().await;
+    let token = app.login_as_admin().await;
+    let site = seed_site(&app).await;
+
+    for (status, label) in [
+        (AnimalStatus::SuddenDeath, "猝死"),
+        (AnimalStatus::Euthanized, "安樂死"),
+        (AnimalStatus::Transferred, "已轉讓"),
+    ] {
+        let animal = seed_animal(&app, &site, status, "EX").await;
+        let before = placement(&app, animal).await;
+        let (order, body) = approved_order(&app, animal).await;
+
+        let path = format!("/api/v1/euthanasia/orders/{order}/execute");
+        let res = app.auth_post(&path, &body, &token).await;
+        let code = res.status().as_u16();
+        let text = res.text().await.unwrap_or_default();
+        assert!((400..500).contains(&code), "{label} 實得 {code}：{text}");
+        assert!(
+            text.contains("動物已離場") && text.contains(label),
+            "{text}"
+        );
+
+        assert_eq!(placement(&app, animal).await, before, "{label}");
+        let order_status: String =
+            sqlx::query_scalar("SELECT status::text FROM euthanasia_orders WHERE id = $1")
+                .bind(order)
+                .fetch_one(&app.db_pool)
+                .await
+                .expect("order status");
+        assert_eq!(order_status, "approved");
+    }
 }
 
 #[tokio::test]
