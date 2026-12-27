@@ -111,7 +111,7 @@ playwright、空 updateType、舊版未知、`v` 前綴 0.x、空陣列、全 pa
    = 所有 PR 卡死。改名時同步改腳本的 `CHECKS` 陣列並重跑 `--apply`。
 4. **被 skip 的 job 視為通過。** 前端 only 的 PR 會 skip 後端 job，這是預期；但也代表
    `needs` 的上游失敗時，下游 job 變 skip——只要上游本身是 required，就仍會擋住。
-5. **Dependabot rebase 會重跑整輪 CI**（cargo test 單項約 25–30 分鐘）。同一時間大量 PR 排隊時
+5. **Dependabot rebase 會重跑整輪 CI**（後端測試分四組並行，單組約 15–25 分鐘）。同一時間大量 PR 排隊時
    runner 會塞；`dependabot.yml` 的 groups 與 `open-pull-requests-limit` 就是用來壓這個量。
 6. **CODEOWNERS 的擁有者字串要和實際帳號對得上。** 目前檔案寫的是 `@jasonwang`，而合併 PR 的
    帳號是 `delightening`。若日後在 ruleset 加上 "Require review from Code Owners"，
