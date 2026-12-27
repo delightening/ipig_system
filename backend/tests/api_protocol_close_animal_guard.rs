@@ -4,7 +4,7 @@
 //! （安樂死 / 猝死 / 已轉讓）；若仍有存活動物（未分配 / 實驗中 / 實驗完成），
 //! 結案應被拒絕。存活判定對齊 `AnimalStatus::is_active_in_facility`
 //! （`status NOT IN euthanized/sudden_death/transferred`）。
-//! 守門實作於 `services/protocol/status.rs::change_status_tx`。
+//! 守門實作於 `services/protocol/status_checks.rs`。
 
 mod common;
 
@@ -207,7 +207,7 @@ async fn seed_user(app: &TestApp, label: &str) -> Uuid {
 /// ⚠️ `remark` 是必填的，不是裝飾。
 ///
 /// 結案雙簽（#38）上線後，`SYSTEM_TEST` 這類 admin/System actor 結案走的是
-/// `status.rs` 的「繞過雙簽」那條路，而那條路**強制要求具名理由**
+/// `status_checks.rs` 的「繞過雙簽」那條路，而那條路**強制要求具名理由**
 /// （理由會落 audit 與 `protocol_activities`，讓稽核查得出哪些結案是繞過的）。
 /// 留 `None` 的話案例會倒在「繞過結案雙簽必須填寫理由」，
 /// **根本走不到本檔真正要驗的動物守門**——而錯誤訊息看起來會像動物守門壞了。
@@ -223,7 +223,7 @@ fn close_req() -> ChangeStatusRequest {
 /// 斷言這個錯誤**來自動物守門**，而不只是「某個 BusinessRule」。
 ///
 /// ⚠️ 只寫 `matches!(err, AppError::BusinessRule(_))` 不夠。結案路徑上排在動物守門
-/// **之前**的還有結案雙簽 gate（`status.rs`，#38），它吐的也是 `BusinessRule`。
+/// **之前**的還有結案雙簽 gate（`status_checks.rs`，#38），它吐的也是 `BusinessRule`。
 /// 只驗型別的話，「案例根本沒走到動物守門就被雙簽擋下」會被判為通過——
 /// 本檔就會在完全沒有守到動物守門的情況下全綠。
 fn assert_blocked_by_animal_guard(err: &AppError) {

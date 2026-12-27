@@ -9747,6 +9747,8 @@
         "protocolSubmit": "Submit Protocol",
         "protocolApprove": "Approve Protocol",
         "protocolReject": "Reject Protocol",
+        "protocolSuspend": "Suspend Protocol",
+        "protocolClose": "Close Protocol",
         "protocolStatusChange": "Status Change",
         "protocolReviewerAssign": "Assign Reviewer",
         "protocolImportApproved": "Approve Imported Protocol",

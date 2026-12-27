@@ -71,6 +71,11 @@ impl ProtocolStatus {
         }
     }
 
+    /// 已核准，含附條件核准。
+    pub fn is_approved(&self) -> bool {
+        matches!(self, Self::Approved | Self::ApprovedWithConditions)
+    }
+
     /// 終態：不得再經泛型 `change_status` 離開（CSO-r2 #2，GLP/IACUC 核准完整性）。
     pub fn is_terminal(&self) -> bool {
         matches!(
@@ -437,7 +442,7 @@ pub struct ReviewComment {
     pub reviewer_name: Option<String>,
     pub content: String,
     /// 意見類型：`COMMENT`（一般意見，申請人需回覆）／`NO_OBJECTION`（無意見，不需回覆）。
-    /// 兩者都算「已發表意見」，核准閘門（`status.rs`）一視同仁。
+    /// 兩者都算「已發表意見」，核准閘門（`status_checks.rs`）一視同仁。
     #[sqlx(default)]
     pub comment_type: String,
     pub is_resolved: bool,

@@ -336,7 +336,7 @@ async fn every_step_from_submission_to_closure() {
         [
             "PROTOCOL_APPROVE_CONDITIONAL",
             "PROTOCOL_APPROVE",
-            "PROTOCOL_ACTION",
+            "PROTOCOL_SUSPEND",
             "PROTOCOL_APPROVE"
         ]
     );
@@ -386,7 +386,7 @@ async fn every_step_from_submission_to_closure() {
     );
     assert_eq!(
         audit_events(&app, id, 9).await,
-        ["PROTOCOL_CLOSE_ADMIN_OVERRIDE", "PROTOCOL_ACTION"]
+        ["PROTOCOL_CLOSE_ADMIN_OVERRIDE", "PROTOCOL_CLOSE"]
     );
 }
 
