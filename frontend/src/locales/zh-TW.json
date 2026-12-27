@@ -4877,7 +4877,9 @@
         "sectionNoPlaceholder": "如 4.1.2",
         "contentPlaceholder": "輸入該條審查意見",
         "reply": "申請人 / 客戶回覆（選填）",
-        "replyPlaceholder": "輸入申請人對此意見的回覆"
+        "replyPlaceholder": "輸入申請人對此意見的回覆",
+        "commentedAt": "意見時間（選填，未填記為補登當下）",
+        "repliedAt": "回覆時間（選填，未填記為補登當下）"
       },
       "committee": {
         "addReviewer": "新增委員",

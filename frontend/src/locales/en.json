@@ -4877,7 +4877,9 @@
         "sectionNoPlaceholder": "e.g. 4.1.2",
         "contentPlaceholder": "Enter this review comment",
         "reply": "Applicant / client reply (optional)",
-        "replyPlaceholder": "Enter the applicant's reply to this comment"
+        "replyPlaceholder": "Enter the applicant's reply to this comment",
+        "commentedAt": "Comment time (optional, defaults to entry time)",
+        "repliedAt": "Reply time (optional, defaults to entry time)"
       },
       "committee": {
         "addReviewer": "Add Reviewer",

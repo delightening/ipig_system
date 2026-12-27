@@ -626,6 +626,12 @@ pub struct ImportReviewComment {
     /// 對應計畫書項次（如 4.1.2，選填），釐清意見指涉內容。
     #[serde(default)]
     pub section_no: Option<String>,
+    /// 當初提出意見的實際時間（選填；未填則記為補登當下）
+    #[serde(default)]
+    pub commented_at: Option<DateTime<Utc>>,
+    /// 當初回覆的實際時間（選填；未填則記為補登當下）
+    #[serde(default)]
+    pub replied_at: Option<DateTime<Utc>>,
 }
 
 /// import P2：一位委員的意見（一審 + 二審）。
