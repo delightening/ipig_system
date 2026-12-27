@@ -1,5 +1,6 @@
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Extension, Json,
 };
 use uuid::Uuid;
@@ -12,7 +13,7 @@ use crate::{
         DocumentWithLines, PoReceiptStatus, RevokeDocumentRequest, UpdateDocumentRequest,
     },
     require_permission,
-    services::{DocumentService, NotificationService},
+    services::{DocumentService, IdempotentRequest, NotificationService},
     AppError, AppState, Result,
 };
 
@@ -34,6 +35,7 @@ use super::partner::DeleteQuery;
 pub async fn create_document(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
+    headers: HeaderMap,
     Json(req): Json<CreateDocumentRequest>,
 ) -> Result<Json<DocumentWithLines>> {
     // 統一使用 erp.document.create 權限（所有單據類型共用）
@@ -45,7 +47,9 @@ pub async fn create_document(
 
     // Audit 已收進 service 層（DOC_CREATE，tx 內含 document + lines snapshot）
     let actor = ActorContext::User(current_user.clone());
-    let document = DocumentService::create(&state.db, &actor, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &req)?;
+    let document =
+        DocumentService::create_idempotent(&state.db, &actor, &req, idempotency.as_ref()).await?;
     Ok(Json(document))
 }
 

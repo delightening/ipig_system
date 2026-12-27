@@ -8020,7 +8020,8 @@
       "newDocument": "新增單據",
       "toast": {
         "submitted": "單據已送審",
-        "submitFailed": "送審失敗"
+        "submitFailed": "送審失敗",
+        "savedButSubmitFailed": "草稿已儲存，但送審失敗"
       },
       "list": {
         "description": "採購、銷貨、倉儲單據統一管理",

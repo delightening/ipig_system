@@ -2,7 +2,7 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Extension, Json,
 };
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use crate::{
         AdjustBalanceRequest, AnnualLeaveBalanceView, AnnualLeaveEntitlement, BalanceQuery,
         BalanceSummary, CompTimeBalanceView, CreateAnnualLeaveRequest, ExpiredLeaveReport,
     },
-    services::HrService,
+    services::{HrService, IdempotentRequest},
     AppState, Result,
 };
 
@@ -92,6 +92,7 @@ pub async fn adjust_balance(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(id): Path<Uuid>,
+    headers: HeaderMap,
     Json(payload): Json<AdjustBalanceRequest>,
 ) -> Result<Json<AnnualLeaveEntitlement>> {
     if !current_user.is_admin()
@@ -105,7 +106,11 @@ pub async fn adjust_balance(
         ));
     }
     let actor = ActorContext::User(current_user.clone());
-    let entitlement = HrService::adjust_annual_leave(&state.db, &actor, id, &payload).await?;
+    // 額度 id 在網址上，不在內容裡，一併納入摘要。
+    let idempotency = IdempotentRequest::from_headers(&headers, &(id, &payload))?;
+    let entitlement =
+        HrService::adjust_annual_leave(&state.db, &actor, id, &payload, idempotency.as_ref())
+            .await?;
     Ok(Json(entitlement))
 }
 

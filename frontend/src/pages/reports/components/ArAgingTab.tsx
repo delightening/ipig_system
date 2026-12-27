@@ -6,6 +6,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import api from '@/lib/api'
 import { formatNumber } from '@/lib/utils'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 import { useTableSort } from '@/hooks/useTableSort'
 
 // R57-2: 改 React Hook Form 原生 validation rules（避開 Zod 4 CSP eval probe）
@@ -98,10 +99,12 @@ function CreateArReceiptDialog({
     enabled: open,
   })
 
+  const idempotency = useIdempotencyKey()
   const createReceiptMutation = useMutation({
     mutationFn: (payload: { partner_id: string; receipt_date: string; amount: number; reference?: string }) =>
-      api.post('/accounting/ar-receipts', payload),
+      api.post('/accounting/ar-receipts', payload, { headers: idempotency.headersFor(payload) }),
     onSuccess: () => {
+      idempotency.reset()
       toast({ title: t('reportsPages.accounting.arAging.created') })
       setOpen(false)
       queryClient.invalidateQueries({ queryKey: ['accounting-ar-aging'] })

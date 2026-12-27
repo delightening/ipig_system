@@ -1,11 +1,22 @@
 // Balance Expiration Job
 // 處理特休和補休到期
 
-use chrono::{NaiveDate, Utc};
-use sqlx::PgPool;
+use chrono::{Days, NaiveDate, Utc};
+use rust_decimal::Decimal;
+use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
-use crate::Result;
+use crate::{
+    models::{CreateNotificationRequest, NotificationType},
+    services::NotificationService,
+    Result,
+};
+
+/// 到期前幾天開始提醒。
+const WARN_BEFORE_DAYS: u64 = 30;
+/// 同一筆額度的最短提醒間隔（天）。
+const REMINDER_INTERVAL_DAYS: u64 = 7;
+const BALANCE_EXPIRY_ENTITY: &str = "balance_expiry";
 
 pub struct BalanceExpirationJob;
 
@@ -87,105 +98,90 @@ impl BalanceExpirationJob {
         Ok(expired_count)
     }
 
-    /// 發送即將到期警告
-    async fn send_expiry_warnings(pool: &PgPool, today: NaiveDate) -> Result<()> {
-        let warning_days = 30; // 30 天前警告
-        let warning_date = today + chrono::Duration::days(warning_days);
-
-        // 查找即將到期的特休
-        let expiring_annual: Vec<(Uuid, String, f64, NaiveDate)> = sqlx::query_as(
+    /// 提醒 30 天內到期的特休與補休，回傳建立的通知數。
+    ///
+    /// 同一筆額度 7 天內只提醒一次；排程重跑或手動補跑都不會重複。
+    pub async fn send_expiry_warnings(pool: &PgPool, today: NaiveDate) -> Result<u32> {
+        let rows: Vec<ExpiringBalance> = sqlx::query_as(
             r#"
-            SELECT a.user_id, u.email, a.entitled_days - a.used_days as remaining, a.expires_at
-            FROM annual_leave_entitlements a
-            JOIN users u ON a.user_id = u.id
-            WHERE a.expires_at BETWEEN $1 AND $2
-              AND a.is_expired = false
-              AND a.entitled_days > a.used_days
+            WITH expiring AS (
+                SELECT a.id, a.user_id, a.entitled_days - COALESCE(a.used_days, 0) AS remaining,
+                       a.expires_at, false AS is_comp_time
+                FROM annual_leave_entitlements a
+                WHERE a.expires_at BETWEEN $1 AND $2 AND a.is_expired = false
+                UNION ALL
+                SELECT c.id, c.user_id, c.original_hours - COALESCE(c.used_hours, 0),
+                       c.expires_at, true
+                FROM comp_time_balances c
+                WHERE c.expires_at BETWEEN $1 AND $2 AND c.is_expired = false
+            )
+            SELECT e.id, e.user_id, e.remaining, e.expires_at, e.is_comp_time
+            FROM expiring e
+            JOIN users u ON u.id = e.user_id AND u.is_active = true AND u.deleted_at IS NULL
+            WHERE e.remaining > 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM notifications n
+                  WHERE n.user_id = e.user_id
+                    AND n.related_entity_type = $3
+                    AND n.related_entity_id = e.id
+                    AND (n.created_at AT TIME ZONE 'Asia/Taipei')::date > $4
+              )
+            ORDER BY e.expires_at, e.id
             "#,
         )
         .bind(today)
-        .bind(warning_date)
+        .bind(today + Days::new(WARN_BEFORE_DAYS))
+        .bind(BALANCE_EXPIRY_ENTITY)
+        .bind(today - Days::new(REMINDER_INTERVAL_DAYS))
         .fetch_all(pool)
         .await?;
 
-        // 查找即將到期的補休
-        let expiring_comp: Vec<(Uuid, String, f64, NaiveDate)> = sqlx::query_as(
-            r#"
-            SELECT c.user_id, u.email, c.original_hours - c.used_hours as remaining, c.expires_at
-            FROM comp_time_balances c
-            JOIN users u ON c.user_id = u.id
-            WHERE c.expires_at BETWEEN $1 AND $2
-              AND c.is_expired = false
-              AND c.original_hours > c.used_hours
-            "#,
-        )
-        .bind(today)
-        .bind(warning_date)
-        .fetch_all(pool)
-        .await?;
-
-        // 建立通知
-        for (user_id, _email, remaining, expires_at) in expiring_annual {
-            let days_left = (expires_at - today).num_days();
-            sqlx::query(
-                r#"
-                INSERT INTO notifications (
-                    id, user_id, type, title, message,
-                    data, is_read, created_at
-                ) VALUES ($1, $2, 'balance_expiry', $3, $4, $5, false, NOW())
-                ON CONFLICT DO NOTHING
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(user_id)
-            .bind("特休即將到期提醒")
-            .bind(format!(
-                "您有 {:.1} 天特休將於 {} 到期（{}天後），請儘早安排使用。",
-                remaining,
-                expires_at.format("%Y/%m/%d"),
-                days_left
-            ))
-            .bind(serde_json::json!({
-                "type": "annual_leave",
-                "remaining_days": remaining,
-                "expires_at": expires_at.to_string(),
-                "days_left": days_left
-            }))
-            .execute(pool)
-            .await?;
+        let service = NotificationService::new(pool.clone());
+        let mut count = 0;
+        for row in rows {
+            let entitlement_id = row.id;
+            // 一筆失敗不影響其他人的提醒。
+            match service.create_notification(row.into_request(today)).await {
+                Ok(_) => count += 1,
+                Err(e) => {
+                    tracing::warn!(%entitlement_id, "建立假期到期提醒失敗: {e}");
+                }
+            }
         }
+        Ok(count)
+    }
+}
 
-        for (user_id, _email, remaining, expires_at) in expiring_comp {
-            let days_left = (expires_at - today).num_days();
-            sqlx::query(
-                r#"
-                INSERT INTO notifications (
-                    id, user_id, type, title, message,
-                    data, is_read, created_at
-                ) VALUES ($1, $2, 'balance_expiry', $3, $4, $5, false, NOW())
-                ON CONFLICT DO NOTHING
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(user_id)
-            .bind("補休即將到期提醒")
-            .bind(format!(
-                "您有 {:.1} 小時補休將於 {} 到期（{}天後），請儘早安排使用。",
-                remaining,
-                expires_at.format("%Y/%m/%d"),
-                days_left
-            ))
-            .bind(serde_json::json!({
-                "type": "comp_time",
-                "remaining_hours": remaining,
-                "expires_at": expires_at.to_string(),
-                "days_left": days_left
-            }))
-            .execute(pool)
-            .await?;
+/// 即將到期的一筆特休（天）或補休（小時）。
+#[derive(Debug, FromRow)]
+struct ExpiringBalance {
+    id: Uuid,
+    user_id: Uuid,
+    remaining: Decimal,
+    expires_at: NaiveDate,
+    is_comp_time: bool,
+}
+
+impl ExpiringBalance {
+    fn into_request(self, today: NaiveDate) -> CreateNotificationRequest {
+        let (kind, unit) = if self.is_comp_time {
+            ("補休", "小時")
+        } else {
+            ("特休", "天")
+        };
+        CreateNotificationRequest {
+            user_id: self.user_id,
+            notification_type: NotificationType::SystemAlert,
+            title: format!("{kind}即將到期提醒"),
+            content: Some(format!(
+                "您有 {} {unit}{kind}將於 {} 到期（剩 {} 天），請儘早安排使用。",
+                self.remaining.normalize(),
+                self.expires_at.format("%Y/%m/%d"),
+                (self.expires_at - today).num_days()
+            )),
+            related_entity_type: Some(BALANCE_EXPIRY_ENTITY.to_string()),
+            related_entity_id: Some(self.id),
         }
-
-        Ok(())
     }
 }
 

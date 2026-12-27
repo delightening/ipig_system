@@ -187,6 +187,11 @@ pub use warehouse::WarehouseService;
 pub mod geoip;
 pub use geoip::GeoIpService;
 
+mod idempotency;
+pub use idempotency::{
+    IdempotencyService, IdempotentOperation, IdempotentRequest, IDEMPOTENCY_KEY_HEADER,
+};
+
 mod balance_expiration;
 pub use balance_expiration::BalanceExpirationJob;
 

@@ -15,7 +15,7 @@ use crate::{
     repositories,
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest,
     },
     Result,
 };
@@ -288,9 +288,20 @@ impl HrService {
         actor: &ActorContext,
         id: Uuid,
         payload: &AdjustBalanceRequest,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnnualLeaveEntitlement> {
-        let _user = actor.require_user()?;
+        let user = actor.require_user()?;
         let mut tx = pool.begin().await?;
+
+        let replayed = IdempotencyService::claim_tx(
+            &mut tx,
+            user.id,
+            IdempotentOperation::AnnualLeaveAdjust,
+            idempotency,
+            id,
+        )
+        .await?
+        .is_some();
 
         let before = sqlx::query_as::<_, AnnualLeaveEntitlement>(
             "SELECT * FROM annual_leave_entitlements WHERE id = $1 FOR UPDATE",
@@ -299,6 +310,11 @@ impl HrService {
         .fetch_optional(&mut *tx)
         .await?
         .ok_or_else(|| AppError::NotFound("特休額度不存在".into()))?;
+
+        // 同一次調整重送：天數已加過，回傳目前的額度即可。
+        if replayed {
+            return Ok(before);
+        }
 
         let after = sqlx::query_as::<_, AnnualLeaveEntitlement>(
             r#"UPDATE annual_leave_entitlements

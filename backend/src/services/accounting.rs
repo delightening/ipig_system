@@ -19,7 +19,7 @@ use crate::models::audit_diff::{AuditRedact, DataDiff};
 use crate::models::{DocType, Document, DocumentLine};
 use crate::repositories::accounting as repo;
 use crate::services::audit::{ActivityLogEntry, AuditEntity};
-use crate::services::AuditService;
+use crate::services::{AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest};
 use crate::{AppError, Result};
 
 /// AP 付款 audit 快照（用於 create_only DataDiff）
@@ -540,17 +540,32 @@ impl AccountingService {
         payment_date: NaiveDate,
         amount: Decimal,
         reference: Option<String>,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<Uuid> {
         if amount <= Decimal::ZERO {
             return Err(AppError::BadRequest("付款金額必須為正數".into()));
         }
         let created_by = actor.require_user()?.id;
         let mut tx = pool.begin().await?;
+
+        let payment_id = Uuid::new_v4();
+        if let Some(existing_id) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::ApPaymentCreate,
+            idempotency,
+            payment_id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(existing_id);
+        }
+
         let payment_no = repo::next_ap_payment_no(&mut tx).await?;
         let ap_id = Self::require_account_id(&mut tx, ACCT_AP, "應付帳款").await?;
         let cash_id = Self::require_account_id(&mut tx, ACCT_CASH, "現金").await?;
 
-        let payment_id = Uuid::new_v4();
         let desc = format!("AP 應付帳款付款 {}", payment_no);
         let entry_id = Self::insert_cash_journal(
             &mut tx,
@@ -617,17 +632,32 @@ impl AccountingService {
         receipt_date: NaiveDate,
         amount: Decimal,
         reference: Option<String>,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<Uuid> {
         if amount <= Decimal::ZERO {
             return Err(AppError::BadRequest("收款金額必須為正數".into()));
         }
         let created_by = actor.require_user()?.id;
         let mut tx = pool.begin().await?;
+
+        let receipt_id = Uuid::new_v4();
+        if let Some(existing_id) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::ArReceiptCreate,
+            idempotency,
+            receipt_id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(existing_id);
+        }
+
         let receipt_no = repo::next_ar_receipt_no(&mut tx).await?;
         let ar_id = Self::require_account_id(&mut tx, ACCT_AR, "應收帳款").await?;
         let cash_id = Self::require_account_id(&mut tx, ACCT_CASH, "現金").await?;
 
-        let receipt_id = Uuid::new_v4();
         let desc = format!("AR 應收帳款收款 {}", receipt_no);
         let entry_id = Self::insert_cash_journal(
             &mut tx,

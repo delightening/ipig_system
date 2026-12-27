@@ -239,7 +239,7 @@ pub struct DocumentRevokeSnapshot<'a> {
 impl crate::models::audit_diff::AuditRedact for DocumentRevokeSnapshot<'_> {}
 
 /// 建立單據請求
-#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Validate, ToSchema)]
 pub struct CreateDocumentRequest {
     pub doc_type: DocType,
     pub warehouse_id: Option<Uuid>,

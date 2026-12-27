@@ -194,10 +194,13 @@ api.interceptors.response.use(
       return api(originalRequest)
     }
 
-    // 503 暫時性錯誤：依 Retry-After 重試（最多 2 次）
+    // 503 暫時性錯誤：依 Retry-After 重試（最多 2 次）。
+    // 寫入請求不自動重送：後端可能已經存檔、只是回傳前才忙碌，重送會多出一筆。
+    // 例外是帶了 Idempotency-Key 的請求，後端認得出是同一次操作。
+    const isSafeToResend = isSafeMethod || !!originalRequest?.headers?.has('Idempotency-Key')
     const max503Retries = 2
     const retryCount = originalRequest?._503RetryCount ?? 0
-    if (error.response?.status === 503 && retryCount < max503Retries && originalRequest) {
+    if (error.response?.status === 503 && isSafeToResend && retryCount < max503Retries && originalRequest) {
       const retryAfter = error.response?.headers?.['retry-after'] ?? error.response?.headers?.['Retry-After']
       const parsed = retryAfter ? parseInt(String(retryAfter), 10) : NaN
       const delayMs = !isNaN(parsed) ? Math.min(parsed * 1000, 3000) : 1000

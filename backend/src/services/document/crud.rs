@@ -13,7 +13,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest,
     },
     time, AppError, Result,
 };
@@ -297,6 +297,16 @@ impl DocumentService {
         actor: &ActorContext,
         req: &CreateDocumentRequest,
     ) -> Result<DocumentWithLines> {
+        Self::create_idempotent(pool, actor, req, None).await
+    }
+
+    /// 同 [`Self::create`]，但帶請求識別碼：同一次操作重送時回傳原本那張單據，不再建立。
+    pub async fn create_idempotent(
+        pool: &PgPool,
+        actor: &ActorContext,
+        req: &CreateDocumentRequest,
+        idempotency: Option<&IdempotentRequest>,
+    ) -> Result<DocumentWithLines> {
         let user = actor.require_user()?;
         let created_by = user.id;
 
@@ -320,6 +330,20 @@ impl DocumentService {
         }
 
         let mut tx = pool.begin().await?;
+
+        let document_id = Uuid::new_v4();
+        if let Some(existing_id) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::DocumentCreate,
+            idempotency,
+            document_id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_by_id(pool, existing_id).await;
+        }
 
         // 產生單據編號
         let doc_no = Self::generate_doc_no(&mut tx, req.doc_type).await?;
@@ -449,7 +473,7 @@ impl DocumentService {
             RETURNING *
             "#
         )
-        .bind(Uuid::new_v4())
+        .bind(document_id)
         .bind(req.doc_type)
         .bind(&doc_no)
         .bind(DocStatus::Draft)
