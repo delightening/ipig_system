@@ -2,7 +2,8 @@
 # 個資掃描（阻擋含疑似個資的 commit，見 scripts/pii-scan.mjs）
 node scripts/pii-scan.mjs --staged || exit 1
 
-# 前端 lint-staged（從專案根目錄執行）
-npx lint-staged
+# 前端 ESLint（只檢查 staged 的檔案）。--cwd 不能省：frontend/package.json 的樣式是相對於
+# frontend/，從根目錄跑會一個檔案都配不到，而且照樣回報成功。
+npx lint-staged --cwd frontend || exit 1
 # 後端 cargo fmt check（如已安裝）
 (cd backend && cargo fmt --check 2>/dev/null) || true
