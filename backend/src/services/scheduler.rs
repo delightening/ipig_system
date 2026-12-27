@@ -38,6 +38,9 @@ const MESSAGING_GC_CRON: &str = "0 40 3 * * *";
 /// 以及 COMPLETED 但 1 小時未被桌機取走的棄單 session，縮短明文 payload at-rest 殘留。
 const SIGNATURE_BRIDGE_GC_CRON: &str = "0 45 3 * * *";
 
+/// 請求識別碼清除：每日 03:55 UTC。
+const IDEMPOTENCY_GC_CRON: &str = "0 55 3 * * *";
+
 /// 置頂待辦對帳：每日 03:50 UTC（＝台灣 11:50），排在其他 GC 之後。
 /// 降級「置頂中、但關聯業務實體已不存在 / 已刪 / 已在終態」的通知。
 /// 存在理由見 `services/notification/reconcile.rs`：待辦的解除掛在各流程手寫的終態
@@ -151,6 +154,7 @@ impl SchedulerService {
         Self::register_vet_patrol_draft_gc_job(&sched, &db, t, &mut job_count).await?;
         Self::register_messaging_gc_job(&sched, &db, t, &mut job_count).await?;
         Self::register_signature_bridge_gc_job(&sched, &db, t, &mut job_count).await?;
+        Self::register_idempotency_gc_job(&sched, &db, t, &mut job_count).await?;
         Self::register_pinned_todo_reconcile_job(&sched, &db, t, &mut job_count).await?;
         Self::register_hmac_legacy_gauge_job(&sched, &db, t, &mut job_count).await?;
         Self::register_backup_admin_reminder_job(&sched, &db, t, &mut job_count).await?;
@@ -943,6 +947,35 @@ impl SchedulerService {
         })?;
         sched.add(job).await?;
         info!("[Scheduler] ✓ Job 'messaging_gc' registered (daily 03:40 UTC)");
+        *count += 1;
+        Ok(())
+    }
+
+    /// 每日清除過期的請求識別碼，見 `IdempotencyService::cleanup_expired`。
+    async fn register_idempotency_gc_job(
+        sched: &JobScheduler,
+        db: &PgPool,
+        token: &CancellationToken,
+        count: &mut u32,
+    ) -> SchedulerResult {
+        let db_clone = db.clone();
+        let token_outer = token.clone();
+        let job = Job::new_async(IDEMPOTENCY_GC_CRON, move |_uuid, _l| {
+            let db = db_clone.clone();
+            let token = token_outer.clone();
+            Box::pin(async move {
+                if token.is_cancelled() {
+                    info!("[Scheduler] idempotency_gc skipped during shutdown");
+                    return;
+                }
+                match crate::services::IdempotencyService::cleanup_expired(&db).await {
+                    Ok(n) => info!("[Scheduler] idempotency_gc: deleted {n} expired keys"),
+                    Err(e) => error!("[Scheduler] idempotency_gc failed: {e}"),
+                }
+            })
+        })?;
+        sched.add(job).await?;
+        info!("[Scheduler] ✓ Job 'idempotency_gc' registered (daily 03:55 UTC)");
         *count += 1;
         Ok(())
     }

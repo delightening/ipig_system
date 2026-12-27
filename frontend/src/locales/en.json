@@ -8020,7 +8020,8 @@
       "newDocument": "New Document",
       "toast": {
         "submitted": "Document submitted for approval",
-        "submitFailed": "Failed to submit"
+        "submitFailed": "Failed to submit",
+        "savedButSubmitFailed": "Draft saved, but submission failed"
       },
       "list": {
         "description": "Manage purchasing, sales, and warehouse documents in one place",

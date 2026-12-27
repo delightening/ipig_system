@@ -2,12 +2,13 @@
 
 use axum::{
     extract::{Query, State},
+    http::HeaderMap,
     Extension, Json,
 };
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -17,7 +18,7 @@ use crate::{
         ProfitLossSummary, TrialBalanceRow,
     },
     require_permission,
-    services::AccountingService,
+    services::{AccountingService, IdempotentRequest},
     time, AppState, Result,
 };
 
@@ -31,7 +32,7 @@ pub struct AccountingQuery {
 }
 
 /// 建立 AP 付款請求
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateApPaymentRequest {
     pub partner_id: Uuid,
     pub payment_date: NaiveDate,
@@ -40,7 +41,7 @@ pub struct CreateApPaymentRequest {
 }
 
 /// 建立 AR 收款請求
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 pub struct CreateArReceiptRequest {
     pub partner_id: Uuid,
     pub receipt_date: NaiveDate,
@@ -132,10 +133,12 @@ pub async fn get_ar_aging(
 pub async fn create_ap_payment(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
+    headers: HeaderMap,
     Json(req): Json<CreateApPaymentRequest>,
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "erp.document.create");
     let actor = ActorContext::User(current_user.clone());
+    let idempotency = IdempotentRequest::from_headers(&headers, &req)?;
     let id = AccountingService::create_ap_payment(
         &state.db,
         &actor,
@@ -143,6 +146,7 @@ pub async fn create_ap_payment(
         req.payment_date,
         req.amount,
         req.reference,
+        idempotency.as_ref(),
     )
     .await?;
     Ok(Json(serde_json::json!({ "id": id })))
@@ -153,10 +157,12 @@ pub async fn create_ap_payment(
 pub async fn create_ar_receipt(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
+    headers: HeaderMap,
     Json(req): Json<CreateArReceiptRequest>,
 ) -> Result<Json<serde_json::Value>> {
     require_permission!(current_user, "erp.document.create");
     let actor = ActorContext::User(current_user.clone());
+    let idempotency = IdempotentRequest::from_headers(&headers, &req)?;
     let id = AccountingService::create_ar_receipt(
         &state.db,
         &actor,
@@ -164,6 +170,7 @@ pub async fn create_ar_receipt(
         req.receipt_date,
         req.amount,
         req.reference,
+        idempotency.as_ref(),
     )
     .await?;
     Ok(Json(serde_json::json!({ "id": id })))

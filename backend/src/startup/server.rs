@@ -56,6 +56,7 @@ pub fn build_cors(config: &Config) -> CorsLayer {
             header::CONTENT_TYPE,
             header::AUTHORIZATION,
             header::HeaderName::from_static("x-csrf-token"),
+            header::HeaderName::from_static(crate::services::IDEMPOTENCY_KEY_HEADER),
         ])
         .allow_credentials(true)
 }

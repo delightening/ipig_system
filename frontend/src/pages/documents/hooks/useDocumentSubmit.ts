@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next'
 import api, { Product } from '@/lib/api'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 import type { DocumentLine, DocumentFormData } from '../types'
 import { scopeForPayload } from '../stocktakeScope'
 import { lineQtyError } from '../lineQtyRules'
@@ -36,6 +37,7 @@ export function useDocumentSubmit({
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
 
   const buildPayload = useCallback(
     (data: DocumentFormData) => {
@@ -189,9 +191,10 @@ export function useDocumentSubmit({
       collectAllLineValues()
       const payload = buildPayload(formData)
       if (isEdit) return api.put(`/documents/${id}`, payload)
-      return api.post('/documents', payload)
+      return api.post('/documents', payload, { headers: headersFor(payload) })
     },
     onSuccess: () => {
+      resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['documents'] })
       setUnsavedChanges(false)
       toast({
@@ -214,17 +217,34 @@ export function useDocumentSubmit({
         await api.post(`/documents/${id}/submit`)
         return { documentId: id }
       }
-      const createResponse = await api.post<{ id: string }>('/documents', payload)
+      const createResponse = await api.post<{ id: string }>('/documents', payload, {
+        headers: headersFor(payload),
+      })
       const documentId = createResponse.data.id
-      await api.post(`/documents/${documentId}/submit`)
+      try {
+        await api.post(`/documents/${documentId}/submit`)
+      } catch (submitError) {
+        // 草稿已存好，只有送審失敗：留在新增頁再送會多建一張，改到這張草稿的編輯頁繼續。
+        return { documentId, submitError }
+      }
       return { documentId }
     },
-    onSuccess: async (response: { documentId: string | undefined }) => {
+    onSuccess: async (response: { documentId: string | undefined; submitError?: unknown }) => {
+      resetIdempotencyKey()
       await queryClient.invalidateQueries({ queryKey: ['documents'] })
       if (response.documentId) {
         await queryClient.invalidateQueries({ queryKey: ['document', response.documentId] })
       }
       setUnsavedChanges(false)
+      if (response.submitError) {
+        toast({
+          title: t('erpDocs.documents.toast.savedButSubmitFailed'),
+          description: getApiErrorMessage(response.submitError, t('erpDocs.documents.toast.submitFailed')),
+          variant: 'destructive',
+        })
+        navigate(`/documents/${response.documentId}/edit`, { replace: true })
+        return
+      }
       toast({ title: t('common.success'), description: t('erpDocs.documents.toast.submitted') })
       navigate(`/documents/${response.documentId}`)
     },

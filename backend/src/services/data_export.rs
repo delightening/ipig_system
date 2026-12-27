@@ -293,6 +293,8 @@ const INTENTIONALLY_EXCLUDED_TABLES: &[&str] = &[
     // R30-3a：event_outbox 為 worker 內部佇列（短命操作狀態），匯出後恢復會
     // re-send 已送出的通知 / webhook，造成重複通知；不視為業務資料。
     "event_outbox",
+    // migration 042：防重複送出的短期識別碼，保留 7 天；還原後沒有意義，不視為業務資料。
+    "idempotency_keys",
     // migration 007 建立，但從未有寫入端（空表）；狀態轉移時間軸改由 protocol_activities 承載。
     // migration 080 已 DROP TABLE，此處保留讓測試掃描器略過 migration 007 的 CREATE TABLE 宣告。
     "protocol_status_history",

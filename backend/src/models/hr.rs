@@ -612,7 +612,7 @@ pub struct AnnualLeaveBatchResult {
     pub failed_user_ids: Vec<Uuid>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct AdjustBalanceRequest {
     pub adjustment_days: f64,
     pub reason: String,

@@ -121,6 +121,12 @@ describe('notificationTargetPath', () => {
         )
     })
 
+    it('特休與補休到期提醒落在請假頁', () => {
+        expect(
+            notificationTargetPath({ related_entity_type: 'balance_expiry', related_entity_id: 'x' }),
+        ).toBe('/hr/leaves')
+    })
+
     it('巡場報告與排程報表（合併前通知中心漏掉的那兩個）', () => {
         expect(notificationTargetPath({ related_entity_type: 'vet_patrol_reports' })).toBe(
             '/vet-patrol-reports',
