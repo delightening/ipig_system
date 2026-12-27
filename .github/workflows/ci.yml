@@ -407,6 +407,9 @@ jobs:
         continue-on-error: true
         run: python3 scripts/ci_handler_authz_scan.py
 
+      - name: "🚦 部署鎖：同時只能有一個部署"
+        run: bash scripts/ci/test-deploy-lock.sh
+
       - name: "🔗 文件連結守門"
         # 兩件事，只擋本 PR 新增的行：
         #   (1) 洩漏防護：新增的行不得印出 .gitignore 排除的目錄。判定用

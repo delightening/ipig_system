@@ -105,6 +105,9 @@ try {
 
     if ($deployExit -eq 0) {
         Write-Log "Deploy 成功。" "INFO"
+    } elseif ($deployExit -eq 3) {
+        # deploy-prod.ps1 在 git pull 之前就停了，HEAD 沒動，下一輪會再偵測到同一批 commit
+        Write-Log "已有另一個部署在執行，本輪略過，下一輪再試。" "WARN"
     } else {
         Write-Log "Deploy 失敗（exit $deployExit）。下一輪 watcher 不會重試（git 已 fast-forward），請看上方 [ABORT] 訊息，修好後手動執行 scripts\deploy-prod.ps1" "ERROR"
     }
