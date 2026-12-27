@@ -25,6 +25,7 @@ pub fn admin_routes() -> Router<AppState> {
 pub fn ai_routes(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/ai/overview", get(handlers::ai::ai_system_overview))
+        .route("/ai/dashboard", get(handlers::ai::ai_dashboard))
         .route("/ai/schema", get(handlers::ai::ai_schema))
         .route("/ai/query", post(handlers::ai::ai_query))
         .route_layer(middleware::from_fn_with_state(state, ai_auth_middleware))

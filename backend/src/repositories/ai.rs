@@ -1,10 +1,12 @@
 //! AI 接口 Repository 層：封裝 AI 相關的 SQL 查詢
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::models::ai::AiApiKey;
+use crate::models::ai::{AiApiKey, DashboardCaseRow, DashboardPigs};
+use crate::models::BREEDING_PROTOCOL_NO;
+use crate::services::QUARANTINE_DAYS;
 use crate::AppError;
 
 /// 動物列表的一頁；參數是寫死的 `ORDER BY` 內容，每種排序各展開成一份靜態 SQL。
@@ -342,6 +344,81 @@ impl AiRepository {
             .collect();
 
         Ok((data, count.0))
+    }
+
+    /// 儀表：在場豬隻分項。隔離期算法與 `AnimalService::ensure_quarantine_done` 一致。
+    pub async fn dashboard_pigs(
+        pool: &PgPool,
+        today: NaiveDate,
+    ) -> Result<DashboardPigs, AppError> {
+        let sql = concat!(
+            r#"WITH pig AS (
+                SELECT (a.status = 'in_experiment' AND NOT EXISTS (
+                            SELECT 1 FROM protocols p
+                            WHERE p.iacuc_no = a.iacuc_no AND p.protocol_no = $3
+                       )) AS busy,
+                       COALESCE(a.quarantine_end_date, a.entry_date + $2::int) > $1 AS quarantined
+                FROM animals a
+                WHERE a.deleted_at IS NULL AND "#,
+            crate::animal_on_site!("a.status"),
+            r#")
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE busy) AS in_experiment,
+                   COUNT(*) FILTER (WHERE NOT busy AND NOT quarantined) AS idle,
+                   COUNT(*) FILTER (WHERE NOT busy AND quarantined) AS quarantine
+            FROM pig"#
+        );
+        Ok(sqlx::query_as(sql)
+            .bind(today)
+            .bind(QUARANTINE_DAYS)
+            .bind(BREEDING_PROTOCOL_NO)
+            .fetch_one(pool)
+            .await?)
+    }
+
+    /// 儀表：進行中的案子（已核准、未結案，不含飼養計畫）。
+    /// 有沒有手術看計畫書的手術內容：不動手術的計畫，表單會自動填 `N/A`。
+    pub async fn dashboard_cases(pool: &PgPool) -> Result<Vec<DashboardCaseRow>, AppError> {
+        Ok(sqlx::query_as(
+            concat!(r#"SELECT p.id, p.iacuc_no, p.title,
+                      p.study_director_user_id AS sd_id, u.display_name AS sd_name, p.end_date,
+                      "#, crate::approved_pig_count!("p.working_content"), r#" AS approved,
+                      UPPER(BTRIM(COALESCE(p.working_content->'surgery'->>'surgery_description', ''),
+                                  E' \t\r\n')) NOT IN ('', 'N/A', '略') AS has_surgery,
+                      n.used, n.active, n.active_with_surgery
+               FROM protocols p
+               LEFT JOIN users u ON u.id = p.study_director_user_id
+               CROSS JOIN LATERAL (
+                   SELECT COUNT(*) AS used,
+                          COUNT(*) FILTER (WHERE a.status = 'in_experiment') AS active,
+                          COUNT(*) FILTER (WHERE a.status = 'in_experiment' AND EXISTS (
+                              SELECT 1 FROM animal_surgeries s
+                              WHERE s.animal_id = a.id AND s.deleted_at IS NULL
+                          )) AS active_with_surgery
+                   FROM animals a
+                   WHERE a.iacuc_no = p.iacuc_no AND a.deleted_at IS NULL
+               ) n
+               WHERE p.status IN ('APPROVED', 'APPROVED_WITH_CONDITIONS') AND p.protocol_no <> $1
+               ORDER BY p.end_date ASC NULLS LAST, p.iacuc_no"#),
+        )
+        .bind(BREEDING_PROTOCOL_NO)
+        .fetch_all(pool)
+        .await?)
+    }
+
+    /// 儀表：在職的本場試驗人員，依到職日排序。
+    pub async fn dashboard_staff(pool: &PgPool) -> Result<Vec<(Uuid, String)>, AppError> {
+        Ok(sqlx::query_as(
+            r#"SELECT u.id, u.display_name
+               FROM users u
+               WHERE u.is_active AND u.is_internal AND EXISTS (
+                   SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+                   WHERE ur.user_id = u.id AND r.code = 'EXPERIMENT_STAFF'
+               )
+               ORDER BY u.entry_date ASC NULLS LAST, u.display_name"#,
+        )
+        .fetch_all(pool)
+        .await?)
     }
 
     pub async fn query_facilities(

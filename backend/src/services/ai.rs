@@ -1,6 +1,6 @@
 //! AI 接口 Service 層：核心業務邏輯
 
-use chrono::Utc;
+use chrono::{NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -13,6 +13,7 @@ use crate::services::{
     audit::{ActivityLogEntry, AuditEntity},
     AuditService,
 };
+use crate::time::today_taiwan_naive;
 use crate::{AppError, Result};
 
 pub struct AiService;
@@ -206,6 +207,22 @@ impl AiService {
             total_observations_30d: stats["total_observations_30d"].as_i64().unwrap_or(0),
             total_surgeries_30d: stats["total_surgeries_30d"].as_i64().unwrap_or(0),
             facilities_count: stats["facilities_count"].as_i64().unwrap_or(0),
+            generated_at: Utc::now(),
+        })
+    }
+
+    /// 桌面工作儀表
+    pub async fn get_dashboard(pool: &PgPool) -> Result<AiDashboardResponse> {
+        let today = today_taiwan_naive();
+        let (pigs, rows, staff) = tokio::try_join!(
+            AiRepository::dashboard_pigs(pool, today),
+            AiRepository::dashboard_cases(pool),
+            AiRepository::dashboard_staff(pool),
+        )?;
+        Ok(AiDashboardResponse {
+            pigs,
+            active_cases: rows.len() as i64,
+            staff: group_cases_by_sd(staff, rows, today),
             generated_at: Utc::now(),
         })
     }
@@ -415,6 +432,58 @@ impl AiService {
             _ => format!("共 {} 筆資料，本頁顯示 {} 筆", total, data.len()),
         }
     }
+}
+
+/// 把案子分到各 SD 底下。SD 已離職或不是試驗人員時仍列出，案子不會消失；
+/// 未指派的案子集中成最後一列。
+fn group_cases_by_sd(
+    staff: Vec<(Uuid, String)>,
+    rows: Vec<DashboardCaseRow>,
+    today: NaiveDate,
+) -> Vec<DashboardStaff> {
+    let mut groups: Vec<DashboardStaff> = staff
+        .into_iter()
+        .map(|(id, name)| DashboardStaff {
+            id: Some(id),
+            name,
+            cases: Vec::new(),
+        })
+        .collect();
+    let mut unassigned = Vec::new();
+    for row in rows {
+        let stage = DashboardStage::infer(&row);
+        let case = DashboardCase {
+            id: row.id,
+            iacuc_no: row.iacuc_no,
+            title: row.title,
+            pigs_approved: row.approved,
+            pigs_used: row.used,
+            has_surgery: row.has_surgery,
+            stage,
+            end_date: row.end_date,
+            overdue_days: row.end_date.map_or(0, |d| (today - d).num_days().max(0)),
+        };
+        let Some(sd_id) = row.sd_id else {
+            unassigned.push(case);
+            continue;
+        };
+        match groups.iter_mut().find(|g| g.id == Some(sd_id)) {
+            Some(group) => group.cases.push(case),
+            None => groups.push(DashboardStaff {
+                id: Some(sd_id),
+                name: row.sd_name.unwrap_or_default(),
+                cases: vec![case],
+            }),
+        }
+    }
+    if !unassigned.is_empty() {
+        groups.push(DashboardStaff {
+            id: None,
+            name: "未指派".to_string(),
+            cases: unassigned,
+        });
+    }
+    groups
 }
 
 fn filter_field(field: &str, field_type: &str, desc: &str, example: Option<&str>) -> AiFilterField {

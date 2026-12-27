@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// 新進豬隻隔離天數（TU-03-07 §6.3）
-pub(in crate::services::animal) const QUARANTINE_DAYS: i32 = 14;
+pub(crate) const QUARANTINE_DAYS: i32 = 14;
 /// 隔離結束日最多可延到今天起幾天後，擋掉打錯年份之類的輸入
 const MAX_EXTENSION_DAYS: i64 = 90;
 const REASON_MAX_CHARS: usize = 500;

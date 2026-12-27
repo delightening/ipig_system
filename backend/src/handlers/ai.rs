@@ -154,6 +154,44 @@ pub async fn ai_system_overview(
     Ok(Json(overview))
 }
 
+/// 桌面工作儀表：在場豬隻、各 SD 的案子與進度
+#[utoipa::path(
+    get,
+    path = "/api/v1/ai/dashboard",
+    responses(
+        (status = 200, description = "工作儀表", body = AiDashboardResponse),
+        (status = 403, description = "API key 缺少 animal.read 或 protocol.read")
+    ),
+    tag = "AI 資料查詢",
+    security(("ai_api_key" = []))
+)]
+pub async fn ai_dashboard(
+    State(state): State<AppState>,
+    Extension(caller): Extension<AiCaller>,
+) -> Result<Json<AiDashboardResponse>> {
+    for scope in ["animal.read", "protocol.read"] {
+        if !caller.has_scope(scope) {
+            return Err(AppError::Forbidden(format!("API key 缺少權限：{scope}")));
+        }
+    }
+
+    let start = std::time::Instant::now();
+    let result = AiService::get_dashboard(&state.db).await;
+    let status = if result.is_ok() { 200 } else { 500 };
+    log_ai_query(
+        &state,
+        &caller,
+        "/api/v1/ai/dashboard",
+        "GET",
+        None,
+        status,
+        start.elapsed().as_millis() as i32,
+    )
+    .await;
+
+    Ok(Json(result?))
+}
+
 /// 取得 API schema（告訴 AI 可以查什麼）
 #[utoipa::path(
     get,
