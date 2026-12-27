@@ -4725,6 +4725,23 @@
       "uploaded": "病理報告已上傳",
       "uploadedAt": "上傳時間"
     },
+    "emergencyReview": {
+      "status": {
+        "pending_review": "緊急・待追認",
+        "approved": "緊急・已追認",
+        "rejected": "緊急・已退回"
+      },
+      "reason": "緊急原因：{{reason}}",
+      "reviewedBy": "{{name}}，{{time}}",
+      "note": "獸醫意見：{{note}}",
+      "approve": "追認",
+      "reject": "退回",
+      "approved": "已追認緊急給藥",
+      "rejected": "已退回緊急給藥",
+      "failed": "追認失敗",
+      "rejectTitle": "退回緊急給藥",
+      "rejectDescription": "請說明退回原因，系統會通知登錄人。登錄人修改紀錄後會重新送請追認。"
+    },
     "emergencyMedication": {
       "clickToConfirm": "請點擊下方按鈕確認",
       "confirmButton": "確認緊急處置",
@@ -4732,13 +4749,13 @@
       "confirmTitle": "確認執行緊急處置？",
       "contentPlaceholder": "詳細描述執行的緊急處置內容...",
       "contentRequired": "處置描述 *",
-      "description": "此功能用於獸醫不在場時的緊急處置，將通知獸醫師和 PI 進行追認。",
+      "description": "此功能用於獸醫不在場時的緊急處置，將通知獸醫師追認，並通知 PI。",
       "drugRequired": "使用藥品 *",
       "eventDateRequired": "處置日期 *",
       "executeButton": "確認執行",
       "reasonPlaceholder": "說明為何需要緊急處置（例如：動物出現急性症狀、獸醫暫時離場...）",
       "reasonRequired": "緊急處置原因 *",
-      "recordedDescription": "系統已通知獸醫師和計畫主持人，請等待追認。",
+      "recordedDescription": "系統已通知獸醫師和計畫主持人，請等待獸醫師追認。",
       "recordedTitle": "緊急處置已記錄",
       "requiredFields": "請填寫必要欄位",
       "title": "緊急處置",

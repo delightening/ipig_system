@@ -111,6 +111,10 @@ pub struct AnimalObservation {
     pub reviewed_by: Option<Uuid>,
     #[sqlx(default)]
     pub reviewed_at: Option<DateTime<Utc>>,
+    #[sqlx(default)]
+    pub reviewed_by_name: Option<String>,
+    #[sqlx(default)]
+    pub emergency_review_note: Option<String>,
     pub created_by: Option<Uuid>,
     #[sqlx(default)]
     pub created_by_name: Option<String>,

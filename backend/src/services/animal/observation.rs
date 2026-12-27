@@ -7,7 +7,7 @@ use crate::{
     middleware::ActorContext,
     models::{
         audit_diff::DataDiff, AnimalObservation, CreateObservationRequest, ObservationListItem,
-        RecordType, UpdateObservationRequest,
+        RecordType, ReviewEmergencyMedicationRequest, UpdateObservationRequest,
     },
     services::{
         access,
@@ -33,9 +33,10 @@ impl AnimalObservationService {
         after: Option<DateTime<Utc>>,
     ) -> Result<Vec<AnimalObservation>> {
         let observations = sqlx::query_as::<_, AnimalObservation>(
-            r#"SELECT o.*, u.display_name as created_by_name
+            r#"SELECT o.*, u.display_name as created_by_name, r.display_name as reviewed_by_name
                FROM animal_observations o
                LEFT JOIN users u ON o.created_by = u.id
+               LEFT JOIN users r ON o.reviewed_by = r.id
                WHERE o.animal_id = $1 AND o.deleted_at IS NULL AND ($2::timestamptz IS NULL OR o.created_at > $2)
                ORDER BY o.event_date DESC"#
         )
@@ -271,6 +272,11 @@ impl AnimalObservationService {
                 no_medication_needed = COALESCE($8, no_medication_needed),
                 treatments = COALESCE($9, treatments),
                 remark = COALESCE($10, remark),
+                -- 緊急給藥改過內容就要重新追認；先前的追認結果留在操作紀錄
+                emergency_status = CASE WHEN is_emergency THEN 'pending_review' ELSE emergency_status END,
+                reviewed_by = CASE WHEN is_emergency THEN NULL ELSE reviewed_by END,
+                reviewed_at = CASE WHEN is_emergency THEN NULL ELSE reviewed_at END,
+                emergency_review_note = CASE WHEN is_emergency THEN NULL ELSE emergency_review_note END,
                 version = version + 1,
                 updated_at = NOW()
             WHERE id = $1 AND deleted_at IS NULL
@@ -470,6 +476,92 @@ impl AnimalObservationService {
         tx.commit().await?;
 
         Ok(observation)
+    }
+
+    /// 獸醫追認或退回緊急給藥 — Service-driven audit
+    pub async fn review_emergency(
+        pool: &PgPool,
+        actor: &ActorContext,
+        scope: access::Scoped<access::AnimalRead>,
+        id: Uuid,
+        req: &ReviewEmergencyMedicationRequest,
+    ) -> Result<AnimalObservation> {
+        let reviewer = actor.require_user()?.id;
+        let note = req.note.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        if !req.approved && note.is_none() {
+            return Err(AppError::Validation("退回時請填寫原因".into()));
+        }
+        let animal = AnimalService::get_by_id(pool, scope.id()).await?;
+
+        let mut tx = pool.begin().await?;
+        SignatureService::ensure_not_locked_uuid_tx(&mut tx, "observation", id).await?;
+        let before = sqlx::query_as::<_, AnimalObservation>(
+            "SELECT * FROM animal_observations WHERE id = $1 AND animal_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(id)
+        .bind(scope.id())
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("觀察紀錄不存在或已刪除".into()))?;
+        if before.emergency_status.as_deref() != Some("pending_review") {
+            return Err(AppError::Conflict("這筆紀錄不是待追認的緊急給藥".into()));
+        }
+        if let Some(recorder) = before.created_by {
+            access::assert_not_self_approval(recorder, reviewer, "不可追認自己登錄的緊急給藥")?;
+        }
+
+        let after = sqlx::query_as::<_, AnimalObservation>(
+            r#"
+            UPDATE animal_observations SET
+                emergency_status = $2,
+                reviewed_by = $3,
+                reviewed_at = NOW(),
+                emergency_review_note = $4,
+                version = version + 1,
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING *
+            "#,
+        )
+        .bind(id)
+        .bind(if req.approved { "approved" } else { "rejected" })
+        .bind(reviewer)
+        .bind(note)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let iacuc = animal.iacuc_no.as_deref().unwrap_or("未指派");
+        let display = format!("[{}] {} @ {}", iacuc, animal.ear_tag, after.event_date);
+        AuditService::log_activity_tx(
+            &mut tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "ANIMAL",
+                event_type: if req.approved {
+                    "EMERGENCY_MEDICATION_APPROVE"
+                } else {
+                    "EMERGENCY_MEDICATION_REJECT"
+                },
+                entity: Some(AuditEntity::new("animal_observation", id, &display)),
+                data_diff: Some(DataDiff::compute(Some(&before), Some(&after))),
+                request_context: None,
+            },
+        )
+        .await?;
+        if let Some(recorder) = after.created_by {
+            crate::services::NotificationService::notify_emergency_review_result_tx(
+                &mut tx,
+                recorder,
+                animal.id,
+                &animal.ear_tag,
+                req.approved,
+                note,
+            )
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(after)
     }
 
     /// 標記觀察紀錄獸醫師已讀

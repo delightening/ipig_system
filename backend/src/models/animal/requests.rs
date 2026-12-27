@@ -577,9 +577,17 @@ pub struct UpdateObservationRequest {
     pub no_medication_needed: Option<bool>,
     pub treatments: Option<serde_json::Value>,
     pub remark: Option<String>,
-    // 緊急給藥審核 (VET/PI 可審核)
-    pub emergency_status: Option<String>, // approved, rejected
     pub version: Option<i32>,
+}
+
+/// 獸醫追認緊急給藥
+#[derive(Debug, Deserialize, Validate, ToSchema)]
+pub struct ReviewEmergencyMedicationRequest {
+    /// true＝追認；false＝退回
+    pub approved: bool,
+    /// 退回時必填
+    #[validate(length(max = 1000, message = "意見不可超過 1000 字"))]
+    pub note: Option<String>,
 }
 
 /// 更新手術紀錄請求

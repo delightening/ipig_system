@@ -136,6 +136,12 @@ export interface AnimalObservation {
     remark?: string
     vet_read: boolean
     vet_read_at?: string
+    /** 只有緊急給藥才有值 */
+    emergency_status?: 'pending_review' | 'approved' | 'rejected' | null
+    emergency_reason?: string | null
+    emergency_review_note?: string | null
+    reviewed_by_name?: string | null
+    reviewed_at?: string | null
     created_by?: string
     created_by_name?: string
     created_at: string

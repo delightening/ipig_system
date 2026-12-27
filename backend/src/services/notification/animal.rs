@@ -1,8 +1,12 @@
 // 動物相關通知（獸醫建議 + 緊急給藥）
 
+use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{error::AppError, models::NotificationType};
+use crate::{
+    error::AppError,
+    models::{CreateNotificationRequest, NotificationType},
+};
 
 use super::{EventContext, NotificationPayload, NotificationService};
 
@@ -22,7 +26,7 @@ impl NotificationService {
     ) -> Result<i32, AppError> {
         let notification_title = format!("🚨 [緊急] 緊急給藥 - 耳號 {}", ear_tag);
         let content = format!(
-            "緊急給藥執行通知\n\n此紀錄需要補簽審核。\n\n耳號：{}\nIACUC No.：{}\n執行者：{}\n緊急原因：{}\n\n請儘速審核此緊急給藥紀錄。",
+            "緊急給藥執行通知\n\n此紀錄需要獸醫師追認。\n\n耳號：{}\nIACUC No.：{}\n執行者：{}\n緊急原因：{}\n\n請獸醫師到該動物的「觀察試驗紀錄」追認或退回。",
             ear_tag,
             iacuc_no.unwrap_or("-"),
             operator_name,
@@ -68,6 +72,34 @@ impl NotificationService {
         );
 
         Ok(count)
+    }
+
+    /// 緊急給藥追認結果通知登錄人（與追認同一個交易）
+    pub(crate) async fn notify_emergency_review_result_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        recorder: Uuid,
+        animal_id: Uuid,
+        ear_tag: &str,
+        approved: bool,
+        note: Option<&str>,
+    ) -> Result<(), AppError> {
+        let result = if approved { "已追認" } else { "已退回" };
+        let note = note.map(|n| format!("\n獸醫意見：{n}")).unwrap_or_default();
+        Self::create_notification_tx(
+            tx,
+            CreateNotificationRequest {
+                user_id: recorder,
+                notification_type: NotificationType::VetRecommendation,
+                title: format!("[iPig] 緊急給藥{result} - 耳號 {ear_tag}"),
+                content: Some(format!(
+                    "您登錄的緊急給藥，獸醫師{result}。\n\n耳號：{ear_tag}{note}"
+                )),
+                related_entity_type: Some("animal".to_string()),
+                related_entity_id: Some(animal_id),
+            },
+        )
+        .await?;
+        Ok(())
     }
 
     /// 通知動物異常紀錄
