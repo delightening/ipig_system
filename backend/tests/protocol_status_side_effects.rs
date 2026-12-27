@@ -473,3 +473,78 @@ async fn rejected_changes_report_the_first_missing_condition_and_leave_no_trace(
         assert!(audit_events(&app, id, 0).await.is_empty(), "{message}");
     }
 }
+
+/// 核准時無法建立客戶就不能核准：要回錯，且狀態與紀錄都維持原樣。
+///
+/// 只記警告的話，資料庫錯誤會讓整筆交易作廢，畫面卻顯示核准成功；代碼被供應商占用時
+/// 則會核准成功但沒有客戶。
+#[tokio::test]
+#[serial]
+async fn approval_fails_visibly_when_customer_cannot_be_created() {
+    let app = TestApp::spawn().await;
+    let pig = format!("PIG-{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let id = seed_protocol(&app, ProtocolStatus::VetReview, Some(&pig)).await;
+    let mut reviewers = Vec::new();
+    for name in ["委員甲", "委員乙", "委員丙"] {
+        reviewers.push(seed_user(&app, name, "REVIEWER").await);
+    }
+    let mut req = to(ProtocolStatus::UnderReview);
+    req.reviewer_ids = Some(reviewers.clone());
+    change(&app, id, req).await.expect("under review");
+    for reviewer in &reviewers {
+        add_comment(&app, id, *reviewer).await;
+    }
+    add_signature(&app, id, reviewers[0]).await;
+    take_activities(&app, id).await;
+    let audits = audit_events(&app, id, 0).await.len();
+
+    // 資料庫錯誤：用只針對這個代碼的 trigger 模擬
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE FUNCTION test_reject_partner() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN RAISE EXCEPTION 'simulated failure'; END $$; \
+         CREATE TRIGGER test_reject_partner BEFORE INSERT ON partners \
+         FOR EACH ROW WHEN (NEW.code = '{pig}') EXECUTE FUNCTION test_reject_partner();"
+    )))
+    .execute(&app.db_pool)
+    .await
+    .expect("create trigger");
+    let result = change(&app, id, to(ProtocolStatus::Approved)).await;
+    sqlx::raw_sql(
+        "DROP TRIGGER test_reject_partner ON partners; DROP FUNCTION test_reject_partner();",
+    )
+    .execute(&app.db_pool)
+    .await
+    .expect("drop trigger");
+    assert_unchanged(&app, id, audits).await;
+    assert!(
+        matches!(result, Err(AppError::Database(_))),
+        "資料庫錯誤必須回給使用者，實得：{:?}",
+        result.map(|p| p.status)
+    );
+
+    // 代碼已被供應商使用
+    sqlx::query(
+        "INSERT INTO partners (id, partner_type, code, name) \
+         VALUES (gen_random_uuid(), 'supplier', $1, '占用代碼的供應商')",
+    )
+    .bind(&pig)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert supplier");
+    assert_error(
+        change(&app, id, to(ProtocolStatus::Approved)).await,
+        &format!("無法建立計畫客戶：代碼「{pig}」已被其他往來對象使用，請先更正該筆資料"),
+    );
+    assert_unchanged(&app, id, audits).await;
+}
+
+async fn assert_unchanged(app: &TestApp, id: Uuid, audits: usize) {
+    let status: ProtocolStatus = sqlx::query_scalar("SELECT status FROM protocols WHERE id = $1")
+        .bind(id)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("status");
+    assert_eq!(status, ProtocolStatus::UnderReview);
+    assert_eq!(take_activities(app, id).await, []);
+    assert_eq!(audit_events(app, id, audits).await, Vec::<String>::new());
+}

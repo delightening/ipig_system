@@ -2,8 +2,6 @@ use chrono::{Datelike, NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use validator::Validate;
-
 use super::history::event_type_for;
 use super::ProtocolService;
 use crate::{
@@ -878,7 +876,8 @@ impl ProtocolService {
     }
 
     /// 依 IACUC No. 自動建立 customer partner（會計接點），核准與匯入共用：
-    /// 已存在則跳過；建立失敗只 warn 不阻斷。
+    /// 已存在則跳過；建立失敗就回錯，讓整筆核准或匯入一起取消。資料庫錯誤後交易已作廢，
+    /// 若只記警告，commit 不會存入任何東西，畫面卻顯示成功。
     pub(super) async fn ensure_customer_partner_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         iacuc_no: &str,
@@ -905,15 +904,17 @@ impl ProtocolService {
             address: None,
             payment_terms: None,
         };
-        if create_req.validate().is_err() {
-            return Ok(());
-        }
         let actor = ActorContext::System {
             reason: "auto_create_customer_from_iacuc",
         };
-        if let Err(e) = PartnerService::create_tx(&mut *tx, &actor, &create_req).await {
-            tracing::warn!("依 IACUC {} 建立客戶失敗：{}", iacuc_no, e);
-        }
+        PartnerService::create_tx(tx, &actor, &create_req)
+            .await
+            .map_err(|e| match e {
+                AppError::Conflict(_) => AppError::BusinessRule(format!(
+                    "無法建立計畫客戶：代碼「{iacuc_no}」已被其他往來對象使用，請先更正該筆資料"
+                )),
+                other => other,
+            })?;
         Ok(())
     }
 
