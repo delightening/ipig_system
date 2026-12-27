@@ -40,7 +40,8 @@
 #   - 更新前先備份，備份失敗就停止，執行中的容器維持原版。db-backup 沒在執行時，
 #     在 git pull 之前就停止。只部署 db-backup 時不備份，否則備份容器壞掉就無法靠本腳本修好。
 #   - 工作目錄不 clean 會拒絕跑（避免覆寫本地修改）
-#   - 所有結束路徑皆顯式 exit（成功 0 / 失敗 1），呼叫端才能靠 $LASTEXITCODE 判定
+#   - 同一台機器一次只允許一個部署。已有部署在執行時立刻停止（exit 3），不動 git 與 docker。
+#   - 所有結束路徑皆顯式 exit（成功 0 / 失敗 1 / 已有部署在執行 3），呼叫端才能靠 $LASTEXITCODE 判定
 #     （2026-08 code review Low-1：舊版成功路徑是 fall-through，會被殘留的 exit code 污染）
 
 [CmdletBinding()]
@@ -153,6 +154,45 @@ if ($UseGhcr) {
 }
 if ($DryRun) { Write-Host "模式：  DryRun（只印指令，不執行）" -ForegroundColor Magenta }
 Write-Host ""
+
+# ---------------------------------------------------------------
+# 部署鎖：同一台機器一次只跑一個部署
+# ---------------------------------------------------------------
+# 2026-12-27 兩個對話同時部署，兩邊一起 build 把 Docker 記憶體用盡，網站斷線。
+# 鎖是「獨佔開啟檔案」而不是「檔案存在與否」：行程結束或當掉時由作業系統釋放，
+# 不會留下過期的鎖，也就不需要（也不該）手動刪檔或用時間猜測鎖是否過期。
+# 放在 ProgramData 而不是 repo 或 TEMP：不同的 checkout、不同的使用者都要搶同一把。
+$lockRoot = if ($env:ProgramData) { $env:ProgramData } else { [IO.Path]::GetTempPath() }
+$lockDir  = Join-Path $lockRoot 'ipig-deploy'
+$lockFile = Join-Path $lockDir 'deploy.lock'
+$lockInfo = Join-Path $lockDir 'deploy.info'   # 持鎖期間 deploy.lock 讀不到，說明另存一份
+$deployLock = $null
+
+if (-not $DryRun) {
+    try {
+        [void][IO.Directory]::CreateDirectory($lockDir)
+        $deployLock = [IO.File]::Open($lockFile, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    } catch [IO.IOException] {
+        $holder = Get-Content -Path $lockInfo -Encoding UTF8 -ErrorAction SilentlyContinue
+        Write-Host "[ABORT] 已有另一個部署在執行，這次沒有做任何變更。" -ForegroundColor Red
+        if ($holder) { $holder | ForEach-Object { Write-Host "        $_" -ForegroundColor Yellow } }
+        Write-Host "        等它結束後再重跑。不需要刪除鎖檔，部署結束或中斷時會自動釋放。" -ForegroundColor Yellow
+        exit 3
+    } catch {
+        Abort "無法取得部署鎖（$lockFile）：$($_.Exception.Message)" "確認目前的帳號可以寫入 $lockDir"
+    }
+}
+
+# 以下到檔尾都在 try 內（刻意不縮排，保留 git blame）。exit 與 Ctrl+C 也會執行 finally。
+try {
+if ($deployLock) {
+    @(
+        "開始時間：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+        "執行者：  $([Environment]::UserName)（PID $PID）"
+        "服務：    $($Services -join ', ')"
+        "目錄：    $((Get-Location).Path)"
+    ) | Set-Content -Path $lockInfo -Encoding UTF8 -ErrorAction SilentlyContinue
+}
 
 $totalSteps = 3
 if (-not $SkipPull) { $totalSteps++ }
@@ -397,3 +437,6 @@ Write-Host ""
 # 顯式 exit：呼叫端（auto-deploy-watcher.ps1）用 $LASTEXITCODE 判定成敗，
 # fall-through 會讓殘留的 native command exit code 冒充本腳本的結果。
 exit 0
+} finally {
+    if ($deployLock) { $deployLock.Dispose() }
+}
