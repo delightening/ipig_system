@@ -31,6 +31,8 @@ pub(super) fn event_type_for(activity_type: ProtocolActivityType) -> &'static st
         ProtocolActivityType::Approved => "PROTOCOL_APPROVE",
         ProtocolActivityType::ApprovedWithConditions => "PROTOCOL_APPROVE_CONDITIONAL",
         ProtocolActivityType::Rejected => "PROTOCOL_REJECT",
+        ProtocolActivityType::Suspended => "PROTOCOL_SUSPEND",
+        ProtocolActivityType::Closed => "PROTOCOL_CLOSE",
         ProtocolActivityType::CommentAdded => "PROTOCOL_COMMENT",
         ProtocolActivityType::CommentReplied => "PROTOCOL_COMMENT_REPLY",
         ProtocolActivityType::ReviewerAssigned => "PROTOCOL_REVIEWER_ASSIGN",

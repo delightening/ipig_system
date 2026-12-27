@@ -4,7 +4,7 @@
 //! 有效的 protocol 電子簽章（IACUC 主席/秘書經 `/signatures/protocol/:id`
 //! 簽核）。否則拒絕（做法 A：先簽再核准）。
 //!
-//! 守衛位置：`services/protocol/status.rs` APPROVED / APPROVED_WITH_CONDITIONS 分支。
+//! 守衛位置：`services/protocol/status_checks.rs` APPROVED / APPROVED_WITH_CONDITIONS 分支。
 //!
 //! 防護目標：避免「核准狀態」與「電子簽章」脫鉤 —— 已核准計畫若無對應簽章，
 //! 形同 audit trail 缺非否認性（non-repudiation）依據，違反 21 CFR §11.10。

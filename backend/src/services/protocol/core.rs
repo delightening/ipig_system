@@ -877,9 +877,9 @@ impl ProtocolService {
         Ok(())
     }
 
-    /// 依 IACUC No. 自動建立 customer partner（會計接點），複製 status.rs 核准流程行為：
-    /// 已存在則跳過；建立失敗只 warn 不阻斷（與既有行為一致）。
-    async fn ensure_customer_partner_tx(
+    /// 依 IACUC No. 自動建立 customer partner（會計接點），核准與匯入共用：
+    /// 已存在則跳過；建立失敗只 warn 不阻斷。
+    pub(super) async fn ensure_customer_partner_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         iacuc_no: &str,
     ) -> Result<()> {
@@ -912,7 +912,7 @@ impl ProtocolService {
             reason: "auto_create_customer_from_iacuc",
         };
         if let Err(e) = PartnerService::create_tx(&mut *tx, &actor, &create_req).await {
-            tracing::warn!("匯入計劃：依 IACUC {} 建立客戶失敗：{}", iacuc_no, e);
+            tracing::warn!("依 IACUC {} 建立客戶失敗：{}", iacuc_no, e);
         }
         Ok(())
     }
