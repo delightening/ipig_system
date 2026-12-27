@@ -75,12 +75,14 @@ export function EmergencyMedicationDialog({ open, onOpenChange, animalId, earTag
                 event_date: formData.event_date,
                 record_type: 'abnormal',
                 content: formData.content,
-                is_emergency_medication: true,
+                is_emergency: true,
                 emergency_reason: formData.emergency_reason,
                 treatments: [
                     {
                         drug: formData.drug,
                         dosage: formData.dosage,
+                        dosage_unit: formData.dosage_unit || undefined,
+                        drug_option_id: formData.drug_option_id,
                     },
                 ],
             }
