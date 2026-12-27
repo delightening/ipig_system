@@ -1,7 +1,7 @@
 //! 犧牲補登工具（services::animal::sacrifice_backfill）的 DB 整合測試。
 //!
 //! 斷言：缺 IACUC 者先經 update 補上；經 `upsert_sacrifice` 寫入犧牲紀錄並轉 euthanized
-//! （稽核 SACRIFICE_UPSERT／IACUC_CHANGE）；補登後重算 pens.current_count；
+//! （稽核 SACRIFICE_UPSERT／IACUC_CHANGE）；補登後欄位頭數正確；
 //! 新舊皆無 IACUC 者（非計畫死亡）直接補登、不補 IACUC；無犧牲日期者不動；重跑冪等。
 
 mod common;
@@ -232,7 +232,7 @@ async fn animal_without_any_iacuc_is_backfilled_without_filling_iacuc() {
     // 冪等：重跑 → AlreadyDone，不再寫入
     let rows2 = read_legacy_csv(csv.as_bytes()).expect("csv 2");
     let items2 = evaluate(pool, rows2).await.expect("evaluate 2");
-    assert!(matches!(items2[0].decision, Decision::AlreadyDone { .. }));
+    assert!(matches!(items2[0].decision, Decision::AlreadyDone));
     let out2 = apply(pool, &actor, &items2).await;
     assert!(out2.iter().all(|o| matches!(o, RowOutcome::Skipped)));
     assert_eq!(audit_count(pool, "SACRIFICE_UPSERT", &sac_ids).await, 1);
@@ -269,11 +269,7 @@ async fn backfill_writes_sacrifice_via_service_path_and_is_idempotent() {
     .await;
     // a3：舊系統沒有犧牲日期 → 待人工，不動
     let a3 = seed_animal(pool, &e3, "unassigned", None, None, uid).await;
-    sqlx::query("UPDATE pens SET current_count = 2 WHERE id = $1")
-        .bind(pen)
-        .execute(pool)
-        .await
-        .expect("seed count");
+    assert_eq!(common::displayed_pen_count(pool, pen).await, 2);
 
     let csv = format!(
         "ear,legacy_id,birth,iacuc,sac_date,zoletil,electro,bleed,other,sampling,sampling_other,blood_ml\n\
@@ -333,59 +329,16 @@ async fn backfill_writes_sacrifice_via_service_path_and_is_idempotent() {
     assert_eq!(audit_count(pool, "SACRIFICE_UPSERT", &sac_ids).await, 2);
     assert_eq!(audit_count(pool, "IACUC_CHANGE", &[a1]).await, 1);
 
-    // 補登後 current_count 被重算：兩隻都離場 → 0
-    let cc: i32 = sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen)
-        .fetch_one(pool)
-        .await
-        .expect("current_count");
-    assert_eq!(cc, 0);
+    // 兩隻都離場 → 0
+    assert_eq!(common::displayed_pen_count(pool, pen).await, 0);
 
     // 冪等：重跑 → a1、a2 已完成、a3 仍待人工；不再寫入
     let rows2 = read_legacy_csv(csv.as_bytes()).expect("csv 2");
     let items2 = evaluate(pool, rows2).await.expect("evaluate 2");
-    assert!(matches!(items2[0].decision, Decision::AlreadyDone { .. }));
-    assert!(matches!(items2[1].decision, Decision::AlreadyDone { .. }));
+    assert!(matches!(items2[0].decision, Decision::AlreadyDone));
+    assert!(matches!(items2[1].decision, Decision::AlreadyDone));
     assert!(matches!(items2[2].decision, Decision::Manual(_)));
     let out2 = apply(pool, &actor, &items2).await;
     assert!(out2.iter().all(|o| matches!(o, RowOutcome::Skipped)));
     assert_eq!(audit_count(pool, "SACRIFICE_UPSERT", &sac_ids).await, 2);
-
-    // 回歸：上一輪若在犧牲紀錄 commit 之後、重算之前失敗，欄位快取會過期；
-    // 這些動物重跑時是 AlreadyDone，必須在授權後被修復，不能永遠略過。
-    sqlx::query("UPDATE pens SET current_count = 5 WHERE id = $1")
-        .bind(pen)
-        .execute(pool)
-        .await
-        .expect("make count stale");
-
-    // 無權限者重跑：授權在重算之前 → 兩列都被拒、快取原封不動
-    let nobody = seed_roleless_user(pool).await;
-    let stranger = load_actor(pool, &nobody).await.expect("roleless actor");
-    let denied = apply(pool, &stranger, &items2).await;
-    assert!(
-        matches!(denied[0], RowOutcome::Failed(_)),
-        "{:?}",
-        denied[0]
-    );
-    assert!(
-        matches!(denied[1], RowOutcome::Failed(_)),
-        "{:?}",
-        denied[1]
-    );
-    assert_eq!(pen_current_count(pool, pen).await, 5);
-
-    // 有權限者重跑：修復為實際頭數，列仍回報略過（沒有新寫入犧牲紀錄）
-    let repaired = apply(pool, &actor, &items2).await;
-    assert!(repaired.iter().all(|o| matches!(o, RowOutcome::Skipped)));
-    assert_eq!(pen_current_count(pool, pen).await, 0);
-    assert_eq!(audit_count(pool, "SACRIFICE_UPSERT", &sac_ids).await, 2);
-}
-
-async fn pen_current_count(pool: &PgPool, pen: Uuid) -> i32 {
-    sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen)
-        .fetch_one(pool)
-        .await
-        .expect("current_count")
 }

@@ -559,6 +559,8 @@ async fn load_source_id_map(
 }
 
 /// N+1 修復：一次預載「已存在系統（未刪除）的耳號集合」，取代每列查 animals 判斷重複。
+///
+/// 已轉出的不算（與新增動物的耳號檢查相同）；已死亡的仍算，避免同一份名單重複匯入。
 async fn load_existing_ear_tags(
     pool: &PgPool,
     validated: &[(i32, String, ValidatedBasicRow)],
@@ -573,7 +575,8 @@ async fn load_existing_ear_tags(
         return Ok(std::collections::HashSet::new());
     }
     let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT ear_tag FROM animals WHERE ear_tag = ANY($1) AND deleted_at IS NULL",
+        "SELECT ear_tag FROM animals WHERE ear_tag = ANY($1) AND deleted_at IS NULL \
+         AND status <> 'transferred'",
     )
     .bind(&tags)
     .fetch_all(pool)
@@ -582,6 +585,8 @@ async fn load_existing_ear_tags(
 }
 
 /// N+1 修復：一次預載耳號 → 動物 id（未刪除），供體重匯入查表，取代每列查 animals。
+///
+/// 離場動物的耳號會重複使用；同耳號有多隻時取在場的那一隻（排在後面，收進 map 時蓋掉前者）。
 async fn load_ear_tag_id_map(
     pool: &PgPool,
     validated: &[(i32, String, ValidatedWeightRow)],
@@ -595,9 +600,11 @@ async fn load_ear_tag_id_map(
     if tags.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
-    let rows: Vec<(String, Uuid)> = sqlx::query_as(
-        "SELECT ear_tag, id FROM animals WHERE ear_tag = ANY($1) AND deleted_at IS NULL",
-    )
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(concat!(
+        "SELECT ear_tag, id FROM animals WHERE ear_tag = ANY($1) AND deleted_at IS NULL ORDER BY (",
+        crate::animal_on_site!("status"),
+        "), created_at"
+    ))
     .bind(&tags)
     .fetch_all(pool)
     .await?;

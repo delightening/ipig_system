@@ -354,7 +354,6 @@ mod tests {
             id: Uuid::new_v4(),
             code: code.into(),
             capacity,
-            current_count: live as i32,
             status: "active".into(),
             is_active: true,
             live_count: live,

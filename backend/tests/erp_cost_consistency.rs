@@ -223,6 +223,15 @@ impl Fixture {
             .and_then(|r| r.total_cost)
     }
 
+    /// 月報今天的銷貨金額（全公司合計，測試以前後差額比較）。
+    async fn monthly_sales(&self) -> (i64, Decimal) {
+        let today = chrono::Utc::now().date_naive();
+        let (count, amount) = ReportService::sales_summary(&self.pool, today, today)
+            .await
+            .expect("sales_summary");
+        (count, amount.unwrap_or_default())
+    }
+
     async fn on_hand(&self) -> (Option<Decimal>, Option<Decimal>) {
         let rows = ReportService::stock_on_hand(&self.pool, &self.query())
             .await
@@ -272,6 +281,22 @@ async fn average_cost_is_weighted_by_quantity() {
             .await
             .expect("snapshot");
     assert_eq!(snapshot, Some(Decimal::new(109, 1)));
+}
+
+#[tokio::test]
+#[serial]
+async fn monthly_sales_amount_uses_the_weighted_cost_of_the_issued_unit() {
+    let f = setup().await;
+    f.approved(DocType::GRN, 1, "盒", Some(5000)).await;
+    f.approved(DocType::GRN, 99, "盒", Some(500)).await;
+    let (count, amount) = f.monthly_sales().await;
+
+    f.approved(DocType::SO, 1, "盒", None).await;
+    // 加權平均每盒 (1×5000 + 99×500) / 100 = 545；簡單平均且不換算單位會得到 55
+    let (count_after, amount_after) = f.monthly_sales().await;
+    assert_eq!(count_after - count, 1);
+    assert_eq!(amount_after - amount, Decimal::from(545));
+    assert_eq!(f.issue_lines().await[0].1, Some(Decimal::from(545)));
 }
 
 #[tokio::test]

@@ -913,7 +913,7 @@ impl FacilityService {
 
     /// 為清單內每個欄位算出在場頭數與地板面積檢視（一次查完所有欄位的動物體重，不逐欄查）。
     ///
-    /// 頭數直接數在場動物，不讀 `pens.current_count`：那是另存的數字，漏更新就會錯。
+    /// 頭數直接數在場動物。資料表的 `pens.current_count` 已不再維護，不可讀取。
     async fn attach_live_animals(pool: &PgPool, pens: &mut [PenDetails]) -> Result<()> {
         if pens.is_empty() {
             return Ok(());
@@ -1071,14 +1071,10 @@ impl FacilityService {
     }
 
     pub async fn get_pen(pool: &PgPool, id: Uuid) -> Result<Pen> {
-        let mut conn = pool.acquire().await?;
-        let mut pen = sqlx::query_as::<_, Pen>("SELECT * FROM pens WHERE id = $1")
+        let pen = sqlx::query_as::<_, Pen>("SELECT * FROM pens WHERE id = $1")
             .bind(id)
-            .fetch_one(&mut *conn)
+            .fetch_one(pool)
             .await?;
-        // 與 `list_pens` 相同：回傳實際在場數，不回另存的數字。
-        let live = PenRepository::count_active_animals_in_pen(&mut conn, id).await?;
-        pen.current_count = i32::try_from(live).unwrap_or(i32::MAX);
         Ok(pen)
     }
 

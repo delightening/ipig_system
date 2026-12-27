@@ -125,7 +125,6 @@ impl ExitCorrection {
         .bind(details.pen_id)
         .execute(&mut **tx)
         .await?;
-        AnimalService::refresh_pen_counts_tx(tx, &pen_ids).await?;
 
         if let Some(before) = sacrifice {
             Self::void_sacrifice_tx(&mut *tx, actor, animal, &before, approver, reason).await?;

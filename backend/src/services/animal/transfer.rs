@@ -488,8 +488,7 @@ impl AnimalTransferService {
     /// `iacuc_no` 維持轉出計畫：動物此後不歸本院管理，在本院的紀錄仍屬原計畫；
     /// 去向記在 `animal_transfers.to_institution` / `to_iacuc_no`。
     ///
-    /// status 落到 `transferred`（終態）並清空 `pen_id` / `pen_location`；因動物離欄，
-    /// 舊欄 `current_count` 需重算（豬離開後該欄少一隻）。
+    /// status 落到 `transferred`（終態）並清空 `pen_id` / `pen_location`。
     ///
     /// issue #180 前此分支也寫 `in_experiment`，導致已送出場的動物永遠顯示「實驗中」、
     /// 且被 `repositories/ai.rs` 的 active_animals 統計成在養動物。
@@ -497,14 +496,6 @@ impl AnimalTransferService {
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         animal_id: Uuid,
     ) -> Result<()> {
-        // 先取舊 pen_id：下一句就會把它清成 NULL，之後拿不到。
-        let old_pen_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT pen_id FROM animals WHERE id = $1")
-                .bind(animal_id)
-                .fetch_optional(&mut **tx)
-                .await?
-                .flatten();
-
         sqlx::query(
             "UPDATE animals SET status = 'transferred', pen_location = NULL, pen_id = NULL, updated_at = NOW() WHERE id = $1"
         )
@@ -512,23 +503,12 @@ impl AnimalTransferService {
         .execute(&mut **tx)
         .await?;
 
-        if let Some(pid) = old_pen_id {
-            sqlx::query(
-                concat!("UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND ", crate::animal_on_site!("status"), ") WHERE id = $1")
-            )
-            .bind(pid)
-            .execute(&mut **tx)
-            .await?;
-        }
         Ok(())
     }
 
     /// internal 轉讓完成：動物留在本院，直接由計畫 A 進計畫 B。
     ///
-    /// status 落到 `in_experiment`、欄位不動。**刻意不重算 `current_count`**：動物沒離欄，
-    /// 且 `completed` 與 `in_experiment` 都計入頭數（排除清單只有 euthanized /
-    /// sudden_death / transferred）→ 頭數不變。issue #180 前因中間態使頭數於流程期間偏低，
-    /// 才需要在此補回。
+    /// status 落到 `in_experiment`、欄位不動。
     async fn apply_internal_completion_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         animal_id: Uuid,
@@ -546,8 +526,7 @@ impl AnimalTransferService {
 
     /// 步驟 5：完成轉讓（將動物分配到新計劃） — Service-driven audit
     ///
-    /// 同 tx：UPDATE animals（改 IACUC 與狀態）、清舊 pen count（僅 external）、
-    /// UPDATE animal_transfers 轉 completed、log_activity_tx。
+    /// 同 tx：UPDATE animals（改 IACUC 與狀態）、UPDATE animal_transfers 轉 completed、log_activity_tx。
     /// 避免中途失敗留下「transfer.completed 但 animal 狀態未更新」的不一致。
     ///
     /// issue #180：本步驟是**唯一**改動 animals.status 的轉讓步驟。

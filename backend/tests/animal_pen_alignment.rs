@@ -1,7 +1,7 @@
 //! 欄位對齊工具（services::animal::pen_alignment）的 DB 整合測試。
 //!
 //! 斷言：apply 走 `AnimalService::update`（pen_location 與 pen_id 一致、舊欄／新欄
-//! current_count 重算、留 ANIMAL_UPDATE 稽核）；容量不足的不改；重跑冪等；
+//! 頭數正確、留 ANIMAL_UPDATE 稽核）；容量不足的不改；重跑冪等；
 //! 不動 status。
 
 mod common;
@@ -94,35 +94,12 @@ async fn seed_animal(
     id
 }
 
-/// 測試前置：讓 current_count 等於實際在場數，之後只看工具有沒有維護它。
-async fn recount(pool: &PgPool, pens: &[Uuid]) {
-    for p in pens {
-        sqlx::query(
-            "UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 \
-             AND deleted_at IS NULL AND status NOT IN ('euthanized','sudden_death','transferred')) \
-             WHERE id = $1",
-        )
-        .bind(p)
-        .execute(pool)
-        .await
-        .expect("recount");
-    }
-}
-
 async fn pen_row(pool: &PgPool, animal: Uuid) -> (Option<Uuid>, Option<String>, String) {
     sqlx::query_as("SELECT pen_id, pen_location, status::text FROM animals WHERE id = $1")
         .bind(animal)
         .fetch_one(pool)
         .await
         .expect("animal row")
-}
-
-async fn current_count(pool: &PgPool, pen: Uuid) -> i32 {
-    sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen)
-        .fetch_one(pool)
-        .await
-        .expect("current_count")
 }
 
 fn row(old_pen: &str, ear: &str) -> LegacyRow {
@@ -177,7 +154,6 @@ async fn apply_aligns_pen_via_update_path_and_is_idempotent() {
     // c 佔滿 p_full（容量 1）；d 要去 p_full → 容量不足，不改
     let _c = seed_animal(pool, uid, &e3, Some(p_full), Some(&c_full)).await;
     let d = seed_animal(pool, uid, &e4, Some(p_old), Some(&c_old)).await;
-    recount(pool, &[p_new, p_old, p_full, p_grp]).await;
 
     let legacy = vec![
         row(&c_new, &e1),
@@ -222,10 +198,10 @@ async fn apply_aligns_pen_via_update_path_and_is_idempotent() {
     assert_eq!(pid_d, Some(p_old));
     assert_eq!(loc_d.as_deref(), Some(c_old.as_str()));
 
-    // current_count 由 update 路徑重算：p_new=1、p_grp=1；p_old 少了 a、仍有 d → 1
-    assert_eq!(current_count(pool, p_new).await, 1);
-    assert_eq!(current_count(pool, p_grp).await, 1);
-    assert_eq!(current_count(pool, p_old).await, 1);
+    // 顯示的頭數：p_new=1、p_grp=1；p_old 少了 a、仍有 d → 1
+    assert_eq!(common::displayed_pen_count(pool, p_new).await, 1);
+    assert_eq!(common::displayed_pen_count(pool, p_grp).await, 1);
+    assert_eq!(common::displayed_pen_count(pool, p_old).await, 1);
 
     // 稽核：與一般欄位變更同一事件類別 ANIMAL_UPDATE
     let audits: i64 = sqlx::query_scalar(

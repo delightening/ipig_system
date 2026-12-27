@@ -170,13 +170,10 @@ async fn approval_restores_animal_and_keeps_original_records() {
             Some(s.new_pen_code.clone())
         )
     );
-    let counts: Vec<i32> =
-        sqlx::query_scalar("SELECT current_count FROM pens WHERE id = ANY($1) ORDER BY id = $2")
-            .bind([s.old_pen, s.new_pen])
-            .bind(s.new_pen)
-            .fetch_all(&app.db_pool)
-            .await
-            .expect("counts");
+    let counts = [
+        common::displayed_pen_count(&app.db_pool, s.old_pen).await,
+        common::displayed_pen_count(&app.db_pool, s.new_pen).await,
+    ];
     assert_eq!(counts, [0, 1]);
 
     // 有效的犧牲紀錄已不存在，原內容在作廢清單

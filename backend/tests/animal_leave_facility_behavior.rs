@@ -99,21 +99,8 @@ async fn seed_animal(app: &TestApp, site: &Site, status: AnimalStatus, prefix: &
     id
 }
 
-async fn set_count(app: &TestApp, pen: Uuid, count: i32) {
-    sqlx::query("UPDATE pens SET current_count = $2 WHERE id = $1")
-        .bind(pen)
-        .bind(count)
-        .execute(&app.db_pool)
-        .await
-        .expect("set current_count");
-}
-
 async fn pen_count(app: &TestApp, pen: Uuid) -> i32 {
-    sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen)
-        .fetch_one(&app.db_pool)
-        .await
-        .expect("query current_count")
+    common::displayed_pen_count(&app.db_pool, pen).await
 }
 
 /// (狀態, pen_id, pen_location)
@@ -136,12 +123,12 @@ async fn post_ok(app: &TestApp, token: &str, path: &str, body: &Value) {
     assert!(status.is_success(), "{path} 應成功，實得 {status}：{text}");
 }
 
-/// 一欄兩隻、其中一隻離場。頭數先寫成錯的 9：離場後得到 1，代表是重算而不是減一。
+/// 一欄兩隻、其中一隻離場。
 async fn site_with_two(app: &TestApp) -> (Site, Uuid) {
     let site = seed_site(app).await;
     seed_animal(app, &site, AnimalStatus::InExperiment, "LV").await;
     let leaving = seed_animal(app, &site, AnimalStatus::InExperiment, "LV").await;
-    set_count(app, site.pen, 9).await;
+    assert_eq!(pen_count(app, site.pen).await, 2);
     (site, leaving)
 }
 
@@ -163,7 +150,7 @@ async fn confirmed_sacrifice_recounts_pen() {
 
     let mut body = json!({ "sacrifice_date": "2026-06-15", "confirmed_sacrifice": false });
     post_ok(&app, &token, &path, &body).await;
-    assert_eq!(pen_count(&app, site.pen).await, 9, "未確認不算離場");
+    assert_eq!(pen_count(&app, site.pen).await, 2, "未確認不算離場");
     assert_eq!(placement(&app, animal).await.0, "in_experiment");
 
     body["confirmed_sacrifice"] = json!(true);
@@ -223,7 +210,6 @@ async fn executed_euthanasia_recounts_pen_and_later_confirmation_changes_nothing
     assert_died_in(&site, placement(&app, animal).await);
 
     // 執行時已留一筆空白犧牲紀錄，之後補填確認不得再動到動物或頭數。
-    set_count(&app, site.pen, 7).await;
     post_ok(
         &app,
         &token,
@@ -234,7 +220,7 @@ async fn executed_euthanasia_recounts_pen_and_later_confirmation_changes_nothing
         }),
     )
     .await;
-    assert_eq!(pen_count(&app, site.pen).await, 7, "已離場，不再重算");
+    assert_eq!(pen_count(&app, site.pen).await, 1, "已離場，頭數不變");
     assert_died_in(&site, placement(&app, animal).await);
 }
 
@@ -431,17 +417,17 @@ async fn active_in_overview(app: &TestApp) -> i64 {
         .expect("active_animals")
 }
 
-/// 耳號重複檢查的「存活」只排除死亡，**已轉出仍算存活**，與上面的規則不同。
-/// 是否要改由使用者決定；整併時不得順手統一。
+/// 耳號重複檢查只看在場動物：死亡或已轉出的，耳號可以重新使用。
 #[tokio::test]
 #[serial]
-async fn ear_tag_guard_still_counts_transferred_animals_as_live() {
+async fn ear_tag_of_an_animal_that_left_can_be_reused() {
     let app = TestApp::spawn().await;
     let token = app.login_as_admin().await;
     let site = seed_site(&app).await;
 
     for (status, blocked) in [
-        (AnimalStatus::Transferred, true),
+        (AnimalStatus::InExperiment, true),
+        (AnimalStatus::Transferred, false),
         (AnimalStatus::Euthanized, false),
         (AnimalStatus::SuddenDeath, false),
     ] {
@@ -476,36 +462,4 @@ async fn ear_tag_guard_still_counts_transferred_animals_as_live() {
             );
         }
     }
-}
-
-/// 顯示的頭數直接數在場動物：死亡、刪除後立即正確，與資料表另存的數字無關。
-#[tokio::test]
-#[serial]
-async fn displayed_count_follows_animals_that_left() {
-    let app = TestApp::spawn().await;
-    let token = app.login_as_admin().await;
-    let (site, dying) = site_with_two(&app).await;
-    let deleted = seed_animal(&app, &site, AnimalStatus::Completed, "LV").await;
-    assert_eq!(common::displayed_pen_count(&app, site.pen).await, 3);
-
-    post_ok(
-        &app,
-        &token,
-        &format!("/api/v1/animals/{dying}/sacrifice"),
-        &json!({
-            "sacrifice_date": "2026-06-15", "confirmed_sacrifice": true,
-            "signature": { "password": admin_password() }
-        }),
-    )
-    .await;
-    assert_eq!(common::displayed_pen_count(&app, site.pen).await, 2);
-
-    post_ok(
-        &app,
-        &token,
-        &format!("/api/v1/animals/{deleted}/delete"),
-        &json!({ "reason": "離場測試" }),
-    )
-    .await;
-    assert_eq!(common::displayed_pen_count(&app, site.pen).await, 1);
 }

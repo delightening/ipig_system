@@ -39,11 +39,7 @@ async fn any_zone(app: &TestApp) -> (Uuid, Uuid) {
 }
 
 async fn pen_row(app: &TestApp, pen_id: Uuid) -> i32 {
-    sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen_id)
-        .fetch_one(&app.db_pool)
-        .await
-        .expect("pen current_count")
+    common::displayed_pen_count(&app.db_pool, pen_id).await
 }
 
 async fn create_in(app: &TestApp, token: &str, pen_code: &str) -> Value {
@@ -107,8 +103,6 @@ async fn update_with_only_pen_location_moves_pen_id_and_counts() {
     assert_eq!(after["pen_location"], to_code.as_str());
     assert_eq!(pen_row(&app, from_pen).await, 0, "原欄位頭數應扣掉");
     assert_eq!(pen_row(&app, to_pen).await, 1, "新欄位頭數應加上");
-    assert_eq!(common::displayed_pen_count(&app, from_pen).await, 0);
-    assert_eq!(common::displayed_pen_count(&app, to_pen).await, 1);
 }
 
 #[tokio::test]
@@ -535,7 +529,7 @@ async fn concurrent_creates_into_a_one_slot_pen_admit_exactly_one() {
             .await
             .expect("count animals in pen");
     assert_eq!(in_pen, 1, "欄位裡實際只該有一隻");
-    assert_eq!(pen_row(&app, pen).await, 1, "頭數快取也應是 1");
+    assert_eq!(pen_row(&app, pen).await, 1, "顯示的頭數也應是 1");
 }
 
 /// 容量 1 的空欄位，同時有多隻動物（各自在別的欄位）要搬進去：只能成功一個。

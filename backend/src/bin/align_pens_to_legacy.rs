@@ -1,7 +1,7 @@
 //! 一次性：把新系統在場動物的欄位（欄號）對齊舊系統（權威）。
 //!
 //! 預設 dry-run（只讀、不寫）；加 `--apply` 才寫入。寫入一律經 `AnimalService::update`
-//! （同交易 UPDATE animals + 重算舊／新欄 current_count + 寫 ANIMAL_UPDATE 稽核）。
+//! （同交易 UPDATE animals + 寫 ANIMAL_UPDATE 稽核）。
 //!
 //! 用法：
 //!   DATABASE_URL_FILE=... AUDIT_HMAC_KEY_FILE=... \
@@ -91,11 +91,10 @@ async fn main() -> anyhow::Result<()> {
                     .copied()
                     .unwrap_or(b.live_count);
                 a.live_count = n;
-                a.current_count = i32::try_from(n).unwrap_or(i32::MAX);
                 a
             })
             .collect();
-        println!("== 受影響欄 current_count 對帳（預測）==");
+        println!("== 受影響欄頭數對帳（預測）==");
         println!("{}", render_reconciliation(&before, &predicted, true));
         return Ok(());
     }
@@ -112,7 +111,7 @@ async fn main() -> anyhow::Result<()> {
     let outcome = apply_plan(&pool, &actor, &plan).await;
     println!("{}", render_plan(&plan, Mode::Apply, Some(&outcome)));
     let after = load_affected_pens(&pool, &plan).await?;
-    println!("== 受影響欄 current_count 對帳（改前／改後）==");
+    println!("== 受影響欄頭數對帳（改前／改後）==");
     println!("{}", render_reconciliation(&before, &after, false));
 
     if !outcome.failed.is_empty() {

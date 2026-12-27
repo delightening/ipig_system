@@ -2,7 +2,6 @@
 //!
 //! 本檔沒有任何會改 animals / animal_sacrifices 的裸 SQL；寫入只經
 //! `AnimalService::update`（補 IACUC）與 `AnimalMedicalService::upsert_sacrifice`。
-//! 唯一的直接寫入是補登後對 `pens.current_count` 的重算（見 repository）。
 //! 報告含耳號等營運資料：只印到 stdout，請勿存進 repo。
 
 use std::collections::BTreeSet;
@@ -213,7 +212,6 @@ async fn apply_one(
     row: &LegacySacRow,
     animal_id: Uuid,
     version: i32,
-    pen_id: Option<Uuid>,
     set_iacuc: Option<&String>,
 ) -> Result<()> {
     // 授權必須在任何寫入之前：`AnimalService::update` 本身只確認有登入者、不驗動物存取，
@@ -229,32 +227,11 @@ async fn apply_one(
         AnimalService::update_from_history(pool, actor, animal_id, &req).await?;
     }
     AnimalMedicalService::upsert_sacrifice(pool, actor, scope, &sacrifice_request(row)).await?;
-    if let Some(pid) = pen_id {
-        SacrificeBackfillRepository::recount_pen(pool, pid).await?;
-    }
     Ok(())
-}
-
-/// 已補登的列：授權後重算欄位的目前頭數。
-///
-/// 犧牲紀錄 commit 之後、`recount_pen` 之前若失敗，欄位快取會停在過期值，而該動物
-/// 重跑時已是 euthanized、被判成 `AlreadyDone` 而略過，快取永遠不會被修。
-/// 重算是整欄位的重新統計，重複執行不會累加（冪等）。
-/// 授權仍在任何寫入之前（同 `apply_one`）：`recount_pen` 本身不驗操作者。
-async fn recount_already_done(
-    pool: &PgPool,
-    actor: &ActorContext,
-    animal_id: Uuid,
-    pen_id: Uuid,
-) -> Result<()> {
-    let user = actor.require_user()?;
-    let _scope = Scoped::<AnimalWrite>::authorize(pool, user, animal_id).await?;
-    SacrificeBackfillRepository::recount_pen(pool, pen_id).await
 }
 
 /// 逐隻補登；單隻失敗不中止。IACUC 補寫與犧牲補登是兩個交易，
 /// 若中途失敗，重跑即可（IACUC 已補上、判斷仍為 Ready，冪等）。
-/// 已補登但欄位快取可能過期的列（`AlreadyDone` 帶 `pen_id`），重跑時會在授權後重算。
 pub async fn apply(pool: &PgPool, actor: &ActorContext, items: &[Evaluated]) -> Vec<RowOutcome> {
     let mut out = Vec::with_capacity(items.len());
     for it in items {
@@ -262,7 +239,6 @@ pub async fn apply(pool: &PgPool, actor: &ActorContext, items: &[Evaluated]) -> 
             Decision::Ready {
                 animal_id,
                 version,
-                pen_id,
                 set_iacuc,
                 ..
             } => {
@@ -272,7 +248,6 @@ pub async fn apply(pool: &PgPool, actor: &ActorContext, items: &[Evaluated]) -> 
                     &it.row,
                     *animal_id,
                     *version,
-                    *pen_id,
                     set_iacuc.as_ref(),
                 )
                 .await
@@ -281,34 +256,22 @@ pub async fn apply(pool: &PgPool, actor: &ActorContext, items: &[Evaluated]) -> 
                     Err(e) => RowOutcome::Failed(e.to_string()),
                 }
             }
-            Decision::AlreadyDone {
-                animal_id,
-                pen_id: Some(pid),
-            } => match recount_already_done(pool, actor, *animal_id, *pid).await {
-                Ok(()) => RowOutcome::Skipped,
-                Err(e) => RowOutcome::Failed(e.to_string()),
-            },
-            Decision::AlreadyDone { pen_id: None, .. } | Decision::Manual(_) => RowOutcome::Skipped,
+            Decision::AlreadyDone | Decision::Manual(_) => RowOutcome::Skipped,
         };
         out.push(r);
     }
     out
 }
 
-/// 對帳報告要涵蓋的欄位：`apply` 會寫入或重算 `pens.current_count` 的那些欄（去重、排序）。
-///
-/// - `Ready`：補登後該動物離場，欄位頭數會變。
-/// - `AlreadyDone`：重跑時會（授權後）重算欄位，修復上一輪在重算前失敗而過期的快取。
-///   若不納入，這個修復在 dry-run 的預測與 apply 的改前／改後對帳都看不到，
-///   操作者無從得知有欄位的快取被修正過。
+/// 對帳報告要涵蓋的欄位：補登後會有動物離場、頭數會變的那些欄（去重、排序）。
 ///
 /// 回傳排序過的清單，讓報告的欄位順序穩定、可比對。
 pub fn affected_pen_ids(items: &[Evaluated]) -> Vec<Uuid> {
     let pens: BTreeSet<Uuid> = items
         .iter()
         .filter_map(|it| match &it.decision {
-            Decision::Ready { pen_id, .. } | Decision::AlreadyDone { pen_id, .. } => *pen_id,
-            Decision::Manual(_) => None,
+            Decision::Ready { pen_id, .. } => *pen_id,
+            Decision::AlreadyDone | Decision::Manual(_) => None,
         })
         .collect();
     pens.into_iter().collect()
@@ -338,7 +301,7 @@ pub fn render_report(items: &[Evaluated], outcomes: Option<&[RowOutcome]>) -> St
                     ),
                 )
             }
-            Decision::AlreadyDone { .. } => {
+            Decision::AlreadyDone => {
                 done += 1;
                 (
                     "已完成".to_string(),
@@ -456,34 +419,19 @@ mod tests {
         }
     }
 
-    fn done(pen_id: Option<Uuid>) -> Decision {
-        Decision::AlreadyDone {
-            animal_id: Uuid::nil(),
-            pen_id,
-        }
-    }
-
     #[test]
-    fn reconciliation_pens_cover_ready_and_already_done_deduped_and_sorted() {
+    fn reconciliation_pens_cover_ready_deduped_and_sorted() {
         let (p1, p2, p3) = (Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3));
         let items = vec![
             item(ready(Some(p3))),
-            item(done(Some(p1))),
-            item(done(Some(p3))), // 與 Ready 同一欄：只算一次
-            item(ready(None)),    // 沒有欄位：略過
-            item(done(None)),
+            item(ready(Some(p1))),
+            item(ready(Some(p3))),                 // 同一欄：只算一次
+            item(ready(None)),                     // 沒有欄位：略過
+            item(Decision::AlreadyDone),           // 不寫入：不算
             item(Decision::Manual("人工".into())), // 不寫入：不算
             item(ready(Some(p2))),
         ];
         assert_eq!(affected_pen_ids(&items), vec![p1, p2, p3]);
-    }
-
-    /// 回歸：只有 AlreadyDone 指向的欄位，過去不會出現在對帳集合，修復快取的動作就看不見。
-    #[test]
-    fn pen_referenced_only_by_already_done_is_still_reconciled() {
-        let pen = Uuid::from_u128(7);
-        assert_eq!(affected_pen_ids(&[item(done(Some(pen)))]), vec![pen]);
-        assert!(affected_pen_ids(&[item(Decision::Manual("x".into()))]).is_empty());
     }
 
     #[test]

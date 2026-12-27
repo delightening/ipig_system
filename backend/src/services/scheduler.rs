@@ -1485,7 +1485,8 @@ impl SchedulerService {
         info!("[Monthly Report] 統計期間：{} ~ {}", first_day, last_day);
 
         let (po_count, po_amount) = Self::query_purchase_summary(db, first_day, last_day).await?;
-        let (so_count, so_amount) = Self::query_sales_summary(db, first_day, last_day).await?;
+        let (so_count, so_amount) =
+            crate::services::report::ReportService::sales_summary(db, first_day, last_day).await?;
         let blood_test_stats = Self::query_blood_test_stats(db, first_day, last_day).await?;
 
         let content = Self::build_report_content(
@@ -1565,33 +1566,6 @@ impl SchedulerService {
             FROM documents d
             JOIN document_lines dl ON d.id = dl.document_id
             WHERE d.doc_type = 'PO' AND d.status = 'approved'
-              AND d.doc_date BETWEEN $1 AND $2
-            "#,
-        )
-        .bind(first_day)
-        .bind(last_day)
-        .fetch_optional(db)
-        .await?;
-        Ok(row.unwrap_or((0, None)))
-    }
-
-    /// 查詢銷貨彙總
-    async fn query_sales_summary(
-        db: &PgPool,
-        first_day: chrono::NaiveDate,
-        last_day: chrono::NaiveDate,
-    ) -> Result<(i64, Option<rust_decimal::Decimal>), Box<dyn std::error::Error + Send + Sync>>
-    {
-        let row: Option<(i64, Option<rust_decimal::Decimal>)> = sqlx::query_as(
-            r#"
-            SELECT COUNT(*) as cnt,
-                   SUM(dl.qty * COALESCE(dl.unit_price,
-                       (SELECT AVG(sl.unit_cost) FROM stock_ledger sl
-                        WHERE sl.product_id = dl.product_id AND sl.unit_cost IS NOT NULL),
-                       0)) as total_amount
-            FROM documents d
-            JOIN document_lines dl ON d.id = dl.document_id
-            WHERE d.doc_type = 'SO' AND d.status = 'approved'
               AND d.doc_date BETWEEN $1 AND $2
             "#,
         )
