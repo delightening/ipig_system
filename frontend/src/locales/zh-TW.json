@@ -9745,6 +9745,8 @@
         "protocolSubmit": "送審計畫書",
         "protocolApprove": "核准計畫書",
         "protocolReject": "駁回計畫書",
+        "protocolSuspend": "暫停計畫書",
+        "protocolClose": "結案計畫書",
         "protocolStatusChange": "狀態變更",
         "protocolReviewerAssign": "指派審查委員",
         "protocolImportApproved": "核准匯入計畫書",

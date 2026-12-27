@@ -92,6 +92,8 @@ const EVENT_TYPE_CONFIG: Record<string, { labelKey: string; color: string }> = {
   PROTOCOL_SUBMIT: { labelKey: 'adminUsers.audit.eventType.protocolSubmit', color: 'bg-audit-protocol' },
   PROTOCOL_APPROVE: { labelKey: 'adminUsers.audit.eventType.protocolApprove', color: 'bg-audit-protocol' },
   PROTOCOL_REJECT: { labelKey: 'adminUsers.audit.eventType.protocolReject', color: 'bg-status-error-text' },
+  PROTOCOL_SUSPEND: { labelKey: 'adminUsers.audit.eventType.protocolSuspend', color: 'bg-status-warning-text' },
+  PROTOCOL_CLOSE: { labelKey: 'adminUsers.audit.eventType.protocolClose', color: 'bg-status-neutral-text' },
   PROTOCOL_STATUS_CHANGE: { labelKey: 'adminUsers.audit.eventType.protocolStatusChange', color: 'bg-audit-protocol' },
   PROTOCOL_REVIEWER_ASSIGN: { labelKey: 'adminUsers.audit.eventType.protocolReviewerAssign', color: 'bg-audit-protocol' },
   PROTOCOL_IMPORT_APPROVED: { labelKey: 'adminUsers.audit.eventType.protocolImportApproved', color: 'bg-audit-protocol' },
