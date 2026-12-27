@@ -452,7 +452,7 @@ pub struct LeaveQuery {
     pub per_page: Option<i64>,
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct CreateLeaveRequest {
     pub leave_type: String,
     pub start_date: NaiveDate,

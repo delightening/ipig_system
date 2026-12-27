@@ -2,6 +2,7 @@
 
 use axum::{
     extract::{Path, State},
+    http::HeaderMap,
     Extension, Json,
 };
 use uuid::Uuid;
@@ -13,7 +14,7 @@ use crate::{
     require_permission,
     services::{
         access, CareRecord, CareRecordService, CareVetRecordType, CreateCareRecordRequest,
-        UpdateCareRecordRequest,
+        IdempotentRequest, UpdateCareRecordRequest,
     },
     AppState, Result,
 };
@@ -37,6 +38,7 @@ pub async fn create_care_record(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CreateCareRecordRequest>,
 ) -> Result<Json<CareRecord>> {
     require_permission!(current_user, "animal.record.create");
@@ -65,7 +67,9 @@ pub async fn create_care_record(
         ));
     }
     let actor = ActorContext::User(current_user.clone());
-    let record = CareRecordService::create(&state.db, &actor, scope, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let record =
+        CareRecordService::create(&state.db, &actor, scope, &req, idempotency.as_ref()).await?;
     Ok(Json(record))
 }
 

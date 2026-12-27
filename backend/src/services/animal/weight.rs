@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest,
     },
     AppError, Result,
 };
@@ -82,17 +82,10 @@ impl AnimalWeightService {
         actor: &ActorContext,
         animal_id: Uuid,
         req: &CreateWeightRequest,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnimalWeight> {
-        // Gemini PR #169 建議：用 ActorContext::actor_user_id() 簡化，
-        // None 即 Anonymous（無權建立體重紀錄）。
-        let created_by = actor
-            .actor_user_id()
-            .ok_or_else(|| AppError::Forbidden("建立體重紀錄須由已登入使用者或系統觸發".into()))?;
+        let created_by = Self::creator(actor)?;
 
-        // 存活防呆（僅匯入體重路徑啟用）：只允許為「場內存活」動物登錄體重
-        // （排除已死亡／已轉讓／已刪除），作為繞過前端時的防線。詳情頁單筆登錄
-        // 不送 enforce_active，故放行死亡動物補登最後體重。
-        // deleted_at IS NULL 併入 WHERE：查無（不存在或已刪除）即視為動物不存在。
         if req.enforce_active {
             let status: Option<AnimalStatus> = sqlx::query_scalar(
                 "SELECT status FROM animals WHERE id = $1 AND deleted_at IS NULL",
@@ -100,28 +93,127 @@ impl AnimalWeightService {
             .bind(animal_id)
             .fetch_optional(pool)
             .await?;
-            let status = status.ok_or_else(|| AppError::NotFound("動物不存在或已刪除".into()))?;
-            if !status.is_active_in_facility() {
-                return Err(AppError::BadRequest(
-                    "無法為已死亡或已轉讓的動物登錄體重".into(),
-                ));
-            }
+            Self::ensure_active(status, req)?;
         }
 
         let mut tx = pool.begin().await?;
 
-        let weight = sqlx::query_as::<_, AnimalWeight>(
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::WeightCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return sqlx::query_as("SELECT * FROM animal_weights WHERE id = $1")
+                .bind(existing)
+                .fetch_optional(pool)
+                .await?
+                .ok_or_else(|| AppError::NotFound("體重紀錄不存在".into()));
+        }
+
+        let weight = Self::insert_tx(&mut tx, actor, animal_id, req, id, created_by).await?;
+        tx.commit().await?;
+        Ok(weight)
+    }
+
+    /// 批次匯入用：同一隻動物已有相同日期、相同體重的紀錄時不再新增，回傳 `None`。
+    ///
+    /// 讓同一份檔案重複匯入（或上次匯到一半、改好錯誤列再匯一次）不會多出紀錄。
+    /// 先鎖動物列，兩份檔案同時匯入時才不會都看到「沒有」而各寫一筆。
+    pub async fn create_unless_recorded(
+        pool: &PgPool,
+        actor: &ActorContext,
+        animal_id: Uuid,
+        req: &CreateWeightRequest,
+    ) -> Result<Option<AnimalWeight>> {
+        let created_by = Self::creator(actor)?;
+
+        let mut tx = pool.begin().await?;
+        let status: Option<AnimalStatus> = sqlx::query_scalar(
+            "SELECT status FROM animals WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+        )
+        .bind(animal_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        // 轉成欄位的精度再比，否則檔案裡的 25.04 永遠對不到存成 25.0 的紀錄。
+        let recorded: bool = sqlx::query_scalar(
             r#"
-            INSERT INTO animal_weights (animal_id, measure_date, weight, created_by, created_at)
-            VALUES ($1, $2, $3, $4, NOW())
-            RETURNING *
+            SELECT EXISTS (
+                SELECT 1 FROM animal_weights
+                WHERE animal_id = $1 AND measure_date = $2
+                  AND weight = $3::numeric(5,1) AND deleted_at IS NULL
+            )
             "#,
         )
         .bind(animal_id)
         .bind(req.measure_date)
         .bind(req.weight)
-        .bind(created_by)
         .fetch_one(&mut *tx)
+        .await?;
+        if recorded {
+            return Ok(None);
+        }
+
+        Self::ensure_active(status, req)?;
+        let weight =
+            Self::insert_tx(&mut tx, actor, animal_id, req, Uuid::new_v4(), created_by).await?;
+        tx.commit().await?;
+        Ok(Some(weight))
+    }
+
+    fn creator(actor: &ActorContext) -> Result<Uuid> {
+        // Gemini PR #169 建議：用 ActorContext::actor_user_id() 簡化，
+        // None 即 Anonymous（無權建立體重紀錄）。
+        actor
+            .actor_user_id()
+            .ok_or_else(|| AppError::Forbidden("建立體重紀錄須由已登入使用者或系統觸發".into()))
+    }
+
+    /// 存活防呆（僅匯入體重路徑啟用）：只允許為「場內存活」動物登錄體重
+    /// （排除已死亡／已轉讓／已刪除），作為繞過前端時的防線。詳情頁單筆登錄
+    /// 不送 enforce_active，故放行死亡動物補登最後體重。
+    /// `status` 由呼叫端以 deleted_at IS NULL 查得：查無（不存在或已刪除）即視為動物不存在。
+    fn ensure_active(status: Option<AnimalStatus>, req: &CreateWeightRequest) -> Result<()> {
+        if !req.enforce_active {
+            return Ok(());
+        }
+        let status = status.ok_or_else(|| AppError::NotFound("動物不存在或已刪除".into()))?;
+        if !status.is_active_in_facility() {
+            return Err(AppError::BadRequest(
+                "無法為已死亡或已轉讓的動物登錄體重".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// 寫入體重與稽核紀錄；由呼叫端提交。
+    async fn insert_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &ActorContext,
+        animal_id: Uuid,
+        req: &CreateWeightRequest,
+        id: Uuid,
+        created_by: Uuid,
+    ) -> Result<AnimalWeight> {
+        let weight = sqlx::query_as::<_, AnimalWeight>(
+            r#"
+            INSERT INTO animal_weights (id, animal_id, measure_date, weight, created_by, created_at)
+            VALUES ($1, $2, $3, $4, $5, NOW())
+            RETURNING *
+            "#,
+        )
+        .bind(id)
+        .bind(animal_id)
+        .bind(req.measure_date)
+        .bind(req.weight)
+        .bind(created_by)
+        .fetch_one(&mut **tx)
         .await?;
 
         let display = format!(
@@ -129,7 +221,7 @@ impl AnimalWeightService {
             weight.animal_id, weight.measure_date, weight.weight
         );
         AuditService::log_activity_tx(
-            &mut tx,
+            tx,
             actor,
             ActivityLogEntry {
                 event_category: "ANIMAL",
@@ -141,7 +233,6 @@ impl AnimalWeightService {
         )
         .await?;
 
-        tx.commit().await?;
         Ok(weight)
     }
 

@@ -1,6 +1,6 @@
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
     Extension, Json,
 };
@@ -15,7 +15,7 @@ use crate::{
         ChairDecisionRequest, CreateEuthanasiaAppealRequest, CreateEuthanasiaOrderRequest,
         ExecuteEuthanasiaRequest, PiApproveEuthanasiaRequest, WithdrawEuthanasiaOrderRequest,
     },
-    services::EuthanasiaService,
+    services::{EuthanasiaService, IdempotentRequest},
     AppState,
 };
 
@@ -34,6 +34,7 @@ struct EuthanasiaEmailInfo {
 pub async fn create_order(
     State(state): State<AppState>,
     Extension(auth): Extension<CurrentUser>,
+    headers: HeaderMap,
     Json(req): Json<CreateEuthanasiaOrderRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     req.validate()?;
@@ -43,7 +44,14 @@ pub async fn create_order(
     }
 
     let actor = ActorContext::User(auth);
-    let order = EuthanasiaService::create_order(&state.db, &actor, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &req)?;
+    let created =
+        EuthanasiaService::create_order(&state.db, &actor, &req, idempotency.as_ref()).await?;
+    let order = created.record;
+    // 重送：單據與通知在第一次就處理過，不再寄一次信給 PI
+    if created.replayed {
+        return Ok((StatusCode::CREATED, Json(order)));
+    }
 
     // 發送 Email 通知給 PI（與 service 內 in-app notification 並行；失敗只 log）
     let animal_email_info = sqlx::query_as::<_, EuthanasiaEmailInfo>(

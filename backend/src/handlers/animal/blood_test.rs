@@ -2,6 +2,7 @@
 
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Extension, Json,
 };
 use uuid::Uuid;
@@ -18,7 +19,7 @@ use crate::{
         UpdateBloodTestPresetRequest, UpdateBloodTestRequest, UpdateBloodTestTemplateRequest,
     },
     require_permission,
-    services::{access, AnimalBloodTestService},
+    services::{access, AnimalBloodTestService, IdempotentRequest},
     AppState, Result,
 };
 
@@ -57,6 +58,7 @@ pub async fn create_animal_blood_test(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CreateBloodTestRequest>,
 ) -> Result<Json<AnimalBloodTestWithItems>> {
     require_permission!(current_user, "animal.record.create");
@@ -66,8 +68,15 @@ pub async fn create_animal_blood_test(
 
     // Audit 已收進 service 層（BLOOD_TEST_CREATE，tx 內）
     let actor = ActorContext::User(current_user.clone());
-    let test =
-        AnimalBloodTestService::create_blood_test(&state.db, &actor, animal_id, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let test = AnimalBloodTestService::create_blood_test(
+        &state.db,
+        &actor,
+        animal_id,
+        &req,
+        idempotency.as_ref(),
+    )
+    .await?;
     Ok(Json(test))
 }
 

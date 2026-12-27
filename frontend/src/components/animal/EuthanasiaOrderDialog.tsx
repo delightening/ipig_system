@@ -19,6 +19,7 @@ import { getApiErrorMessage } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { uiLocale } from '@/lib/utils'
 import { Loader2, AlertOctagon, Clock } from 'lucide-react'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface Props {
     open: boolean
@@ -43,15 +44,17 @@ export function EuthanasiaOrderDialog({ open, onOpenChange, animalId, earTag, ia
         }
     }, [open])
 
+    const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
     const mutation = useMutation({
         mutationFn: async () => {
             const payload = {
                 animal_id: animalId,
                 reason: reason,
             }
-            return api.post('/euthanasia/orders', payload)
+            return api.post('/euthanasia/orders', payload, { headers: headersFor(payload) })
         },
         onSuccess: () => {
+            resetIdempotencyKey()
             queryClient.invalidateQueries({ queryKey: ['animal', animalId] })
             // 動物頁的安樂死單區塊與儀表板待辦都掛在這個前綴底下
             queryClient.invalidateQueries({ queryKey: queryKeys.euthanasia.orders })

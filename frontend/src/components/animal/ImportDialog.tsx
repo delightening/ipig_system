@@ -295,10 +295,12 @@ export function ImportDialog({ open, onOpenChange, type }: Props) {
                 )}
               </div>
 
-              {/* 已建立、但要人工處理的列 */}
+              {/* 基本資料：已建立、但要人工處理的列；體重：系統已有相同紀錄而略過的列 */}
               {result.warnings.length > 0 && (
                 <div className="space-y-1 rounded-lg bg-status-warning-bg p-3 text-sm text-status-warning-text">
-                  <p className="font-medium">{t('animalActions.importExport.import.warningsTitle')}</p>
+                  <p className="font-medium">{t(type === 'weight'
+                    ? 'animalActions.importExport.import.alreadyRecordedTitle'
+                    : 'animalActions.importExport.import.warningsTitle')}</p>
                   <ul className="list-disc list-inside max-h-40 overflow-y-auto">
                     {result.warnings.map((w) => (
                       <li key={w.row}>{w.ear_tag}：{w.error}</li>

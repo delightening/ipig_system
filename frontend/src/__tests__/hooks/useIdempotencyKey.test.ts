@@ -16,4 +16,14 @@ describe('useIdempotencyKey', () => {
     result.current.reset()
     expect(keyFor({ amount: 2 })).not.toBe(changed)
   })
+
+  it('一次送多筆時，各 slot 的碼互不影響', () => {
+    const { result } = renderHook(() => useIdempotencyKey())
+    const keyFor = (slot: string) =>
+      result.current.headersFor({ weight: 20 }, slot)[IDEMPOTENCY_KEY_HEADER]
+
+    const first = keyFor('a')
+    expect(keyFor('b')).not.toBe(first)
+    expect(keyFor('a')).toBe(first)
+  })
 })

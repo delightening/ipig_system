@@ -355,6 +355,12 @@ pub const STAGE_TODO_SYNC_LOCK_PREFIX: &str = "stage_todo";
 /// `pg_advisory_xact_lock(hashtext($1))` by `storage_location.rs::acquire_code_lock`.
 pub const STORAGE_LOCATION_CODE_LOCK_KEY: &str = "storage_location_code_gen";
 
+/// 動物耳號建立鎖的**前綴**，實際 key 為 `animal_ear_tag:{耳號}`：
+/// 序列化同耳號的「查重複 → 建立」，避免連點或兩人同時建立時各建一隻。
+/// 用鎖而非唯一索引，因為耳號在動物離場後可以重複使用，不同出生日期也可經確認後共存。
+/// `pg_advisory_xact_lock(hashtext($1))` by `animal/core/write.rs::lock_ear_tag`.
+pub const ANIMAL_EAR_TAG_LOCK_PREFIX: &str = "animal_ear_tag";
+
 /// 2FA 驗證嘗試鎖（per-user 前綴，實際 key 為 `2fa_attempt:{user_id}`）。
 /// 序列化同一使用者的「查失敗計數 → 驗證 → 寫失敗紀錄」，讓並發請求無法一起
 /// 在計數未滿時闖過上限。2FA 登入與停用 2FA 共用。

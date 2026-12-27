@@ -2,7 +2,7 @@
 
 use axum::{
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     Extension, Json,
 };
 use uuid::Uuid;
@@ -14,7 +14,7 @@ use crate::{
         LeaveQuery, LeaveRequest, LeaveRequestWithUser, PaginatedResponse, ProxyRejectRequest,
         RejectLeaveRequest, UpdateLeaveRequest,
     },
-    services::{HrService, NonWorkingDaysResponse, NotificationService},
+    services::{HrService, IdempotentRequest, NonWorkingDaysResponse, NotificationService},
     AppState, Result,
 };
 
@@ -118,10 +118,14 @@ pub async fn get_leave(
 pub async fn create_leave(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
+    headers: HeaderMap,
     Json(payload): Json<CreateLeaveRequest>,
 ) -> Result<(StatusCode, Json<LeaveRequest>)> {
     let actor = ActorContext::User(current_user.clone());
-    let record = HrService::create_leave(&state.db, &actor, &payload).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &payload)?;
+    let record =
+        HrService::create_leave_idempotent(&state.db, &actor, &payload, idempotency.as_ref())
+            .await?;
     Ok((StatusCode::CREATED, Json(record)))
 }
 

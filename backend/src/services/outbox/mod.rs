@@ -20,7 +20,7 @@ mod tests;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::{middleware::ActorContext, Result};
@@ -94,8 +94,10 @@ impl OutboxService {
     /// 非交易版排隊（autocommit）。供「不在業務 tx 內」的寄送點使用
     /// （多數通知 / scheduler 寄信點）。`next_attempt_at` 可帶未來時間以延後寄送
     /// （員工通知時間窗外 → 排到下一個合法窗口）；`None` 表立即可取（DB default NOW）。
-    pub async fn enqueue(
-        pool: &PgPool,
+    ///
+    /// `executor` 也可以是交易連線，讓「排入寄送」與呼叫端的寫入同生同滅。
+    pub async fn enqueue<'e>(
+        executor: impl PgExecutor<'e>,
         actor: &ActorContext,
         channel: &str,
         payload: serde_json::Value,
@@ -117,7 +119,7 @@ impl OutboxService {
         .bind(source.0)
         .bind(source.1)
         .bind(next_attempt_at)
-        .fetch_one(pool)
+        .fetch_one(executor)
         .await?;
 
         tracing::debug!(

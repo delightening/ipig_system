@@ -2,6 +2,7 @@
 
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Extension, Json,
 };
 use uuid::Uuid;
@@ -14,7 +15,7 @@ use crate::{
         ObservationListItem, RecordFilterQuery, UpdateObservationRequest, VersionHistoryResponse,
     },
     require_permission,
-    services::{access, AnimalObservationService, AnimalService},
+    services::{access, AnimalObservationService, AnimalService, IdempotentRequest},
     AppState, Result,
 };
 
@@ -93,6 +94,7 @@ pub async fn create_animal_observation(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CreateObservationRequest>,
 ) -> Result<Json<AnimalObservation>> {
     require_permission!(current_user, "animal.record.create");
@@ -110,7 +112,15 @@ pub async fn create_animal_observation(
 
     // Audit 已收進 service 層（OBSERVATION_CREATE，tx 內）
     let actor = ActorContext::User(current_user.clone());
-    let observation = AnimalObservationService::create(&state.db, &actor, scope, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let created =
+        AnimalObservationService::create(&state.db, &actor, scope, &req, idempotency.as_ref())
+            .await?;
+    let observation = created.record;
+    // 重送：紀錄與通知在第一次就處理過，不再通知一次
+    if created.replayed {
+        return Ok(Json(observation));
+    }
 
     // R27-10：emergency 與 abnormal 兩條後續通知路徑都需 animal info；
     // 原本各自呼叫一次 AnimalService::get_by_id，兩條都觸發時打 DB 兩次。
@@ -274,6 +284,7 @@ pub async fn copy_animal_observation(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CopyRecordRequest>,
 ) -> Result<Json<AnimalObservation>> {
     require_permission!(current_user, "animal.record.copy");
@@ -292,8 +303,15 @@ pub async fn copy_animal_observation(
     )
     .await?;
 
-    let observation =
-        AnimalObservationService::copy(&state.db, scope, req.source_id, current_user.id).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let observation = AnimalObservationService::copy(
+        &state.db,
+        scope,
+        req.source_id,
+        current_user.id,
+        idempotency.as_ref(),
+    )
+    .await?;
     Ok(Json(observation))
 }
 

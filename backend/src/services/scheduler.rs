@@ -11,9 +11,9 @@ use crate::{
     middleware::ActorContext,
     services::notification::{DispatchOutcome, StaffEmail},
     services::{
-        BalanceExpirationJob, CalendarService, EmailService, EuthanasiaService, InvitationService,
-        NotificationService, PartitionMaintenanceJob, QaPlanService, RetentionEnforcer,
-        SecurityNotification, SecurityNotifier, SessionManager,
+        BalanceExpirationJob, CalendarService, EmailService, EuthanasiaService,
+        IacucSubmissionNotice, InvitationService, NotificationService, PartitionMaintenanceJob,
+        QaPlanService, RetentionEnforcer, SecurityNotification, SecurityNotifier, SessionManager,
     },
 };
 
@@ -1834,7 +1834,7 @@ impl SchedulerService {
         Ok(())
     }
 
-    /// 檢查最近 150 分鐘內新送審的 IACUC 計畫書，發送 Email 通知
+    /// 通知新送審的 IACUC 計畫書；每次送審只通知一次，見 `IacucSubmissionNotice`
     async fn check_iacuc_new_submissions(db: &PgPool) -> SchedulerResult {
         // 僅在台灣時間（UTC+8）平日 07:00–15:00 執行
         let taipei = chrono::FixedOffset::east_opt(8 * 3600).expect("valid offset");
@@ -1848,115 +1848,7 @@ impl SchedulerService {
             return Ok(());
         }
 
-        // 從 system_settings 讀取通知信箱
-        let notify_raw: Option<serde_json::Value> = sqlx::query_scalar(
-            "SELECT value FROM system_settings WHERE key = 'iacuc_notify_emails'",
-        )
-        .fetch_optional(db)
-        .await?;
-
-        let notify_emails = notify_raw
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_default();
-
-        if notify_emails.is_empty() {
-            info!("[IACUC] iacuc_notify_emails 未設定，跳過通知");
-            return Ok(());
-        }
-
-        // 查詢最近 150 分鐘內的新送審案
-        let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-            r#"
-            SELECT p.protocol_no, p.title, u.display_name
-            FROM protocols p
-            LEFT JOIN users u ON u.id = p.pi_user_id
-            WHERE p.status = 'SUBMITTED'
-              AND p.updated_at >= NOW() - INTERVAL '150 minutes'
-            ORDER BY p.updated_at DESC
-            "#,
-        )
-        .fetch_all(db)
-        .await?;
-
-        if rows.is_empty() {
-            info!("[IACUC] 過去 150 分鐘無新送審案");
-            return Ok(());
-        }
-
-        let count = rows.len();
-        let case_list_html: String = rows
-            .iter()
-            .map(|(no, title, pi)| {
-                format!(
-                    "<li><strong>{no}</strong> — {title}（申請人：{}）</li>",
-                    pi.as_deref().unwrap_or("—")
-                )
-            })
-            .collect();
-        let case_list_plain: String = rows
-            .iter()
-            .map(|(no, title, pi)| format!("{no} — {title}（{}）", pi.as_deref().unwrap_or("—")))
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        let subject = format!("【iPig IACUC】新送審案件通知 - 共 {count} 件");
-        let body_html = format!(
-            r#"<html><body style="font-family:Microsoft JhengHei,sans-serif;max-width:600px;margin:0 auto">
-<h2 style="color:#1e40af">IACUC 新送審案件通知</h2>
-<p>以下計畫書已於過去 2 小時內完成送審，請至 iPig 系統進行行政預審：</p>
-<ul style="line-height:2">{case_list_html}</ul>
-<p style="margin-top:24px">
-  <a href="https://ipigsystem.asia" style="background:#2563eb;color:#fff;padding:8px 16px;border-radius:6px;text-decoration:none">
-    前往 iPig 系統
-  </a>
-</p>
-<hr style="margin-top:32px"/>
-<p style="color:#94a3b8;font-size:12px">此信由 iPig 系統自動發送，請勿直接回覆</p>
-</body></html>"#
-        );
-        let body_plain = format!(
-            "IACUC 新送審案件通知\n\n{case_list_plain}\n\n請至 https://ipigsystem.asia 進行行政預審。"
-        );
-
-        let recipients: Vec<&str> = notify_emails
-            .split(',')
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .collect();
-
-        // IACUC 收件人為 system_settings 設定字串（非 users 表）→ 只套寄送時間窗，不做請假判斷。
-        let service = NotificationService::new(db.clone());
-        let actor = ActorContext::System {
-            reason: "iacuc_submission_notification",
-        };
-        let rendered = crate::services::RenderedEmail {
-            subject: subject.clone(),
-            plain_body: body_plain.clone(),
-            html_body: body_html.clone(),
-        };
-        for addr in &recipients {
-            if let Err(e) = service
-                .dispatch_staff_email(
-                    &actor,
-                    ("iacuc_submission", crate::middleware::SYSTEM_USER_ID),
-                    StaffEmail {
-                        to_email: addr.to_string(),
-                        to_name: "IACUC 執行秘書".to_string(),
-                        recipient_user_id: None,
-                        email: rendered.clone(),
-                    },
-                )
-                .await
-            {
-                error!("[IACUC] 分派通知至 {} 失敗: {}", addr, e);
-            }
-        }
-
-        info!(
-            "[IACUC] 送審通知已發送：{} 件新案 → {} 位收件人",
-            count,
-            recipients.len()
-        );
+        IacucSubmissionNotice::send_pending(db).await?;
         Ok(())
     }
 

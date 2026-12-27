@@ -28,6 +28,7 @@ mod file;
 pub mod google_calendar;
 pub mod holiday;
 mod hr;
+mod iacuc_submission_notice;
 pub mod ip_blocklist;
 mod login_tracker;
 pub mod mcp;
@@ -188,8 +189,9 @@ pub mod geoip;
 pub use geoip::GeoIpService;
 
 mod idempotency;
+pub use iacuc_submission_notice::IacucSubmissionNotice;
 pub use idempotency::{
-    IdempotencyService, IdempotentOperation, IdempotentRequest, IDEMPOTENCY_KEY_HEADER,
+    Created, IdempotencyService, IdempotentOperation, IdempotentRequest, IDEMPOTENCY_KEY_HEADER,
 };
 
 mod balance_expiration;

@@ -15,7 +15,8 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, SignatureService, SignatureType,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest, SignatureService,
+        SignatureType,
     },
     AppError, Result,
 };
@@ -67,6 +68,7 @@ impl AnimalMedicalService {
         actor: &ActorContext,
         animal_id: Uuid,
         req: &CreateVaccinationRequest,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnimalVaccination> {
         let user = actor.require_user()?;
         let created_by = user.id;
@@ -76,13 +78,32 @@ impl AnimalMedicalService {
 
         let mut tx = pool.begin().await?;
 
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::VaccinationCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return sqlx::query_as("SELECT * FROM animal_vaccinations WHERE id = $1")
+                .bind(existing)
+                .fetch_optional(pool)
+                .await?
+                .ok_or_else(|| AppError::NotFound("疫苗紀錄不存在".into()));
+        }
+
         let vaccination = sqlx::query_as::<_, AnimalVaccination>(
             r#"
-            INSERT INTO animal_vaccinations (animal_id, administered_date, vaccine, deworming_dose, created_by, created_at)
-            VALUES ($1, $2, $3, $4, $5, NOW())
+            INSERT INTO animal_vaccinations (id, animal_id, administered_date, vaccine, deworming_dose, created_by, created_at)
+            VALUES ($1, $2, $3, $4, $5, $6, NOW())
             RETURNING *
             "#
         )
+        .bind(id)
         .bind(animal_id)
         .bind(req.administered_date)
         .bind(&req.vaccine)

@@ -5,6 +5,7 @@ use super::super::species_link::SpeciesLink;
 use super::super::utils::AnimalUtils;
 use super::super::AnimalService;
 use crate::{
+    constants::ANIMAL_EAR_TAG_LOCK_PREFIX,
     middleware::ActorContext,
     models::{
         audit_diff::DataDiff, Animal, AnimalBreed, AnimalStatus, BatchAssignRequest,
@@ -107,7 +108,6 @@ impl AnimalService {
         if req.entry_weight <= rust_decimal::Decimal::ZERO {
             return Err(AppError::BadRequest("進場體重必須大於 0".to_string()));
         }
-        Self::guard_duplicate_ear_tag(pool, &ear_tag, req).await?;
 
         // 欄位為必填；B 方案第 2 階段（使用者 2026-11-13 裁定）：寫入端以 pen_id 為準，
         // 只給代碼時由後端解析成 pen_id（找不到或有歧義 → 400），驗證可收容與容量後
@@ -115,6 +115,8 @@ impl AnimalService {
         let formatted_location = Self::require_pen_location(req)?;
 
         let mut tx = pool.begin().await?;
+        Self::lock_ear_tag(&mut tx, &ear_tag).await?;
+        Self::guard_duplicate_ear_tag(&mut tx, &ear_tag, req).await?;
 
         // 解析與容量驗證用交易連線，與後面的 INSERT 同一條連線；不在交易外另取連線。
         // 驗證前先鎖欄位列：容量是現數在欄動物數，沒有鎖的話兩個請求同時通過檢查會超收；
@@ -171,13 +173,23 @@ impl AnimalService {
         Ok(formatted)
     }
 
-    /// 耳號重複守衛。
+    /// 序列化同一耳號的建立：沒有鎖的話，兩個請求會同時查到「沒有重複」而各建一隻。
+    /// 鎖到交易結束，後到的請求等前一個提交後才檢查。
+    async fn lock_ear_tag(conn: &mut sqlx::PgConnection, ear_tag: &str) -> Result<()> {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+            .bind(format!("{ANIMAL_EAR_TAG_LOCK_PREFIX}:{ear_tag}"))
+            .execute(conn)
+            .await?;
+        Ok(())
+    }
+
+    /// 耳號重複守衛。呼叫前須先 `lock_ear_tag`。
     ///
     /// 同耳號**且**同出生日期一律擋（`force_create` 也跳不過）；僅耳號相同時回可確認的
     /// 警告，由呼叫端帶 `force_create` 再送一次。查詢僅含未刪除且在場的動物；
     /// 已轉出的不算（使用者 2026-12-27 決定），耳號可以重新使用。
     async fn guard_duplicate_ear_tag(
-        pool: &PgPool,
+        conn: &mut sqlx::PgConnection,
         ear_tag: &str,
         req: &CreateAnimalRequest,
     ) -> Result<()> {
@@ -188,7 +200,7 @@ impl AnimalService {
                 crate::animal_on_site!("status")
             ))
             .bind(ear_tag)
-            .fetch_all(pool)
+            .fetch_all(&mut *conn)
             .await?;
 
         if existing.is_empty() {
@@ -318,9 +330,14 @@ impl AnimalService {
         let actor = crate::middleware::ActorContext::System {
             reason: "animal_create_initial_weight",
         };
-        if let Err(e) =
-            super::super::weight::AnimalWeightService::create(pool, &actor, animal.id, &weight_req)
-                .await
+        if let Err(e) = super::super::weight::AnimalWeightService::create(
+            pool,
+            &actor,
+            animal.id,
+            &weight_req,
+            None,
+        )
+        .await
         {
             tracing::warn!("建立初始體重紀錄失敗: {e}");
         }

@@ -12,7 +12,8 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, SignatureService,
+        AuditService, Created, IdempotencyService, IdempotentOperation, IdempotentRequest,
+        SignatureService,
     },
     utils::jsonb_validation::{validate_equipment_used, validate_treatments},
     AppError, Result,
@@ -111,7 +112,8 @@ impl AnimalObservationService {
         actor: &ActorContext,
         scope: access::Scoped<access::AnimalRead>,
         req: &CreateObservationRequest,
-    ) -> Result<AnimalObservation> {
+        idempotency: Option<&IdempotentRequest>,
+    ) -> Result<Created<AnimalObservation>> {
         let animal_id = scope.id();
         let user = actor.require_user()?;
         let created_by = user.id;
@@ -141,18 +143,33 @@ impl AnimalObservationService {
 
         let mut tx = pool.begin().await?;
 
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::ObservationCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(Created::replayed(Self::get_by_id(pool, existing).await?));
+        }
+
         let observation = sqlx::query_as::<_, AnimalObservation>(
             r#"
             INSERT INTO animal_observations (
-                animal_id, event_date, record_type, equipment_used, anesthesia_start,
+                id, animal_id, event_date, record_type, equipment_used, anesthesia_start,
                 anesthesia_end, content, no_medication_needed, treatments, remark,
                 is_emergency, emergency_status, emergency_reason,
                 created_by, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW())
             RETURNING *
             "#,
         )
+        .bind(id)
         .bind(animal_id)
         .bind(req.event_date)
         .bind(req.record_type)
@@ -193,7 +210,7 @@ impl AnimalObservationService {
         .await?;
 
         tx.commit().await?;
-        Ok(observation)
+        Ok(Created::new(observation))
     }
 
     /// 更新觀察紀錄 — Service-driven audit
@@ -403,18 +420,35 @@ impl AnimalObservationService {
         scope: access::Scoped<access::AnimalWrite>,
         source_id: Uuid,
         created_by: Uuid,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnimalObservation> {
         let animal_id = scope.id();
         let source = Self::get_by_id(pool, source_id).await?;
+
+        let mut tx = pool.begin().await?;
+
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::ObservationCopy,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_by_id(pool, existing).await;
+        }
 
         let observation = sqlx::query_as::<_, AnimalObservation>(
             r#"
             INSERT INTO animal_observations (
                 animal_id, event_date, record_type, equipment_used, anesthesia_start,
                 anesthesia_end, content, no_medication_needed, treatments, remark,
-                created_by, created_at, updated_at
+                created_by, created_at, updated_at, id
             )
-            VALUES ($1, $11, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+            VALUES ($1, $11, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW(), $12)
             RETURNING *
             "#,
         )
@@ -429,8 +463,11 @@ impl AnimalObservationService {
         .bind(&source.remark)
         .bind(created_by)
         .bind(crate::time::today_taiwan_naive())
-        .fetch_one(pool)
+        .bind(id)
+        .fetch_one(&mut *tx)
         .await?;
+
+        tx.commit().await?;
 
         Ok(observation)
     }

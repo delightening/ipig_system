@@ -42,6 +42,7 @@ import { BloodTestDetailDialog } from './blood-test/BloodTestDetailDialog'
 import { CorrectBloodTestItemDialog } from './blood-test/CorrectBloodTestItemDialog'
 import { BloodTestItemHistoryDialog } from './blood-test/BloodTestItemHistoryDialog'
 import type { AnimalBloodTestItem } from '@/types'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface BloodTestTabProps {
     animalId: string
@@ -139,9 +140,12 @@ export function BloodTestTab({ animalId, afterParam = '' }: BloodTestTabProps) {
     })
 
     // Mutations
+    const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
     const createMutation = useMutation({
-        mutationFn: (data: CreateBloodTestRequest) => bloodTestApi.create(animalId, data),
+        mutationFn: (data: CreateBloodTestRequest) =>
+            bloodTestApi.create(animalId, data, headersFor({ animalId, ...data })),
         onSuccess: () => {
+            resetIdempotencyKey()
             queryClient.invalidateQueries({ queryKey: ['animal-blood-tests', animalId] })
             setShowFormDialog(false)
             resetForm()

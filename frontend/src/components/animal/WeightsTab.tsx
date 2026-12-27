@@ -33,6 +33,7 @@ import { TableEmptyRow } from '@/components/ui/empty-state'
 import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { DeleteReasonDialog } from '@/components/ui/delete-reason-dialog'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface WeightsTabProps {
   animalId: string
@@ -66,14 +67,19 @@ export const WeightsTab = React.memo(function WeightsTab({
     })
   }, [])
 
+  const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
   const addMutation = useMutation({
     mutationFn: async (data: typeof newWeight) => {
-      return api.post(`/animals/${animalId}/weights`, {
+      const payload = {
         measure_date: data.measure_date,
         weight: parseFloat(data.weight),
+      }
+      return api.post(`/animals/${animalId}/weights`, payload, {
+        headers: headersFor({ animalId, ...payload }),
       })
     },
     onSuccess: () => {
+      resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['animal-weights', animalId] })
       toast({ title: t('common.success'), description: t('animalRecords.weights.added') })
       setShowAddDialog(false)

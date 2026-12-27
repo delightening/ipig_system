@@ -2,6 +2,7 @@
 
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Extension, Json,
 };
 use uuid::Uuid;
@@ -14,7 +15,7 @@ use crate::{
         SurgeryListItem, UpdateSurgeryRequest, VersionHistoryResponse,
     },
     require_permission,
-    services::{access, AnimalService, AnimalSurgeryService},
+    services::{access, AnimalService, AnimalSurgeryService, IdempotentRequest},
     AppState, Result,
 };
 
@@ -66,6 +67,7 @@ pub async fn create_animal_surgery(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CreateSurgeryRequest>,
 ) -> Result<Json<AnimalSurgery>> {
     require_permission!(current_user, "animal.record.create");
@@ -78,7 +80,9 @@ pub async fn create_animal_surgery(
 
     // Audit 已收進 service 層（SURGERY_CREATE，tx 內）
     let actor = ActorContext::User(current_user.clone());
-    let surgery = AnimalSurgeryService::create(&state.db, &actor, scope, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let surgery =
+        AnimalSurgeryService::create(&state.db, &actor, scope, &req, idempotency.as_ref()).await?;
     Ok(Json(surgery))
 }
 
@@ -134,6 +138,7 @@ pub async fn copy_animal_surgery(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CopyRecordRequest>,
 ) -> Result<Json<AnimalSurgery>> {
     require_permission!(current_user, "animal.record.copy");
@@ -148,8 +153,15 @@ pub async fn copy_animal_surgery(
         access::Scoped::<access::AnimalWrite>::authorize(&state.db, &current_user, animal_id)
             .await?;
 
-    let surgery =
-        AnimalSurgeryService::copy(&state.db, scope, req.source_id, current_user.id).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let surgery = AnimalSurgeryService::copy(
+        &state.db,
+        scope,
+        req.source_id,
+        current_user.id,
+        idempotency.as_ref(),
+    )
+    .await?;
     Ok(Json(surgery))
 }
 

@@ -707,7 +707,7 @@ fn validate_weight_row(
     })
 }
 
-/// 處理已驗證的體重資料行（建立體重紀錄）。
+/// 處理已驗證的體重資料行（建立體重紀錄）。回傳 false 表示系統已有相同紀錄、沒有新增。
 /// N+1 修復：`animal_id` 由呼叫端從預載 map 提供（None = 查無此動物），本函式不再逐列查 DB。
 async fn process_weight_row(
     pool: &PgPool,
@@ -715,7 +715,7 @@ async fn process_weight_row(
     row_number: i32,
     original_ear_tag: &str,
     animal_id: Option<Uuid>,
-) -> std::result::Result<(), ImportErrorDetail> {
+) -> std::result::Result<bool, ImportErrorDetail> {
     let animal_id = animal_id.ok_or_else(|| {
         import_err(
             row_number,
@@ -736,7 +736,7 @@ async fn process_weight_row(
     let actor = crate::middleware::ActorContext::System {
         reason: "weight_batch_import",
     };
-    AnimalWeightService::create(pool, &actor, animal_id, &create_req)
+    let created = AnimalWeightService::create_unless_recorded(pool, &actor, animal_id, &create_req)
         .await
         .map_err(|e| {
             import_err(
@@ -746,7 +746,7 @@ async fn process_weight_row(
             )
         })?;
 
-    Ok(())
+    Ok(created.is_some())
 }
 
 // ============================================
@@ -1094,6 +1094,7 @@ impl AnimalImportExportService {
         let mut success_count = 0;
         let mut error_count = 0;
         let mut errors = Vec::new();
+        let mut already_recorded = Vec::new();
 
         // Pass 1：先驗證全部（純記憶體）。
         let mut validated_rows: Vec<(i32, String, ValidatedWeightRow)> = Vec::new();
@@ -1117,7 +1118,12 @@ impl AnimalImportExportService {
             match process_weight_row(pool, validated, row_number, &original_ear_tag, animal_id)
                 .await
             {
-                Ok(()) => success_count += 1,
+                Ok(true) => success_count += 1,
+                Ok(false) => already_recorded.push(import_err(
+                    row_number,
+                    Some(original_ear_tag),
+                    "系統已有相同日期、相同體重的紀錄，這一列沒有重複新增".into(),
+                )),
                 Err(e) => {
                     errors.push(e);
                     error_count += 1;
@@ -1125,7 +1131,7 @@ impl AnimalImportExportService {
             }
         }
 
-        let result = finalize_import_batch(
+        let mut result = finalize_import_batch(
             pool,
             batch.id,
             rows.len() as i32,
@@ -1134,10 +1140,14 @@ impl AnimalImportExportService {
             errors,
         )
         .await?;
+        result.warnings = already_recorded;
 
         let display = format!(
-            "匯入體重資料: {} (成功: {}, 失敗: {})",
-            file_name, result.success_count, result.error_count
+            "匯入體重資料: {} (成功: {}, 失敗: {}, 已有相同紀錄: {})",
+            file_name,
+            result.success_count,
+            result.error_count,
+            result.warnings.len()
         );
         if let Err(e) = AuditService::log_activity_oneshot(
             pool,
