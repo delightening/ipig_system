@@ -2,7 +2,7 @@ use chrono::Utc;
 use sqlx::{Postgres, Transaction};
 
 use super::ProtocolService;
-use crate::{AppError, Result};
+use crate::{models::ProtocolStatus, AppError, Result};
 
 /// 於 transaction 內取得 protocol-numbering advisory lock。
 /// 並發執行時後到的 tx 會在此阻塞，直到先到的 tx 結束。
@@ -56,6 +56,25 @@ pub(super) fn application_no_to_keep<'a>(
 }
 
 impl ProtocolService {
+    /// 計畫進入 `to` 狀態後應有的編號：送審與行政預審用 APIG，核准用 PIG，其餘沿用。
+    ///
+    /// 已有對應編號就不重新產生。暫停復原也因此沿用原本的 PIG 編號——該編號已綁定動物
+    /// iacuc_no 與客戶代碼，重新產生會讓既有綁定變成孤兒。
+    pub(super) async fn iacuc_no_for_status_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        current: Option<&str>,
+        to: ProtocolStatus,
+    ) -> Result<Option<String>> {
+        let has = |prefix: &str| current.is_some_and(|no| no.starts_with(prefix));
+        match to {
+            ProtocolStatus::Submitted | ProtocolStatus::PreReview if !has("APIG-") => {
+                Self::generate_apig_no(tx).await.map(Some)
+            }
+            _ if to.is_approved() && !has("PIG-") => Self::generate_iacuc_no(tx).await.map(Some),
+            _ => Ok(current.map(str::to_string)),
+        }
+    }
+
     /// Pool-based wrapper：在獨立 mini-tx 內呼叫 `generate_apig_no`。
     ///
     /// **注意**：這是 **partial** race protection。advisory lock 序列化 gen 階段，

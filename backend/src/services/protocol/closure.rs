@@ -51,7 +51,7 @@ impl ClosureSigner {
 /// 結案簽章專用的 `entity_type`（裁定 5）。
 ///
 /// ⚠️ **刻意與核准簽章的 `"protocol"` 分開。**
-/// `status.rs` 的核准前檢查是「該 protocol 有任何一張 `entity_type='protocol'`
+/// `status_checks.rs` 的核准前檢查是「該 protocol 有任何一張 `entity_type='protocol'`
 /// 的有效簽章即通過」。結案簽章若也寫 `'protocol'`，一份計畫只要被結案簽過，
 /// 就等於預先滿足了核准閘門。
 ///
@@ -77,7 +77,7 @@ pub const CLOSURE_ENTITY_TYPE: &str = "protocol_closure";
 ///
 /// 條件 5 讀的 `is_valid` 會被 `SignatureService::invalidate_tx` 改。沒有鎖的話存在
 /// TOCTOU：「gate 檢查通過 → 另一個 transaction 把簽章作廢 → 本 transaction 提交結案」。
-/// 比照 `status.rs` 既有核准閘門的 `FOR UPDATE` 寫法。
+/// 比照 `status_checks.rs` 既有核准閘門的 `FOR UPDATE` 寫法。
 ///
 /// ⚠️ `FOR UPDATE` 不能跟 `LEFT JOIN` 的 nullable 側一起用（Postgres 會報
 /// "FOR UPDATE cannot be applied to the nullable side of an outer join"），
@@ -266,7 +266,7 @@ pub fn ensure_closure_signable(status: ProtocolStatus, import_pending: bool) -> 
 ///
 /// 裁定 9（2026-08-25）採設計文件 §5.6a 的做法 (i)。理由是那份文件指出的
 /// R98-1 復活問題：SD 是 `EXPERIMENT_STAFF`，而 `handlers/protocol/crud.rs` 與
-/// `status.rs` 兩處都要求 `close_own` 才按得下結案——**SD 簽完名之後仍然按不下**。
+/// `status_checks.rs` 兩處都要求 `close_own` 才按得下結案——**SD 簽完名之後仍然按不下**。
 /// 做法 (ii)「只讓 PI 按」則把死鎖從 SD 側搬到 PI 側。
 ///
 /// 讓第二簽落地時 service 自動轉，就不存在「誰按下結案」這個動作，

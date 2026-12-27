@@ -10,6 +10,7 @@
 // - review: 審查流程
 // - review_flow: 審查流程的查詢與通知（由 handler 下沉）
 // - status: 計畫狀態管理
+// - status_checks: 變更狀態前的附加條件
 
 pub mod ai_review;
 pub mod closure;
@@ -25,6 +26,7 @@ mod pi_provision;
 mod review;
 mod review_flow;
 mod status;
+mod status_checks;
 pub mod validation;
 
 pub(in crate::services) use core::glp_flag_in_content;
