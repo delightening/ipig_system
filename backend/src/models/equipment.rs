@@ -440,6 +440,8 @@ pub struct CreateMaintenanceRequest {
 #[derive(Debug, Deserialize, Validate)]
 pub struct UpdateMaintenanceRequest {
     pub status: Option<MaintenanceStatus>,
+    /// 省略時保留原報修日期。
+    pub reported_at: Option<NaiveDate>,
     pub completed_at: Option<NaiveDate>,
     #[validate(length(max = 2000))]
     pub problem_description: Option<String>,

@@ -39,7 +39,6 @@ export function QuickEditAnimalDialog({ open, onOpenChange, animalId }: Props) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [formData, setFormData] = useState<UpdateAnimalRequest>({})
-  const [entryWeightInput, setEntryWeightInput] = useState<string>('')
 
   // Query animal data
   const { data: animal, isLoading: animalLoading } = useQuery({
@@ -58,12 +57,10 @@ export function QuickEditAnimalDialog({ open, onOpenChange, animalId }: Props) {
   useEffect(() => {
     if (animal) {
       setFormData({
-        entry_weight: animal.entry_weight ? Number(animal.entry_weight) : undefined,
         pen_location: animal.pen_location || undefined,
         iacuc_no: animal.iacuc_no || undefined,
         experiment_date: animal.experiment_date || undefined,
       })
-      setEntryWeightInput(animal.entry_weight !== undefined && animal.entry_weight !== null ? String(animal.entry_weight) : '')
     }
   }, [animal])
 
@@ -153,6 +150,10 @@ export function QuickEditAnimalDialog({ open, onOpenChange, animalId }: Props) {
                     className="bg-muted"
                   />
                 </div>
+                <div className="space-y-2">
+                  <Label className="text-muted-foreground">{t('animalActions.common.entryWeightKg')}</Label>
+                  <Input value={animal.entry_weight ?? '-'} disabled className="bg-muted" />
+                </div>
               </div>
             </div>
 
@@ -162,55 +163,6 @@ export function QuickEditAnimalDialog({ open, onOpenChange, animalId }: Props) {
                 {t('animalActions.quickEdit.editableSection')}
               </h3>
               <div className="grid grid-cols-2 gap-4">
-                {/* 進場體重 */}
-                <div className="space-y-2">
-                  <Label htmlFor="entry_weight">
-                    {t('animalActions.common.entryWeightKg')} <span className="text-status-error-solid">*</span>
-                  </Label>
-                  <Input
-                    id="entry_weight"
-                    type="text"
-                    inputMode="decimal"
-                    value={entryWeightInput}
-                    onChange={(e) => {
-                      const value = e.target.value
-                      // 只允許數字和一個小數點
-                      const numericValue = value.replace(/[^\d.]/g, '')
-                      // 確保只有一個小數點
-                      const parts = numericValue.split('.')
-                      const filteredValue = parts.length > 2
-                        ? parts[0] + '.' + parts.slice(1).join('')
-                        : numericValue
-                      // 更新輸入值
-                      setEntryWeightInput(filteredValue)
-                      // 如果為空或只有小數點，設為 undefined，否則轉換為數字
-                      if (filteredValue === '' || filteredValue === '.') {
-                        handleChange('entry_weight', undefined)
-                      } else {
-                        const numValue = parseFloat(filteredValue)
-                        if (!isNaN(numValue)) {
-                          handleChange('entry_weight', numValue)
-                        }
-                      }
-                    }}
-                    onBlur={() => {
-                      // 當失去焦點時，清理尾部的小數點
-                      if (entryWeightInput === '.') {
-                        setEntryWeightInput('')
-                        handleChange('entry_weight', undefined)
-                      } else if (entryWeightInput && entryWeightInput.endsWith('.')) {
-                        const cleaned = entryWeightInput.slice(0, -1)
-                        setEntryWeightInput(cleaned)
-                        const numValue = parseFloat(cleaned)
-                        if (!isNaN(numValue)) {
-                          handleChange('entry_weight', numValue)
-                        }
-                      }
-                    }}
-                    placeholder={t('animalActions.quickEdit.entryWeightHint')}
-                  />
-                </div>
-
                 {/* 欄位 */}
                 <div className="space-y-2">
                   <Label htmlFor="pen_location">{t('animals.pen')}</Label>

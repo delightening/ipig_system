@@ -99,7 +99,9 @@ export function AnimalSourcesPage() {
   // Create mutation
   const createMutation = useMutation({
     mutationFn: async (data: AnimalSourceFormData) => {
-      return api.post('/animal-sources', data)
+      // 新來源一律啟用，後端不收 is_active
+      const { is_active: _isActive, ...payload } = data
+      return api.post('/animal-sources', payload)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['animal-sources'] })
@@ -117,8 +119,10 @@ export function AnimalSourcesPage() {
 
   // Update mutation
   const updateMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: Partial<AnimalSourceFormData> }) => {
-      return api.put(`/animal-sources/${id}`, data)
+    mutationFn: async ({ id, data }: { id: string; data: AnimalSourceFormData }) => {
+      // 代碼建立後不可更改
+      const { code: _code, ...payload } = data
+      return api.put(`/animal-sources/${id}`, payload)
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['animal-sources'] })
@@ -348,6 +352,8 @@ export function AnimalSourcesPage() {
                   id="code"
                   {...register('code', { required: 'validation.required' })}
                   placeholder={t('animalPages.sources.codePlaceholder')}
+                  readOnly={!!editingSource}
+                  className={editingSource ? 'bg-muted' : undefined}
                 />
                 {errors.code && (
                   <p className="text-sm text-destructive">{t(errors.code.message ?? 'validation.required')}</p>
@@ -414,31 +420,33 @@ export function AnimalSourcesPage() {
                   {...register('sort_order', { valueAsNumber: true })}
                 />
               </div>
-              <div className="space-y-2">
-                <Label>{t('animals.status')}</Label>
-                <div className="flex items-center gap-4 pt-2">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="is_active_radio"
-                      checked={isActiveValue}
-                      onChange={() => setValue('is_active', true)}
-                      className="w-4 h-4 text-primary"
-                    />
-                    <span className="text-sm">{t('animalPages.sources.active')}</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="radio"
-                      name="is_active_radio"
-                      checked={!isActiveValue}
-                      onChange={() => setValue('is_active', false)}
-                      className="w-4 h-4 text-primary"
-                    />
-                    <span className="text-sm">{t('animalPages.sources.inactive')}</span>
-                  </label>
+              {editingSource && (
+                <div className="space-y-2">
+                  <Label>{t('animals.status')}</Label>
+                  <div className="flex items-center gap-4 pt-2">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="is_active_radio"
+                        checked={isActiveValue}
+                        onChange={() => setValue('is_active', true)}
+                        className="w-4 h-4 text-primary"
+                      />
+                      <span className="text-sm">{t('animalPages.sources.active')}</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="is_active_radio"
+                        checked={!isActiveValue}
+                        onChange={() => setValue('is_active', false)}
+                        className="w-4 h-4 text-primary"
+                      />
+                      <span className="text-sm">{t('animalPages.sources.inactive')}</span>
+                    </label>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <DialogFooter>

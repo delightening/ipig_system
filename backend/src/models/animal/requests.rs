@@ -350,6 +350,8 @@ pub struct CreateAnimalSourceRequest {
     pub contact: Option<String>,
     pub phone: Option<String>,
     pub phone_ext: Option<String>,
+    /// 省略時為 0。
+    pub sort_order: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]

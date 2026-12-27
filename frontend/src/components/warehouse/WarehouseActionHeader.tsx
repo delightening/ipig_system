@@ -118,7 +118,9 @@ export function WarehouseActionHeader({
     // 建立倉庫
     const createMutation = useMutation({
         mutationFn: async (data: WarehouseFormData) => {
-            return api.post('/warehouses', data)
+            // 新倉庫一律啟用，後端不收 is_active
+            const { is_active: _isActive, ...payload } = data
+            return api.post('/warehouses', payload)
         },
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['all-warehouses'] })
@@ -366,19 +368,21 @@ export function WarehouseActionHeader({
                                     className="col-span-3"
                                 />
                             </div>
-                            <div className="grid grid-cols-4 items-center gap-4">
-                                <Label htmlFor="is_active" className="text-right">{t('erpDocs.warehouse.header.activeStatus')}</Label>
-                                <div className="col-span-3 flex items-center gap-2">
-                                    <Switch
-                                        id="is_active"
-                                        checked={formData.is_active}
-                                        onCheckedChange={(checked) => setFormData({ ...formData, is_active: checked })}
-                                    />
-                                    <span className="text-sm text-muted-foreground">
-                                        {formData.is_active ? t('erpDocs.warehouse.header.enabled') : t('erpDocs.warehouse.header.disabled')}
-                                    </span>
+                            {editingWarehouse && (
+                                <div className="grid grid-cols-4 items-center gap-4">
+                                    <Label htmlFor="is_active" className="text-right">{t('erpDocs.warehouse.header.activeStatus')}</Label>
+                                    <div className="col-span-3 flex items-center gap-2">
+                                        <Switch
+                                            id="is_active"
+                                            checked={formData.is_active}
+                                            onCheckedChange={(checked) => setFormData({ ...formData, is_active: checked })}
+                                        />
+                                        <span className="text-sm text-muted-foreground">
+                                            {formData.is_active ? t('erpDocs.warehouse.header.enabled') : t('erpDocs.warehouse.header.disabled')}
+                                        </span>
+                                    </div>
                                 </div>
-                            </div>
+                            )}
                             {/* 盤點與警報政策（migration 014）。
                               * 這兩項刻意分開而不是一個「倉庫類型」下拉：儲藏室是「有庫存但不維護
                               * 帳面準確度」，廢棄物處理區是「根本不是庫存資產」——目前兩者的勾選

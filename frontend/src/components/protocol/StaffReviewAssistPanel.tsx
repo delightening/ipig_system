@@ -98,8 +98,9 @@ export function StaffReviewAssistPanel({
     })
 
     const batchReturnMutation = useMutation({
-        mutationFn: (flags: BatchReturnFlag[]) =>
+        mutationFn: ({ reviewId, flags }: { reviewId: string; flags: BatchReturnFlag[] }) =>
             aiReviewApi.batchReturn(protocolId, {
+                ai_review_id: reviewId,
                 flags,
                 additional_note: additionalNote.trim() || undefined,
             }),
@@ -133,14 +134,16 @@ export function StaffReviewAssistPanel({
     }
 
     const handleConfirmReturn = () => {
+        if (!review) return
         const selected = allFlags
             .filter((_, idx) => selectedKeys.has(String(idx)))
             .map((f) => ({
+                flag_type: f.flag_type,
                 section: f.section,
                 message: f.message,
                 suggestion: f.suggestion,
             }))
-        batchReturnMutation.mutate(selected)
+        batchReturnMutation.mutate({ reviewId: review.id, flags: selected })
     }
 
     if (isLoading) {

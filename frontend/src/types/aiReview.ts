@@ -67,12 +67,14 @@ export interface RemainingCount {
 
 // 批次退回補件
 export interface BatchReturnFlag {
+    flag_type: StaffReviewFlag['flag_type']
     section: string
     message: string
     suggestion: string
 }
 
 export interface BatchReturnRequest {
+    ai_review_id: string
     flags: BatchReturnFlag[]
     additional_note?: string
 }
