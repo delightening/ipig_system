@@ -11,7 +11,8 @@ use crate::{
     middleware::{ActorContext, CurrentUser},
     models::{
         AnimalObservation, CopyRecordRequest, CreateObservationRequest, DeleteRequest,
-        ObservationListItem, RecordFilterQuery, UpdateObservationRequest, VersionHistoryResponse,
+        ObservationListItem, RecordFilterQuery, ReviewEmergencyMedicationRequest,
+        UpdateObservationRequest, VersionHistoryResponse,
     },
     require_permission,
     services::{access, AnimalObservationService, AnimalService},
@@ -224,6 +225,52 @@ pub async fn update_animal_observation(
     let actor = ActorContext::User(current_user.clone());
     let observation = AnimalObservationService::update(&state.db, &actor, scope, id, &req).await?;
 
+    // 緊急給藥改過內容後回到待追認，再通知一次獸醫
+    if observation.is_emergency == Some(true) {
+        let animal = AnimalService::get_by_id(&state.db, observation.animal_id).await?;
+        let reason = observation.emergency_reason.as_deref();
+        if let Err(e) = crate::services::NotificationService::new(state.db.clone())
+            .notify_emergency_medication(
+                animal.id,
+                observation.id,
+                &animal.ear_tag,
+                animal.iacuc_no.as_deref(),
+                &current_user.email,
+                reason.unwrap_or("未提供原因"),
+            )
+            .await
+        {
+            tracing::warn!("發送緊急給藥通知失敗: {e}");
+        }
+    }
+
+    Ok(Json(observation))
+}
+
+/// 獸醫追認或退回緊急給藥
+#[utoipa::path(
+    post,
+    path = "/api/v1/observations/{id}/emergency-review",
+    params(("id" = Uuid, Path, description = "觀察記錄 ID")),
+    request_body = ReviewEmergencyMedicationRequest,
+    responses((status = 200, description = "已追認或退回", body = AnimalObservation), (status = 400, description = "退回未填原因"), (status = 403, description = "無權限或追認自己登錄的紀錄"), (status = 409, description = "不是待追認的緊急給藥")),
+    tag = "動物子模組",
+    security(("bearer" = []))
+)]
+pub async fn review_emergency_medication(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+    Path(id): Path<Uuid>,
+    Json(req): Json<ReviewEmergencyMedicationRequest>,
+) -> Result<Json<AnimalObservation>> {
+    require_permission!(current_user, "animal.vet.recommend");
+    req.validate()?;
+    let scope =
+        access::Scoped::<access::AnimalRead>::from_observation(&state.db, &current_user, id)
+            .await?;
+    let actor = ActorContext::User(current_user.clone());
+    let observation =
+        AnimalObservationService::review_emergency(&state.db, &actor, scope, id, &req).await?;
     Ok(Json(observation))
 }
 

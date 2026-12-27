@@ -194,6 +194,7 @@ use utoipa::OpenApi;
         crate::handlers::get_animal_observation,
         crate::handlers::create_animal_observation,
         crate::handlers::update_animal_observation,
+        crate::handlers::review_emergency_medication,
         crate::handlers::delete_animal_observation,
         crate::handlers::list_animal_surgeries,
         crate::handlers::get_animal_surgery,

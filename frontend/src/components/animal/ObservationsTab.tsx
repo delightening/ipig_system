@@ -40,6 +40,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { cn } from '@/lib/utils'
 import { ObservationFormDialog } from './ObservationFormDialog'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
+import { EmergencyReview, EmergencyStatusBadge } from './EmergencyReview'
 import { DeleteReasonDialog } from '@/components/ui/delete-reason-dialog'
 import { treatmentCategoryDisplayLabel, treatmentRouteDisplayLabel } from './treatmentConstants'
 
@@ -220,6 +221,7 @@ export const ObservationsTab = React.memo(function ObservationsTab({ animalId, e
                             <Badge className={getRecordTypeBadgeClass(obs.record_type as RecordType)}>
                               {t(`animalRecords.observations.recordType.${obs.record_type as RecordType}`)}
                             </Badge>
+                            <EmergencyStatusBadge observation={obs} />
                           </TableCell>
                           <TableCell style={{ minWidth: 150 }} className="px-3 py-3 whitespace-normal break-words leading-snug">
                             {obs.content}
@@ -247,6 +249,7 @@ export const ObservationsTab = React.memo(function ObservationsTab({ animalId, e
                           <TableRow>
                             <TableCell colSpan={8} className="bg-muted p-4">
                               <div className="grid grid-cols-2 gap-4">
+                                <EmergencyReview observation={obs} animalId={animalId} className="col-span-2" />
                                 <div>
                                   <Label className="text-muted-foreground">{t('animalRecords.observations.equipmentUsed')}</Label>
                                   <p>{obs.equipment_used?.join(', ') || '-'}</p>
@@ -314,6 +317,7 @@ export const ObservationsTab = React.memo(function ObservationsTab({ animalId, e
                     </div>
                     {/* Card body */}
                     <p className="text-sm text-muted-foreground leading-snug break-words">{obs.content}</p>
+                    <EmergencyReview observation={obs} animalId={animalId} />
                     {/* Card footer */}
                     <div className="flex items-center justify-between gap-2 pt-1 border-t">
                       <div className="flex items-center gap-2">

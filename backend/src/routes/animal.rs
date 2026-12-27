@@ -130,6 +130,10 @@ pub fn routes() -> Router<AppState> {
             post(handlers::mark_observation_vet_read),
         )
         .route(
+            "/observations/{id}/emergency-review",
+            post(handlers::review_emergency_medication),
+        )
+        .route(
             "/observations/{id}/versions",
             get(handlers::get_observation_versions),
         )

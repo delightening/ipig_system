@@ -4725,6 +4725,23 @@
       "uploaded": "Pathology report uploaded",
       "uploadedAt": "Uploaded At"
     },
+    "emergencyReview": {
+      "status": {
+        "pending_review": "Emergency · Pending",
+        "approved": "Emergency · Ratified",
+        "rejected": "Emergency · Returned"
+      },
+      "reason": "Emergency reason: {{reason}}",
+      "reviewedBy": "{{name}}, {{time}}",
+      "note": "Veterinarian's note: {{note}}",
+      "approve": "Ratify",
+      "reject": "Return",
+      "approved": "Emergency medication ratified",
+      "rejected": "Emergency medication returned",
+      "failed": "Failed to submit the review",
+      "rejectTitle": "Return emergency medication",
+      "rejectDescription": "Explain why it is being returned. The recorder will be notified, and editing the record sends it back for ratification."
+    },
     "emergencyMedication": {
       "clickToConfirm": "Click the button below to confirm",
       "confirmButton": "Confirm Emergency Treatment",
@@ -4732,7 +4749,7 @@
       "confirmTitle": "Proceed with emergency treatment?",
       "contentPlaceholder": "Describe the emergency treatment performed in detail...",
       "contentRequired": "Treatment Description *",
-      "description": "For emergency treatment when the veterinarian is not present. The veterinarian and PI will be notified for ratification.",
+      "description": "For emergency treatment when the veterinarian is not present. The veterinarian will be asked to ratify it, and the PI will be notified.",
       "drugRequired": "Drug Used *",
       "eventDateRequired": "Treatment Date *",
       "executeButton": "Confirm & Execute",
