@@ -15,8 +15,8 @@ export const bloodTestApi = {
     api.get<BloodTestListItem[]>(`/animals/${animalId}/blood-tests`),
   getById: (id: string) =>
     api.get<AnimalBloodTestWithItems>(`/blood-tests/${id}`),
-  create: (animalId: string, data: CreateBloodTestRequest) =>
-    api.post<AnimalBloodTestWithItems>(`/animals/${animalId}/blood-tests`, data),
+  create: (animalId: string, data: CreateBloodTestRequest, headers?: Record<string, string>) =>
+    api.post<AnimalBloodTestWithItems>(`/animals/${animalId}/blood-tests`, data, { headers }),
   update: (id: string, data: UpdateBloodTestRequest) =>
     api.put<AnimalBloodTestWithItems>(`/blood-tests/${id}`, data),
   delete: (id: string, reason: string) =>

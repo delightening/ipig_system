@@ -5,6 +5,7 @@ import api from '@/lib/api'
 import { queryKeys } from '@/lib/queryKeys'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface CreateLeavePayload {
     leave_type: string
@@ -28,11 +29,13 @@ export function useLeaveMutations(options?: { onCreateSuccess?: () => void }) {
         queryClient.invalidateQueries({ queryKey: [...queryKeys.hr.balanceSummary] })
     }
 
+    const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
     const createLeaveMutation = useMutation({
         mutationFn: async (data: CreateLeavePayload) => {
-            return api.post('/hr/leaves', data)
+            return api.post('/hr/leaves', data, { headers: headersFor(data) })
         },
         onSuccess: () => {
+            resetIdempotencyKey()
             invalidateLeaveQueries([queryKeys.hr.myLeaves])
             options?.onCreateSuccess?.()
             toast({ title: t('common.success'), description: t('hrPages.leaves.toast.created') })

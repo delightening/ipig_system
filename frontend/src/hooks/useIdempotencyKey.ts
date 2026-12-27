@@ -8,20 +8,23 @@ export const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key'
  *
  * - 內容改過就換新碼（視為另一次操作）
  * - 成功後要呼叫 `reset`，之後再送相同內容才會真的新增第二筆
+ * - 一次送出多筆時，每筆給不同的 `slot`，各自保有自己的碼
  */
 export function useIdempotencyKey() {
-  const current = useRef<{ content: string; key: string } | null>(null)
+  const current = useRef(new Map<string, { content: string; key: string }>())
 
-  const headersFor = useCallback((payload: unknown) => {
+  const headersFor = useCallback((payload: unknown, slot = '') => {
     const content = JSON.stringify(payload)
-    if (current.current?.content !== content) {
-      current.current = { content, key: crypto.randomUUID() }
+    let entry = current.current.get(slot)
+    if (entry?.content !== content) {
+      entry = { content, key: crypto.randomUUID() }
+      current.current.set(slot, entry)
     }
-    return { [IDEMPOTENCY_KEY_HEADER]: current.current.key }
+    return { [IDEMPOTENCY_KEY_HEADER]: entry.key }
   }, [])
 
   const reset = useCallback(() => {
-    current.current = null
+    current.current.clear()
   }, [])
 
   return { headersFor, reset }

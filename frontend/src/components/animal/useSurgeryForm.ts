@@ -6,6 +6,7 @@ import { FileInfo } from '@/components/ui/file-upload'
 import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import type { PainAssessmentEntry, MedicationItem } from './painAssessmentConstants'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 export type { MedicationItem }
 
@@ -200,6 +201,7 @@ export function useSurgeryForm({
     }
   }, [surgery, open])
 
+  const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
   const mutation = useMutation({
     mutationFn: async (data: SurgeryFormData) => {
       const inductionAnesthesia: Record<string, unknown> = {}
@@ -258,14 +260,16 @@ export function useSurgeryForm({
         const res = await api.put<AnimalSurgery>(`/surgeries/${surgery.id}`, payload)
         surgeryId = String(res.data.id)
       } else {
-        const res = await api.post<AnimalSurgery>(`/animals/${animalId}/surgeries`, payload)
+        const res = await api.post<AnimalSurgery>(`/animals/${animalId}/surgeries`, payload, {
+          headers: headersFor({ animalId, ...payload }, 'surgery'),
+        })
         surgeryId = String(res.data.id)
       }
 
       // 儲存新增的疼痛評估紀錄
       const newAssessments = data.painAssessments.filter((e) => !e.id)
-      for (const entry of newAssessments) {
-        await api.post(`/animals/${animalId}/care-records`, {
+      for (const [index, entry] of newAssessments.entries()) {
+        const assessment = {
           record_type: 'surgery',
           record_id: surgeryId,
           record_mode: 'pain_assessment',
@@ -278,10 +282,14 @@ export function useSurgeryForm({
           urine: entry.urine !== '' ? parseInt(entry.urine) : null,
           pain_score: entry.pain_score !== '' ? parseInt(entry.pain_score) : null,
           post_medications: entry.post_medications.length > 0 ? entry.post_medications : null,
+        }
+        await api.post(`/animals/${animalId}/care-records`, assessment, {
+          headers: headersFor({ animalId, ...assessment }, `assessment:${index}`),
         })
       }
     },
     onSuccess: () => {
+      resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['animal-surgeries', animalId] })
       queryClient.invalidateQueries({ queryKey: ['animal-care-records', animalId] })
       toast({

@@ -2,6 +2,7 @@
 
 use axum::{
     extract::{Path, Query, State},
+    http::HeaderMap,
     Extension, Json,
 };
 use uuid::Uuid;
@@ -15,7 +16,7 @@ use crate::{
         UpdateWeightRequest,
     },
     require_permission,
-    services::{access, AnimalMedicalService, AnimalWeightService},
+    services::{access, AnimalMedicalService, AnimalWeightService, IdempotentRequest},
     AppState, Result,
 };
 
@@ -43,6 +44,7 @@ pub async fn create_animal_weight(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(req): Json<CreateWeightRequest>,
 ) -> Result<Json<AnimalWeight>> {
     require_permission!(current_user, "animal.record.create");
@@ -51,7 +53,10 @@ pub async fn create_animal_weight(
 
     // Audit 已收進 service 層（WEIGHT_CREATE，tx 內）
     let actor = ActorContext::User(current_user.clone());
-    let weight = AnimalWeightService::create(&state.db, &actor, animal_id, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let weight =
+        AnimalWeightService::create(&state.db, &actor, animal_id, &req, idempotency.as_ref())
+            .await?;
 
     Ok(Json(weight))
 }
@@ -124,6 +129,7 @@ pub async fn create_animal_vaccination(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
+    headers: HeaderMap,
     Json(mut req): Json<CreateVaccinationRequest>,
 ) -> Result<Json<AnimalVaccination>> {
     require_permission!(current_user, "animal.record.create");
@@ -136,8 +142,15 @@ pub async fn create_animal_vaccination(
 
     // Audit 已收進 service 層（VACCINATION_CREATE，tx 內）
     let actor = ActorContext::User(current_user.clone());
-    let vaccination =
-        AnimalMedicalService::create_vaccination(&state.db, &actor, animal_id, &req).await?;
+    let idempotency = IdempotentRequest::from_headers(&headers, &(animal_id, &req))?;
+    let vaccination = AnimalMedicalService::create_vaccination(
+        &state.db,
+        &actor,
+        animal_id,
+        &req,
+        idempotency.as_ref(),
+    )
+    .await?;
     Ok(Json(vaccination))
 }
 

@@ -7,6 +7,7 @@ import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import type { FileInfo } from '@/components/ui/file-upload'
 import type { PainAssessmentEntry } from '../painAssessmentConstants'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 export interface TreatmentItem {
     drug: string
@@ -153,6 +154,7 @@ export function useObservationForm({ open, animalId, observation, onOpenChange }
         return { id: uploaded.id, file_name: uploaded.file_name, file_path: uploaded.file_path, file_size: uploaded.file_size }
     }
 
+    const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
     const mutation = useMutation({
         mutationFn: async (data: ObservationFormData) => {
             const payload = {
@@ -167,7 +169,9 @@ export function useObservationForm({ open, animalId, observation, onOpenChange }
                 remark: data.remark || null,
             }
             if (isEdit) return api.put(`/observations/${observation.id}`, payload)
-            return api.post(`/animals/${animalId}/observations`, payload)
+            return api.post(`/animals/${animalId}/observations`, payload, {
+                headers: headersFor({ animalId, ...payload }),
+            })
         },
         onSuccess: async (response) => {
             const observationId = isEdit ? observation!.id : response.data?.id
@@ -187,8 +191,8 @@ export function useObservationForm({ open, animalId, observation, onOpenChange }
             if (newPainEntries.length > 0 && observationId) {
                 try {
                     await Promise.all(
-                        newPainEntries.map((entry) =>
-                            api.post(`/animals/${animalId}/care-records`, {
+                        newPainEntries.map((entry, index) => {
+                            const assessment = {
                                 record_type: 'observation',
                                 record_id: observationId,
                                 record_mode: 'pain_assessment',
@@ -201,14 +205,18 @@ export function useObservationForm({ open, animalId, observation, onOpenChange }
                                 urine: entry.urine !== '' ? parseInt(entry.urine) : null,
                                 pain_score: entry.pain_score !== '' ? parseInt(entry.pain_score) : null,
                                 post_medications: entry.post_medications.length > 0 ? entry.post_medications : null,
+                            }
+                            return api.post(`/animals/${animalId}/care-records`, assessment, {
+                                headers: headersFor({ animalId, ...assessment }, `assessment:${index}`),
                             })
-                        )
+                        })
                     )
                 } catch {
                     toast({ title: t('animalRecords.observations.warning'), description: t('animalRecords.observations.painAssessmentPartialFailed'), variant: 'destructive' })
                 }
             }
 
+            resetIdempotencyKey()
             queryClient.invalidateQueries({ queryKey: ['animal-observations', animalId] })
             queryClient.invalidateQueries({ queryKey: ['animal-care-records', animalId] })
             toast({ title: t('common.success'), description: isEdit ? t('animalRecords.observations.updated') : t('animalRecords.observations.created') })

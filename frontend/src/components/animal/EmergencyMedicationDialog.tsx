@@ -17,6 +17,7 @@ import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { Loader2, AlertTriangle } from 'lucide-react'
 import { DrugCombobox } from '@/components/animal/DrugCombobox'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface Props {
     open: boolean
@@ -69,6 +70,7 @@ export function EmergencyMedicationDialog({ open, onOpenChange, animalId, earTag
         }
     }, [isConfirming, countdown])
 
+    const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
     const mutation = useMutation({
         mutationFn: async () => {
             const payload = {
@@ -84,9 +86,12 @@ export function EmergencyMedicationDialog({ open, onOpenChange, animalId, earTag
                     },
                 ],
             }
-            return api.post(`/animals/${animalId}/observations`, payload)
+            return api.post(`/animals/${animalId}/observations`, payload, {
+                headers: headersFor({ animalId, ...payload }),
+            })
         },
         onSuccess: () => {
+            resetIdempotencyKey()
             queryClient.invalidateQueries({ queryKey: ['animal-observations', animalId] })
             toast({
                 title: t('animalRecords.emergencyMedication.recordedTitle'),

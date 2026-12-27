@@ -15,7 +15,8 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, NotificationService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest,
+        NotificationService,
     },
     Result,
 };
@@ -803,6 +804,16 @@ impl HrService {
         actor: &ActorContext,
         payload: &CreateLeaveRequest,
     ) -> Result<LeaveRequest> {
+        Self::create_leave_idempotent(pool, actor, payload, None).await
+    }
+
+    /// 建立請假草稿；帶識別碼時，重送會取回原本那張假單。
+    pub async fn create_leave_idempotent(
+        pool: &PgPool,
+        actor: &ActorContext,
+        payload: &CreateLeaveRequest,
+        idempotency: Option<&IdempotentRequest>,
+    ) -> Result<LeaveRequest> {
         let user = actor.require_user()?;
         let user_id = user.id;
 
@@ -834,8 +845,6 @@ impl HrService {
             .unwrap_or(payload.total_days);
         let total_hours = Some(payload.total_hours.unwrap_or(payload.total_days * 8.0));
 
-        let id = Uuid::new_v4();
-
         // 處理 supporting_documents 轉為 JSON
         let supporting_docs = payload
             .supporting_documents
@@ -847,6 +856,20 @@ impl HrService {
         let reason = payload.reason.clone().unwrap_or_default();
 
         let mut tx = pool.begin().await?;
+
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            user_id,
+            IdempotentOperation::LeaveCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_leave(pool, existing, user).await;
+        }
 
         let record = sqlx::query_as::<_, LeaveRequest>(
             r#"

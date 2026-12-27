@@ -113,7 +113,7 @@ pub struct MeetingRequest {
 // ============================================
 
 /// 建立安樂死單據請求
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Serialize, Deserialize, Validate)]
 pub struct CreateEuthanasiaOrderRequest {
     pub animal_id: Uuid,
     #[validate(length(min = 1, max = 2_000, message = "Reason must be 1-2000 characters"))]

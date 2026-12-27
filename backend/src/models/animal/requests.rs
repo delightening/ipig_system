@@ -176,7 +176,7 @@ pub struct BatchCreateAnimalsResponse {
     pub not_created_count: usize,
 }
 
-#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Validate, ToSchema)]
 pub struct CreateObservationRequest {
     pub event_date: NaiveDate,
     pub record_type: RecordType,
@@ -195,7 +195,7 @@ pub struct CreateObservationRequest {
     pub emergency_reason: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Validate, ToSchema)]
+#[derive(Debug, Serialize, Deserialize, Validate, ToSchema)]
 pub struct CreateSurgeryRequest {
     #[serde(default = "default_true")]
     pub is_first_experiment: bool,
@@ -220,7 +220,7 @@ pub(crate) fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Deserialize, ToSchema, Validate)]
+#[derive(Debug, Serialize, Deserialize, ToSchema, Validate)]
 pub struct CreateWeightRequest {
     pub measure_date: NaiveDate,
     pub weight: rust_decimal::Decimal,
@@ -241,7 +241,7 @@ pub(crate) fn validate_non_blank_short_text(value: &str) -> Result<(), validator
     Ok(())
 }
 
-#[derive(Debug, Deserialize, ToSchema, Validate)]
+#[derive(Debug, Serialize, Deserialize, ToSchema, Validate)]
 pub struct CreateVaccinationRequest {
     pub administered_date: NaiveDate,
     #[validate(custom(
@@ -623,7 +623,7 @@ pub struct UpdateVaccinationRequest {
 }
 
 /// 建立血液檢查請求
-#[derive(Debug, Deserialize, Validate)]
+#[derive(Debug, Serialize, Deserialize, Validate)]
 pub struct CreateBloodTestRequest {
     pub test_date: NaiveDate,
     pub lab_name: Option<String>,
@@ -810,7 +810,7 @@ pub struct UpdateBloodTestPresetRequest {
 }
 
 /// 複製紀錄請求
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CopyRecordRequest {
     pub source_id: Uuid,
 }

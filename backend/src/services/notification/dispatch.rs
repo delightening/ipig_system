@@ -53,6 +53,19 @@ impl NotificationService {
         source: (&str, Uuid),
         msg: StaffEmail,
     ) -> Result<DispatchOutcome> {
+        self.dispatch_staff_email_on(&self.db, actor, source, msg)
+            .await
+    }
+
+    /// 同 [`Self::dispatch_staff_email`]，但以呼叫端的連線入列；傳交易連線時，
+    /// 交易復原信就不會寄出。
+    pub(crate) async fn dispatch_staff_email_on<'e>(
+        &self,
+        executor: impl sqlx::PgExecutor<'e>,
+        actor: &ActorContext,
+        source: (&str, Uuid),
+        msg: StaffEmail,
+    ) -> Result<DispatchOutcome> {
         // 1. 先依時間窗決定「實際寄送日」（窗內＝現在；窗外＝下一個合法窗口）。
         let now = time::now_taiwan();
         let holidays = collect_lookahead_holidays(now.date_naive());
@@ -95,7 +108,7 @@ impl NotificationService {
             "plain_body": msg.email.plain_body,
             "html_body": msg.email.html_body,
         });
-        OutboxService::enqueue(&self.db, actor, "email", payload, source, Some(send_at)).await?;
+        OutboxService::enqueue(executor, actor, "email", payload, source, Some(send_at)).await?;
         Ok(outcome)
     }
 }

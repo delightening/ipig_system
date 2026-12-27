@@ -12,7 +12,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, SignatureService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest, SignatureService,
     },
     AppError, Result,
 };
@@ -76,7 +76,7 @@ pub struct CareRecord {
 impl crate::models::audit_diff::AuditRedact for CareRecord {}
 
 /// 建立照護紀錄請求
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct CreateCareRecordRequest {
     pub record_type: CareVetRecordType,
     pub record_id: Uuid,
@@ -194,7 +194,10 @@ impl CareRecordService {
         actor: &ActorContext,
         _scope: access::Scoped<access::AnimalWrite>,
         req: &CreateCareRecordRequest,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<CareRecord> {
+        let user_id = actor.require_user()?.id;
+
         // 計畫前置需求：疼痛評估為 AUP 管制的實驗性評估，須先指派計畫
         if req.record_mode == CareRecordMode::PainAssessment {
             let animal_id: Uuid = match req.record_type {
@@ -217,13 +220,27 @@ impl CareRecordService {
         }
 
         let mut tx = pool.begin().await?;
+
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            user_id,
+            IdempotentOperation::CareRecordCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_by_id(pool, existing).await;
+        }
         let record = sqlx::query_as::<_, CareRecord>(
             r#"
             INSERT INTO care_medication_records
                 (record_type, record_id, record_mode, post_op_days, time_period,
                  incision, attitude_behavior, appetite, feces, urine, pain_score,
-                 injection_ketorolac, injection_meloxicam, oral_meloxicam, post_medications)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+                 injection_ketorolac, injection_meloxicam, oral_meloxicam, post_medications, id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
             RETURNING id, record_type, record_id, record_mode, post_op_days, time_period,
                       incision, attitude_behavior, appetite, feces, urine, pain_score,
                       injection_ketorolac, injection_meloxicam, oral_meloxicam,
@@ -245,6 +262,7 @@ impl CareRecordService {
         .bind(req.injection_meloxicam)
         .bind(req.oral_meloxicam)
         .bind(&req.post_medications)
+        .bind(id)
         .fetch_one(&mut *tx)
         .await?;
 

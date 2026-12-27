@@ -35,6 +35,7 @@ import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { DeleteReasonDialog } from '@/components/ui/delete-reason-dialog'
 import { getOtherOption, vaccineLabel, type VaccinationOption } from './vaccinationConstants'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface VaccinationsTabProps {
   animalId: string
@@ -187,11 +188,16 @@ export const VaccinationsTab = React.memo(function VaccinationsTab({ animalId, e
     })
   }, [vaccineOptions, dewormerOptions])
 
+  const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
   const addMutation = useMutation({
     mutationFn: async (data: VaccinationFormState) => {
-      return api.post(`/animals/${animalId}/vaccinations`, toVaccinationPayload(data, dewormerOptions))
+      const payload = toVaccinationPayload(data, dewormerOptions)
+      return api.post(`/animals/${animalId}/vaccinations`, payload, {
+        headers: headersFor({ animalId, ...payload }),
+      })
     },
     onSuccess: () => {
+      resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['animal-vaccinations', animalId] })
       toast({ title: t('common.success'), description: t('animalRecords.vaccinations.added') })
       setShowAddDialog(false)

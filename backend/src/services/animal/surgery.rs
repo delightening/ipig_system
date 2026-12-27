@@ -12,7 +12,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, SignatureService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest, SignatureService,
     },
     utils::jsonb_validation::{validate_medication_jsonb, validate_vital_signs},
     AppError, Result,
@@ -190,6 +190,7 @@ impl AnimalSurgeryService {
         actor: &ActorContext,
         scope: access::Scoped<access::AnimalWrite>,
         req: &CreateSurgeryRequest,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnimalSurgery> {
         let animal_id = scope.id();
         let user = actor.require_user()?;
@@ -212,6 +213,20 @@ impl AnimalSurgeryService {
 
         let mut tx = pool.begin().await?;
 
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::SurgeryCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_by_id(pool, existing).await;
+        }
+
         let surgery = sqlx::query_as::<_, AnimalSurgery>(
             r#"
             INSERT INTO animal_surgeries (
@@ -219,9 +234,9 @@ impl AnimalSurgeryService {
                 induction_anesthesia, pre_surgery_medication, positioning,
                 anesthesia_maintenance, anesthesia_observation, vital_signs,
                 reflex_recovery, respiration_rate, post_surgery_medication,
-                remark, no_medication_needed, created_by, created_at, updated_at
+                remark, no_medication_needed, created_by, created_at, updated_at, id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW())
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW(), NOW(), $17)
             RETURNING *
             "#
         )
@@ -241,6 +256,7 @@ impl AnimalSurgeryService {
         .bind(&req.remark)
         .bind(req.no_medication_needed)
         .bind(created_by)
+        .bind(id)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -461,9 +477,26 @@ impl AnimalSurgeryService {
         scope: access::Scoped<access::AnimalWrite>,
         source_id: Uuid,
         created_by: Uuid,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnimalSurgery> {
         let animal_id = scope.id();
         let source = Self::get_by_id(pool, source_id).await?;
+
+        let mut tx = pool.begin().await?;
+
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::SurgeryCopy,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_by_id(pool, existing).await;
+        }
 
         let surgery = sqlx::query_as::<_, AnimalSurgery>(
             r#"
@@ -472,9 +505,9 @@ impl AnimalSurgeryService {
                 induction_anesthesia, pre_surgery_medication, positioning,
                 anesthesia_maintenance, anesthesia_observation, vital_signs,
                 reflex_recovery, respiration_rate, post_surgery_medication,
-                remark, no_medication_needed, created_by, created_at, updated_at
+                remark, no_medication_needed, created_by, created_at, updated_at, id
             )
-            VALUES ($1, false, $15, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW())
+            VALUES ($1, false, $15, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW(), NOW(), $16)
             RETURNING *
             "#
         )
@@ -493,8 +526,11 @@ impl AnimalSurgeryService {
         .bind(source.no_medication_needed)
         .bind(created_by)
         .bind(crate::time::today_taiwan_naive())
-        .fetch_one(pool)
+        .bind(id)
+        .fetch_one(&mut *tx)
         .await?;
+
+        tx.commit().await?;
 
         Ok(surgery)
     }

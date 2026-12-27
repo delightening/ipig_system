@@ -5877,6 +5877,7 @@
         "manualEntry": "Manual Entry",
         "batchImport": "Batch Import",
         "warningsTitle": "Created, but some rows need attention",
+        "alreadyRecordedTitle": "Already recorded, not added again",
         "basicNotes": {
           "plan": "Protocol number (optional): assigns the animal to that protocol and sets it to In Experiment. Today is used if no experiment date is given",
           "earTagRequired": "Ear tag number is required and must be unique",

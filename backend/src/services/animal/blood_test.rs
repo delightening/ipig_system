@@ -18,7 +18,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, SignatureService,
+        AuditService, IdempotencyService, IdempotentOperation, IdempotentRequest, SignatureService,
     },
     AppError, Result,
 };
@@ -229,6 +229,7 @@ impl AnimalBloodTestService {
         actor: &ActorContext,
         animal_id: Uuid,
         req: &CreateBloodTestRequest,
+        idempotency: Option<&IdempotentRequest>,
     ) -> Result<AnimalBloodTestWithItems> {
         let user = actor.require_user()?;
         let created_by = user.id;
@@ -243,14 +244,29 @@ impl AnimalBloodTestService {
 
         let mut tx = pool.begin().await?;
 
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            created_by,
+            IdempotentOperation::BloodTestCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Self::get_blood_test_by_id(pool, existing).await;
+        }
+
         // 建立主表
         let blood_test = sqlx::query_as::<_, AnimalBloodTest>(
             r#"
-            INSERT INTO animal_blood_tests (animal_id, test_date, lab_name, remark, status, created_by, created_at, updated_at)
-            VALUES ($1, $2, $3, $4, 'completed', $5, NOW(), NOW())
+            INSERT INTO animal_blood_tests (id, animal_id, test_date, lab_name, remark, status, created_by, created_at, updated_at)
+            VALUES ($1, $2, $3, $4, $5, 'completed', $6, NOW(), NOW())
             RETURNING *
             "#
         )
+        .bind(id)
         .bind(animal_id)
         .bind(req.test_date)
         .bind(&req.lab_name)

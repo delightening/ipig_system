@@ -39,6 +39,7 @@ import { SurgeryFormDialog } from './SurgeryFormDialog'
 import { POSTURE_OPTIONS } from './useSurgeryForm'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { DeleteReasonDialog } from '@/components/ui/delete-reason-dialog'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 interface SurgeriesTabProps {
   animalId: string
@@ -78,11 +79,15 @@ export const SurgeriesTab = React.memo(function SurgeriesTab({ animalId, earTag,
     },
   })
 
+  const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
   const copyMutation = useMutation({
     mutationFn: async (sourceId: number) => {
-      return api.post(`/animals/${animalId}/surgeries/copy`, { source_id: sourceId })
+      return api.post(`/animals/${animalId}/surgeries/copy`, { source_id: sourceId }, {
+        headers: headersFor({ animalId, sourceId }),
+      })
     },
     onSuccess: () => {
+      resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['animal-surgeries', animalId] })
       toast({ title: t('common.success'), description: t('animalRecords.surgeries.copied') })
     },

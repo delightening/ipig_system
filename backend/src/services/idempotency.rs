@@ -26,6 +26,18 @@ pub enum IdempotentOperation {
     ApPaymentCreate,
     ArReceiptCreate,
     AnnualLeaveAdjust,
+    EuthanasiaOrderCreate,
+    LeaveCreate,
+    ObservationCreate,
+    ObservationCopy,
+    SurgeryCreate,
+    SurgeryCopy,
+    WeightCreate,
+    VaccinationCreate,
+    BloodTestCreate,
+    CareRecordCreate,
+    /// 送審通知信：以送審版本的 id 當識別碼，每次送審只通知一次。
+    IacucSubmissionNotify,
 }
 
 impl IdempotentOperation {
@@ -35,6 +47,17 @@ impl IdempotentOperation {
             Self::ApPaymentCreate => "ap_payment.create",
             Self::ArReceiptCreate => "ar_receipt.create",
             Self::AnnualLeaveAdjust => "annual_leave.adjust",
+            Self::EuthanasiaOrderCreate => "euthanasia_order.create",
+            Self::LeaveCreate => "leave.create",
+            Self::ObservationCreate => "observation.create",
+            Self::ObservationCopy => "observation.copy",
+            Self::SurgeryCreate => "surgery.create",
+            Self::SurgeryCopy => "surgery.copy",
+            Self::WeightCreate => "weight.create",
+            Self::VaccinationCreate => "vaccination.create",
+            Self::BloodTestCreate => "blood_test.create",
+            Self::CareRecordCreate => "care_record.create",
+            Self::IacucSubmissionNotify => "iacuc_submission.notify",
         }
     }
 }
@@ -67,6 +90,30 @@ impl IdempotentRequest {
             .and_then(|v| Uuid::parse_str(v.trim()).ok())
             .ok_or_else(|| AppError::BadRequest("Idempotency-Key 必須是 UUID".into()))?;
         Self::new(key, payload).map(Some)
+    }
+}
+
+/// 新增的結果。`replayed` 為 true 表示這是重送、資料早已建立，
+/// 呼叫端不可再發一次通知。
+#[derive(Debug)]
+pub struct Created<T> {
+    pub record: T,
+    pub replayed: bool,
+}
+
+impl<T> Created<T> {
+    pub fn new(record: T) -> Self {
+        Self {
+            record,
+            replayed: false,
+        }
+    }
+
+    pub fn replayed(record: T) -> Self {
+        Self {
+            record,
+            replayed: true,
+        }
     }
 }
 

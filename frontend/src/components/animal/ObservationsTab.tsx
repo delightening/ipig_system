@@ -42,6 +42,7 @@ import { ObservationFormDialog } from './ObservationFormDialog'
 import { VersionHistoryDialog } from './VersionHistoryDialog'
 import { DeleteReasonDialog } from '@/components/ui/delete-reason-dialog'
 import { treatmentCategoryDisplayLabel, treatmentRouteDisplayLabel } from './treatmentConstants'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 function getRecordTypeBadgeClass(type: RecordType): string {
   if (type === 'observation') return 'bg-status-info-bg text-status-info-text'
@@ -82,11 +83,15 @@ export const ObservationsTab = React.memo(function ObservationsTab({ animalId, e
     },
   })
 
+  const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
   const copyMutation = useMutation({
     mutationFn: async (sourceId: number) => {
-      return api.post(`/animals/${animalId}/observations/copy`, { source_id: sourceId })
+      return api.post(`/animals/${animalId}/observations/copy`, { source_id: sourceId }, {
+        headers: headersFor({ animalId, sourceId }),
+      })
     },
     onSuccess: () => {
+      resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['animal-observations', animalId] })
       toast({ title: t('common.success'), description: t('animalRecords.observations.copied') })
     },

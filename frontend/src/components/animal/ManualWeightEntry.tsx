@@ -10,6 +10,7 @@ import { toast } from '@/components/ui/use-toast'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { WeightEntryRow, type ResolvedWeightRow, type WeightMedication } from './WeightEntryRow'
 import { treatmentCategoryLabel, treatmentRouteLabel } from './treatmentConstants'
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey'
 
 // 施打 observation 的病歷內容（content 為 observation 必填欄）
 function medicationContent(m: WeightMedication): string {
@@ -123,6 +124,7 @@ export const ManualWeightEntry = forwardRef<ManualWeightEntryHandle, Props>(
       return !!r && (r.earTag.trim() !== '' || r.weight.trim() !== '')
     })
 
+    const { headersFor, reset: resetIdempotencyKey } = useIdempotencyKey()
     const submitMutation = useMutation({
       // 每列先送體重；體重成功且有填施打，再送施打（施打依附體重）。
       // 施打路由：驅蟲 → animal_vaccinations（疫苗/驅蟲表，單寫）；抗生素/其他 → observation。
@@ -139,11 +141,14 @@ export const ManualWeightEntry = forwardRef<ManualWeightEntryHandle, Props>(
             const animalId = row.animalId as string
             if (nextSavedWeights[row.id] !== animalId) {
               try {
-                await api.post(`/animals/${animalId}/weights`, {
+                const payload = {
                   measure_date: measureDate,
                   weight: parseFloat(row.weight),
                   // 匯入對話框強制只允許場內存活動物（後端存活防呆）
                   enforce_active: true,
+                }
+                await api.post(`/animals/${animalId}/weights`, payload, {
+                  headers: headersFor({ animalId, ...payload }, `${row.id}:weight`),
                 })
                 nextSavedWeights[row.id] = animalId
               } catch (e) {
@@ -154,16 +159,22 @@ export const ManualWeightEntry = forwardRef<ManualWeightEntryHandle, Props>(
             if (row.medication) {
               try {
                 if (row.medication.category === 'dewormer') {
-                  await api.post(`/animals/${animalId}/vaccinations`, {
+                  const payload = {
                     administered_date: measureDate,
                     deworming_dose: dewormingDoseText(row.medication),
+                  }
+                  await api.post(`/animals/${animalId}/vaccinations`, payload, {
+                    headers: headersFor({ animalId, ...payload }, `${row.id}:deworming`),
                   })
                 } else {
-                  await api.post(`/animals/${animalId}/observations`, {
+                  const payload = {
                     event_date: measureDate,
                     record_type: 'observation',
                     content: medicationContent(row.medication),
                     treatments: [buildTreatment(row.medication)],
+                  }
+                  await api.post(`/animals/${animalId}/observations`, payload, {
+                    headers: headersFor({ animalId, ...payload }, `${row.id}:medication`),
                   })
                 }
               } catch (e) {
@@ -182,6 +193,7 @@ export const ManualWeightEntry = forwardRef<ManualWeightEntryHandle, Props>(
         queryClient.invalidateQueries({ queryKey: ['animals-stats'] })
         queryClient.invalidateQueries({ queryKey: ['animal-vaccinations'] })
         if (weightErrors.length === 0 && medErrors.length === 0) {
+          resetIdempotencyKey()
           toast({ title: t('animalRecords.weights.manual.successTitle'), description: t('animalRecords.weights.manual.successDescription', { count: successCount }) })
           idCounter.current = 0
           setSavedWeights({})

@@ -5877,6 +5877,7 @@
         "manualEntry": "手動逐筆登錄",
         "batchImport": "批量匯入",
         "warningsTitle": "已建立，但有事項需要處理",
+        "alreadyRecordedTitle": "系統已有相同紀錄，未重複新增",
         "basicNotes": {
           "plan": "計畫編號（選填）：填了就分配到該計畫，狀態為「實驗中」；實驗日期沒填就用今天",
           "earTagRequired": "耳號為必填欄位，不可重複",

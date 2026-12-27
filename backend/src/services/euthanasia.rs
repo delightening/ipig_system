@@ -17,7 +17,8 @@ use crate::{
     services::{
         audit::{ActivityLogEntry, AuditEntity},
         signature::DelegationRef,
-        AuditService, NotificationService, OutboxService, SignatureService, SignatureType,
+        AuditService, Created, IdempotencyService, IdempotentOperation, IdempotentRequest,
+        NotificationService, OutboxService, SignatureService, SignatureType,
     },
 };
 
@@ -221,7 +222,8 @@ impl EuthanasiaService {
         pool: &PgPool,
         actor: &ActorContext,
         req: &CreateEuthanasiaOrderRequest,
-    ) -> Result<EuthanasiaOrder, AppError> {
+        idempotency: Option<&IdempotentRequest>,
+    ) -> Result<Created<EuthanasiaOrder>, AppError> {
         let user = actor.require_user()?;
         let vet_user_id = user.id;
 
@@ -250,16 +252,38 @@ impl EuthanasiaService {
 
         let mut tx = pool.begin().await?;
 
+        let id = Uuid::new_v4();
+        if let Some(existing) = IdempotencyService::claim_tx(
+            &mut tx,
+            vet_user_id,
+            IdempotentOperation::EuthanasiaOrderCreate,
+            idempotency,
+            id,
+        )
+        .await?
+        {
+            tx.rollback().await?;
+            return Ok(Created::replayed(
+                sqlx::query_as("SELECT * FROM euthanasia_orders WHERE id = $1")
+                    .bind(existing)
+                    .fetch_optional(pool)
+                    .await?
+                    .ok_or_else(|| AppError::NotFound("找不到安樂死單".into()))?,
+            ));
+        }
+        Self::ensure_no_open_order(&mut tx, req.animal_id).await?;
+
         let order = sqlx::query_as::<_, EuthanasiaOrder>(
             r#"
-            INSERT INTO euthanasia_orders (animal_id, vet_user_id, pi_user_id, reason, deadline_at)
-            VALUES ($1, $2, $3, $4, $5)
+            INSERT INTO euthanasia_orders (id, animal_id, vet_user_id, pi_user_id, reason, deadline_at)
+            VALUES ($1, $2, $3, $4, $5, $6)
             RETURNING id, animal_id, vet_user_id, pi_user_id, reason,
                       status,
                       deadline_at, pi_responded_at, executed_at, executed_by,
                       created_at, updated_at, version
             "#,
         )
+        .bind(id)
         .bind(req.animal_id)
         .bind(vet_user_id)
         .bind(pi_user_id)
@@ -344,7 +368,37 @@ impl EuthanasiaService {
             }
         });
 
-        Ok(order)
+        Ok(Created::new(order))
+    }
+
+    /// 同一隻動物同時只能有一張處理中的安樂死單。
+    ///
+    /// 先鎖動物列：兩位獸醫同時開單時，後到的要等前一張寫完再檢查。
+    async fn ensure_no_open_order(
+        conn: &mut sqlx::PgConnection,
+        animal_id: Uuid,
+    ) -> Result<(), AppError> {
+        sqlx::query("SELECT id FROM animals WHERE id = $1 FOR UPDATE")
+            .bind(animal_id)
+            .execute(&mut *conn)
+            .await?;
+        let has_open: bool = sqlx::query_scalar(
+            r#"
+            SELECT EXISTS (
+                SELECT 1 FROM euthanasia_orders
+                WHERE animal_id = $1 AND status NOT IN ('executed', 'cancelled')
+            )
+            "#,
+        )
+        .bind(animal_id)
+        .fetch_one(&mut *conn)
+        .await?;
+        if has_open {
+            return Err(AppError::Conflict(
+                "這隻動物已有處理中的安樂死單，不能重複開立".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// 紀錄通知失敗事件（獨立 tx；不影響業務）
