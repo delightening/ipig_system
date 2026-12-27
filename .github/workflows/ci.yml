@@ -474,7 +474,12 @@ jobs:
         run: cargo check --release --locked
 
   # =========================
-  # Rust 後端：單元測試
+  # Rust 後端：migration 往返與維運工具測試
+  #
+  # lib 單元測試與 tests/*.rs 整合測試只在 backend-coverage 的四組跑一次；2026-12-27 前
+  # 本 job 也把同一批跑一遍（27 分鐘，是整條 CI 最慢的一步）。這裡只留那四組不涵蓋的：
+  # src/bin 與 main.rs 的測試、doc test、migration 退回檔往返。
+  # job 名稱不改：它是 main ruleset 的 required check。
   # =========================
   backend-test:
     name: "Backend: cargo test"
@@ -557,8 +562,11 @@ jobs:
       # 不帶 --verbose：它會把每一支 binary 的完整 rustc 指令列印出來，而 runner 把 job log
       # 同步寫進 `_diag/Worker_*.log`——上述 ENOSPC 正是在寫那個檔時炸的，等於自己加速把磁碟寫滿。
       # 移除後仍保留全部測試輸出與失敗訊息（--verbose 影響的只有編譯指令的回顯）。
-      - name: cargo test
-        run: cargo test --locked -- --test-threads=1
+      - name: cargo test（維運工具與 doc test）
+        run: |
+          set -euo pipefail
+          cargo test --locked --bins -- --test-threads=1
+          cargo test --locked --doc
 
   # =========================
   # Rust 後端：Clippy 靜態分析
@@ -633,7 +641,8 @@ jobs:
   # 硬門檻（blocking，2026-07-12 啟用）：分組覆蓋率合併值 < baseline - 容許誤差
   # → CI 失敗（擋 PR 覆蓋率退步）。量測引擎更換當輪：llvm-cov 與 tarpaulin 的行計數
   # 定義略異，baseline 於換引擎 PR 依首輪實測值重校（見 coverage-baseline.txt）。
-  # 正確性另由獨立「Backend: cargo test」把關。
+  # 2026-12-27 起，lib 與整合測試的對錯也由這四組把關（不再由「Backend: cargo test」重跑）。
+  # 四組本身不是 required check，由下方 ratchet job 檢查四組全部成功後代為回報。
   # =========================
   backend-coverage:
     name: "📊 Backend: coverage ${{ matrix.group }}/4"
@@ -757,6 +766,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # 這四組是整合測試唯一跑的地方，任一組沒成功就必須紅。不能只靠下方「缺組」判斷：
+      # 重跑 job 時，前一次嘗試上傳的 lcov 可能還在，數量仍會是 4。
+      - name: 確認四組測試全部通過
+        working-directory: .
+        env:
+          SHARDS_RESULT: ${{ needs.backend-coverage.result }}
+        run: |
+          if [ "$SHARDS_RESULT" != "success" ]; then
+            echo "::error::後端測試分組結果為 ${SHARDS_RESULT}，請看「📊 Backend: coverage N/4」的 log"
+            exit 1
+          fi
 
       - name: 安裝 lcov
         run: sudo apt-get update -qq && sudo apt-get install -y lcov
