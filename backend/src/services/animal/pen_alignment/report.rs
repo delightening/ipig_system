@@ -27,7 +27,7 @@ fn loc_display(mv: &PlannedMove) -> String {
     format!("文字={text} / pen_id→{by_id}")
 }
 
-/// 改前／改後 current_count 對帳（受影響的欄）。
+/// 改前／改後在場頭數對帳（受影響的欄）。
 pub fn render_reconciliation(
     before: &[PenSnap],
     after: &[PenSnap],
@@ -40,28 +40,14 @@ pub fn render_reconciliation(
         "實際後"
     };
     let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "欄 | 容量 | 改前 current_count | 改前 實際在場 | {tag} current_count | {tag} 實際在場"
-    );
+    let _ = writeln!(s, "欄 | 容量 | 改前在場 | {tag}在場");
     for b in before {
         match after_by_id.get(&b.id) {
             Some(a) => {
-                let flag = if i64::from(a.current_count) != a.live_count {
-                    "  ⚠ current_count 與實際在場不符"
-                } else {
-                    ""
-                };
                 let _ = writeln!(
                     s,
-                    "{} | {} | {} | {} | {} | {}{}",
-                    b.code,
-                    b.capacity,
-                    b.current_count,
-                    b.live_count,
-                    a.current_count,
-                    a.live_count,
-                    flag
+                    "{} | {} | {} | {}",
+                    b.code, b.capacity, b.live_count, a.live_count
                 );
             }
             None => {
@@ -172,12 +158,11 @@ pub fn render_plan(plan: &Plan, mode: Mode, applied: Option<&ApplyOutcome>) -> S
 mod tests {
     use super::*;
 
-    fn pen(code: &str, cur: i32, live: i64) -> PenSnap {
+    fn pen(code: &str, live: i64) -> PenSnap {
         PenSnap {
             id: Uuid::new_v4(),
             code: code.into(),
             capacity: 1,
-            current_count: cur,
             status: "active".into(),
             is_active: true,
             live_count: live,
@@ -185,24 +170,12 @@ mod tests {
     }
 
     #[test]
-    fn reconciliation_flags_mismatch_after() {
-        let b = pen("A01", 0, 0);
+    fn reconciliation_shows_before_and_after() {
+        let b = pen("A01", 0);
         let mut a = b.clone();
-        a.current_count = 0;
-        a.live_count = 1;
-        let text = render_reconciliation(&[b], &[a], false);
-        assert!(text.contains("A01"));
-        assert!(text.contains("不符"));
-    }
-
-    #[test]
-    fn reconciliation_labels_predicted() {
-        let b = pen("A01", 0, 0);
-        let mut a = b.clone();
-        a.current_count = 1;
         a.live_count = 1;
         let text = render_reconciliation(&[b], &[a], true);
         assert!(text.contains("預測後"));
-        assert!(!text.contains("不符"));
+        assert!(text.contains("A01 | 1 | 0 | 1"));
     }
 }

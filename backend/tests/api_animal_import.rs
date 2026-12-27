@@ -32,7 +32,7 @@ async fn import_reports_result_and_records_batch() {
         .fetch_one(&app.db_pool)
         .await
         .expect("pen A01");
-    let shown_before = common::displayed_pen_count(&app, pen).await;
+    let shown_before = common::displayed_pen_count(&app.db_pool, pen).await;
     let part = reqwest::multipart::Part::bytes(csv.into_bytes())
         .file_name("animals.csv")
         .mime_str("text/csv")
@@ -51,7 +51,7 @@ async fn import_reports_result_and_records_batch() {
     assert_eq!(body["success_count"], 1, "{body}");
     assert_eq!(body["error_count"], 1, "{body}");
     assert_eq!(
-        common::displayed_pen_count(&app, pen).await,
+        common::displayed_pen_count(&app.db_pool, pen).await,
         shown_before + 1,
         "匯入的動物應立即計入顯示的頭數"
     );

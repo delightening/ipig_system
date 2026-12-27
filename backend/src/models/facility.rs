@@ -233,7 +233,6 @@ pub struct Pen {
     pub code: String,
     pub name: Option<String>,
     pub capacity: i32,
-    pub current_count: i32,
     pub status: String,
     pub row_index: Option<i32>,
     pub col_index: Option<i32>,

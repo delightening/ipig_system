@@ -1,7 +1,7 @@
 //! 欄位對齊的 I/O 部分：讀舊系統 CSV、載入快照、逐隻透過 `AnimalService::update` 寫入。
 //!
-//! 寫入**只**經 `AnimalService::update`：同一交易內 UPDATE animals、重算舊欄與新欄的
-//! current_count、寫 `ANIMAL_UPDATE` 稽核（與一般的欄位變更同一事件類別）。
+//! 寫入**只**經 `AnimalService::update`：同一交易內 UPDATE animals、
+//! 寫 `ANIMAL_UPDATE` 稽核（與一般的欄位變更同一事件類別）。
 //! 本檔沒有任何會改 animals / pens 的裸 SQL。
 
 use chrono::NaiveDate;

@@ -149,7 +149,6 @@ impl AnimalService {
         )
         .await?;
 
-        Self::refresh_pen_count(&mut tx, animal.pen_id).await?;
         Self::log_animal_create(&mut tx, actor, &animal).await?;
 
         tx.commit().await?;
@@ -302,47 +301,6 @@ impl AnimalService {
             },
         )
         .await?;
-        Ok(())
-    }
-
-    /// 重算欄位在欄頭數（同 tx，CRIT-02 修補）。
-    async fn refresh_pen_count(conn: &mut sqlx::PgConnection, pen_id: Option<Uuid>) -> Result<()> {
-        let Some(pid) = pen_id else {
-            return Ok(());
-        };
-        sqlx::query(
-            concat!("UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND ", crate::animal_on_site!("status"), ") WHERE id = $1")
-        )
-        .bind(pid)
-        .execute(conn)
-        .await?;
-        Ok(())
-    }
-
-    /// 動物死亡後重算牠所在欄位的在欄頭數（與狀態變更同一個 tx）。
-    ///
-    /// 死亡動物的 `pen_id` 刻意保留（供追溯死亡時所在欄），所以這裡能由動物反查欄位；
-    /// 重算以狀態過濾，死亡動物不會被計入。
-    pub(crate) async fn refresh_pen_count_after_death_tx(
-        conn: &mut sqlx::PgConnection,
-        animal_id: Uuid,
-    ) -> Result<()> {
-        let pen_id: Option<Uuid> = sqlx::query_scalar("SELECT pen_id FROM animals WHERE id = $1")
-            .bind(animal_id)
-            .fetch_optional(&mut *conn)
-            .await?
-            .flatten();
-        Self::refresh_pen_count(conn, pen_id).await
-    }
-
-    /// 重算多個欄位的在欄頭數（同 tx）。呼叫前須先 `lock_pens_for_assignment`。
-    pub(in crate::services::animal) async fn refresh_pen_counts_tx(
-        conn: &mut sqlx::PgConnection,
-        pen_ids: &[Uuid],
-    ) -> Result<()> {
-        for pen_id in pen_ids {
-            Self::refresh_pen_count(&mut *conn, Some(*pen_id)).await?;
-        }
         Ok(())
     }
 

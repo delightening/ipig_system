@@ -1,8 +1,8 @@
 //! 一次性：依舊系統（權威）補登新系統尚掛在場、舊系統已犧牲的動物的犧牲紀錄。
 //!
 //! 預設 dry-run（只讀、不寫）；加 `--apply` 才寫入。寫入只經既有正規路徑
-//! （`AnimalService::update` 補 IACUC、`AnimalMedicalService::upsert_sacrifice` 補登），
-//! 並在補登後重算受影響欄位的 `current_count`。冪等：重跑時已完成者顯示「已完成」。
+//! （`AnimalService::update` 補 IACUC、`AnimalMedicalService::upsert_sacrifice` 補登）。
+//! 冪等：重跑時已完成者顯示「已完成」。
 //!
 //! 用法：
 //!   DATABASE_URL_FILE=... AUDIT_HMAC_KEY_FILE=... \
@@ -62,7 +62,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    // 對帳要涵蓋所有會被重算 current_count 的欄：Ready（動物離場）與 AlreadyDone（重跑時修復過期快取）
+    // 對帳涵蓋會有動物離場的欄
     let pen_ids = affected_pen_ids(&items);
     let before = PenAlignmentRepository::list_pens(&pool, Some(&pen_ids))
         .await
@@ -72,8 +72,6 @@ async fn main() -> anyhow::Result<()> {
         println!("== dry-run（未寫入）==");
         println!("{}", render_report(&items, None));
         // 預測：每個 Ready 動物離場 → 該欄在場數 -1。
-        // 只被 AlreadyDone 指到的欄沒有動物離場，預測值就是「重算後的實際在場數」，
-        // 對照「改前」即可看出過期的快取將被修正。
         let predicted: Vec<_> = before
             .iter()
             .map(|b| {
@@ -83,11 +81,10 @@ async fn main() -> anyhow::Result<()> {
                     .count();
                 let mut a = b.clone();
                 a.live_count = (b.live_count - leaving as i64).max(0);
-                a.current_count = i32::try_from(a.live_count).unwrap_or(i32::MAX);
                 a
             })
             .collect();
-        println!("== 受影響欄 current_count 對帳（預測）==");
+        println!("== 受影響欄頭數對帳（預測）==");
         println!("{}", render_reconciliation(&before, &predicted, true));
         return Ok(());
     }
@@ -107,7 +104,7 @@ async fn main() -> anyhow::Result<()> {
     let after = PenAlignmentRepository::list_pens(&pool, Some(&pen_ids))
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    println!("== 受影響欄 current_count 對帳（改前／改後）==");
+    println!("== 受影響欄頭數對帳（改前／改後）==");
     println!("{}", render_reconciliation(&before, &after, false));
 
     let failed = outcomes

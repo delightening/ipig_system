@@ -6,7 +6,7 @@
 //! 還要回滾動物狀態。
 //!
 //! 新行為：
-//!   - 簽核期間 `animals.status` 維持 `completed`，`pens.current_count` 全程不變。
+//!   - 簽核期間 `animals.status` 維持 `completed`，欄位顯示的頭數全程不變。
 //!   - 「轉讓申請中」改由 `animal_transfers` 未結案列表示
 //!     （`AnimalListItem::pending_transfer_status`）。
 //!   - 完成時才改狀態：internal → `in_experiment`（進計畫 B）；
@@ -163,11 +163,7 @@ async fn animal_status(app: &TestApp, animal_id: Uuid) -> String {
 }
 
 async fn pen_count(app: &TestApp, pen_id: Uuid) -> i32 {
-    sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen_id)
-        .fetch_one(&app.db_pool)
-        .await
-        .expect("query pen count")
+    common::displayed_pen_count(&app.db_pool, pen_id).await
 }
 
 /// 一次備妥：兩個使用者（發起者 / 核准者，SoD 需不同人）、來源計畫、欄位、動物。
@@ -295,7 +291,7 @@ async fn initiate_transfer_leaves_animal_status_and_pen_count_untouched() {
     assert_eq!(
         pen_count(&app, fx.pen_id).await,
         count_before,
-        "動物實體沒有離開欄位，current_count 不得變動"
+        "動物實體沒有離開欄位，頭數不得變動"
     );
     assert_eq!(record.status, AnimalTransferStatus::Pending);
 }
@@ -475,7 +471,6 @@ async fn external_transfer_completes_into_terminal_transferred() {
         count_before - 1,
         "動物實際離場，舊欄頭數應減 1"
     );
-    assert_eq!(common::displayed_pen_count(&app, fx.pen_id).await, 0);
 }
 
 /// 回歸（不變量盤點）：簽核期間動物若已進入終態，完成轉讓不得把它覆寫回活的狀態。

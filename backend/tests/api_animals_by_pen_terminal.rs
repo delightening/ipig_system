@@ -4,7 +4,7 @@
 //! 背景：正常安樂死/犧牲/猝死流程都會清空 pen_location，但歷史或匯入資料
 //! 可能在清除邏輯加入前就已終態，殘留 pen_location。欄位格線與計數須以
 //! 「在欄活躍」（status NOT IN euthanized/sudden_death/transferred）為準，
-//! 與 pen.current_count 重算定義一致。
+//! 與欄位清單的頭數定義一致。
 
 mod common;
 
@@ -287,7 +287,7 @@ async fn generic_update_of_terminal_animal_rejects_pen_id_assignment() {
     assert_eq!(db_pen_id, None, "拒絕後 pen_id 不得被寫入");
 }
 
-/// 動物死亡後，所在欄位的在欄頭數要立即重算；`pen_id` 本身保留供追溯。
+/// 動物死亡後，所在欄位的在欄頭數要立即正確；`pen_id` 本身保留供追溯。
 #[tokio::test]
 #[serial]
 async fn sudden_death_recounts_pen_and_keeps_pen_id() {
@@ -301,11 +301,7 @@ async fn sudden_death_recounts_pen_and_keeps_pen_id() {
         .execute(&app.db_pool)
         .await
         .expect("assign pen");
-    sqlx::query("UPDATE pens SET current_count = 2 WHERE id = $1")
-        .bind(pen_id)
-        .execute(&app.db_pool)
-        .await
-        .expect("set count");
+    assert_eq!(common::displayed_pen_count(&app.db_pool, pen_id).await, 2);
 
     let token = app.login_as_admin().await;
     let res = app
@@ -317,11 +313,7 @@ async fn sudden_death_recounts_pen_and_keeps_pen_id() {
         .await;
     assert!(res.status().is_success(), "猝死登記實得 {}", res.status());
 
-    let count: i32 = sqlx::query_scalar("SELECT current_count FROM pens WHERE id = $1")
-        .bind(pen_id)
-        .fetch_one(&app.db_pool)
-        .await
-        .expect("query pen");
+    let count = common::displayed_pen_count(&app.db_pool, pen_id).await;
     assert_eq!(count, 1, "死亡動物不應再計入在欄頭數");
     let kept: Option<Uuid> = sqlx::query_scalar("SELECT pen_id FROM animals WHERE id = $1")
         .bind(dying)

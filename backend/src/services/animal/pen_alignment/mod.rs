@@ -2,7 +2,7 @@
 //!
 //! - `plan`：純規劃（容量序列模擬、冪等判斷、待人工分流），可單元測試。
 //! - `run`：CSV 讀取、快照載入、逐隻經 `AnimalService::update` 寫入。
-//! - `report`：dry-run／apply 報告與 current_count 對帳的文字輸出。
+//! - `report`：dry-run／apply 報告與頭數對帳的文字輸出。
 //!
 //! 入口：`src/bin/align_pens_to_legacy.rs`（預設 dry-run，`--apply` 才寫入）。
 

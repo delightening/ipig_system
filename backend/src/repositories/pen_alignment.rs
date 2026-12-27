@@ -1,8 +1,6 @@
 //! 欄位對齊工具（`services::animal::pen_alignment`）專用的唯讀查詢。
 //!
-//! 「在場」定義與 `pens.current_count` 的維護程式一致：未刪除、
-//! status 不在 euthanized / sudden_death / transferred
-//! （見 `services/animal/core/update.rs` 重算 current_count 的 SQL）。
+//! 「在場」定義見 `animal_on_site!`，另排除已刪除的動物。
 //! 本檔只有 SELECT；寫入一律走 `AnimalService::update`。
 
 use chrono::NaiveDate;
@@ -24,14 +22,12 @@ pub struct AnimalSnap {
     pub version: i32,
 }
 
-/// 欄位快照。`live_count` 是即時數出來的在場隻數，`current_count` 是欄位表上的快取值，
-/// 兩者可能不一致（既有現況，不是本工具造成的）。
+/// 欄位快照。`live_count` 是即時數出來的在場隻數。
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct PenSnap {
     pub id: Uuid,
     pub code: String,
     pub capacity: i32,
-    pub current_count: i32,
     pub status: String,
     pub is_active: bool,
     pub live_count: i64,
@@ -62,7 +58,7 @@ impl PenAlignmentRepository {
     pub async fn list_pens(pool: &PgPool, only_ids: Option<&[Uuid]>) -> Result<Vec<PenSnap>> {
         let rows = sqlx::query_as::<_, PenSnap>(concat!(
             r#"
-            SELECT p.id, p.code, p.capacity, p.current_count, p.status, p.is_active,
+            SELECT p.id, p.code, p.capacity, p.status, p.is_active,
                    (SELECT COUNT(*) FROM animals a
                      WHERE a.pen_id = p.id
                        AND a.deleted_at IS NULL

@@ -436,7 +436,7 @@ impl AnimalService {
             WHERE p.pen_location IS NOT NULL
             AND p.deleted_at IS NULL
             -- 只列在欄活躍動物；終態（安樂死/猝死/已轉讓）雖可能殘留 pen_location
-            -- （歷史/匯入資料）但已不在欄，須排除，與 pen.current_count 重算定義一致。
+            -- （歷史/匯入資料）但已不在欄，須排除，與欄位清單的頭數定義一致。
             AND "#, crate::animal_on_site!("p.status"), r#"
             -- 欄位內依耳號由小到大。耳號在資料庫有「必為三位數字」的限制
             -- （check_ear_tag_three_digits），所以字串序＝數字序（099 < 100）。

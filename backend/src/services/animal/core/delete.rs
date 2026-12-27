@@ -69,17 +69,6 @@ impl AnimalService {
             return Err(AppError::NotFound("動物不存在或已刪除".into()));
         }
 
-        // Gemini PR #184 HIGH：CRIT-02 同步修補 — 更新 pen.current_count
-        // （deleted_at 的動物不應計入）
-        if let Some(pid) = before.pen_id {
-            sqlx::query(
-                concat!("UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND ", crate::animal_on_site!("status"), ") WHERE id = $1")
-            )
-            .bind(pid)
-            .execute(&mut *tx)
-            .await?;
-        }
-
         sqlx::query(
             r#"
             INSERT INTO change_reasons (entity_type, entity_id, change_type, reason, changed_by)

@@ -155,8 +155,8 @@ impl AnimalService {
 
     /// 在做容量驗證之前，先鎖住這次寫入會動到的欄位列（鎖到交易結束）。
     ///
-    /// `ids` 放「動物要進的欄位」，搬移時再加上「動物原本所在的欄位」（更新流程結束時會重算
-    /// 新舊兩欄的頭數，同樣會鎖這兩列）。順序由 `lock_pens_in_order` 統一依 id 排序，
+    /// `ids` 放「動物要進的欄位」，搬移時再加上「動物原本所在的欄位」（讓同時要
+    /// 搬進舊欄的請求等這次搬出提交後再數）。順序由 `lock_pens_in_order` 統一依 id 排序，
     /// 兩個方向相反的搬移不會互相死鎖。
     ///
     /// 這一步讓「檢查容量」與「寫入動物」之間不會被別的請求插進來：後到的請求在這裡等待，
@@ -192,7 +192,7 @@ impl AnimalService {
     /// 檢查項目：
     /// 1. 欄位存在且 is_active = true
     /// 2. 欄位狀態為 active 或 empty
-    /// 3. 容量限制：只對**沒填長寬**的欄位生效。capacity > 0 時，current_count < capacity
+    /// 3. 容量限制：只對**沒填長寬**的欄位生效。capacity > 0 時，在場隻數 < capacity
     ///    （capacity = 0 表示無限制）。有填長寬的欄位改由地板面積判定，只警示、不擋。
     pub(crate) async fn validate_pen_for_assignment(
         conn: &mut PgConnection,

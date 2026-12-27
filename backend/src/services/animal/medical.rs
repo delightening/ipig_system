@@ -435,7 +435,6 @@ impl AnimalMedicalService {
             .bind(animal_id)
             .execute(&mut *tx)
             .await?;
-            AnimalService::refresh_pen_count_after_death_tx(&mut tx, animal_id).await?;
         }
 
         let iacuc = animal.iacuc_no.as_deref().unwrap_or("未指派");
@@ -572,7 +571,6 @@ impl AnimalMedicalService {
             .bind(animal_id)
             .execute(&mut *tx)
             .await?;
-        AnimalService::refresh_pen_count_after_death_tx(&mut tx, animal_id).await?;
 
         let iacuc = animal.iacuc_no.as_deref().unwrap_or("未指派");
         let display = format!("[{}] {} - 猝死", iacuc, animal.ear_tag);

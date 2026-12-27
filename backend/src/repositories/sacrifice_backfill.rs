@@ -1,8 +1,6 @@
 //! 犧牲補登工具（`services::animal::sacrifice_backfill`）專用查詢。
 //!
-//! 唯一的寫入是 `recount_pen`：`upsert_sacrifice` 把動物改成 euthanized 時不會重算
-//! `pens.current_count`（既有行為，本工具不去改它），所以補登後由本工具重算受影響的那一欄。
-//! 算法與 `services/animal/core/update.rs` 重算 current_count 的 SQL 完全相同。
+//! 本檔只有 SELECT；寫入一律走既有的 service。
 
 use chrono::NaiveDate;
 use sqlx::PgPool;
@@ -48,17 +46,6 @@ impl SacrificeBackfillRepository {
         .fetch_all(pool)
         .await?;
         Ok(rows)
-    }
-
-    /// 重算單一欄位的 current_count（只動 `pens.current_count` 這個快取欄）。
-    pub async fn recount_pen(pool: &PgPool, pen_id: Uuid) -> Result<()> {
-        sqlx::query(
-            concat!("UPDATE pens SET current_count = (SELECT COUNT(*) FROM animals WHERE pen_id = $1 AND deleted_at IS NULL AND ", crate::animal_on_site!("status"), ") WHERE id = $1"),
-        )
-        .bind(pen_id)
-        .execute(pool)
-        .await?;
-        Ok(())
     }
 
     /// 操作者的真實角色代碼（授權檢查用，不偽造）。
