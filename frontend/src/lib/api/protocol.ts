@@ -52,6 +52,9 @@ export interface ImportReviewComment {
   reply?: string | null
   /** 對應計畫書項次（如 4.1.2，選填） */
   section_no?: string | null
+  /** 當初提出意見 / 回覆的實際時間（ISO；選填，未填記為補登當下） */
+  commented_at?: string | null
+  replied_at?: string | null
 }
 
 /** 一位委員的意見（一審 + 二審） */

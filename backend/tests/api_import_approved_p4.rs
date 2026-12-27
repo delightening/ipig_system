@@ -73,6 +73,8 @@ fn cmt(content: &str, reply: Option<&str>) -> ImportReviewComment {
         content: content.to_string(),
         reply: reply.map(String::from),
         section_no: None,
+        commented_at: None,
+        replied_at: None,
     }
 }
 
@@ -110,6 +112,8 @@ fn make_reviews_request(sys_reviewer: Uuid) -> ImportReviewsRequest {
             content: "請補充麻醉劑量".to_string(),
             reply: Some("已補充".to_string()),
             section_no: Some("4.1.2".to_string()),
+            commented_at: None,
+            replied_at: None,
         }],
         committee_reviewers: vec![
             ImportCommitteeReviewer {

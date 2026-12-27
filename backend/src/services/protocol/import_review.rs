@@ -5,6 +5,7 @@
 //! 僅允許於 import_pending=true 期間呼叫，且為「全量取代」語意（重送會清掉先前
 //! 補登的審查資料再重建），避免重複累積。
 
+use chrono::{DateTime, Utc};
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
@@ -100,6 +101,7 @@ impl ProtocolService {
             if c.content.trim().is_empty() {
                 return Err(AppError::Validation("審查意見內容不可為空".into()));
             }
+            validate_comment_times(c, Utc::now())?;
         }
         // 執秘意見的審查者身分在每條意見上（委員 / 獸醫的身分在外層 reviewer/vet）；
         // 缺 id|name 會違反 review_comments CHECK，須在此擋為 400 而非 DB 500。
@@ -136,7 +138,7 @@ impl ProtocolService {
         sqlx::query(
             r#"INSERT INTO review_comments
                  (id, protocol_id, reviewer_id, reviewer_name, content, section_no, review_stage, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())"#,
+               VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, NOW()), NOW())"#,
         )
         .bind(id)
         .bind(protocol_id)
@@ -145,6 +147,7 @@ impl ProtocolService {
         .bind(c.content.trim())
         .bind(section_no_or_none(&c.section_no))
         .bind(review_stage)
+        .bind(c.commented_at)
         .execute(&mut **tx)
         .await?;
 
@@ -152,7 +155,7 @@ impl ProtocolService {
             sqlx::query(
                 r#"INSERT INTO review_comments
                      (id, protocol_id, reviewer_id, reviewer_name, content, parent_comment_id, review_stage, created_at, updated_at)
-                   VALUES ($1, $2, NULL, $3, $4, $5, $6, NOW(), NOW())"#,
+                   VALUES ($1, $2, NULL, $3, $4, $5, $6, COALESCE($7, NOW()), NOW())"#,
             )
             .bind(Uuid::new_v4())
             .bind(protocol_id)
@@ -160,6 +163,7 @@ impl ProtocolService {
             .bind(reply)
             .bind(id)
             .bind(review_stage)
+            .bind(c.replied_at)
             .execute(&mut **tx)
             .await?;
         }
@@ -213,6 +217,23 @@ impl ProtocolService {
     }
 }
 
+/// 意見與回覆的時間不可在未來，回覆也不可早於意見。
+fn validate_comment_times(c: &ImportReviewComment, now: DateTime<Utc>) -> Result<()> {
+    if [c.commented_at, c.replied_at]
+        .into_iter()
+        .flatten()
+        .any(|t| t > now)
+    {
+        return Err(AppError::Validation("審查意見或回覆時間不可在未來".into()));
+    }
+    if let (Some(commented), Some(replied)) = (c.commented_at, c.replied_at) {
+        if replied < commented {
+            return Err(AppError::Validation("回覆時間不可早於意見時間".into()));
+        }
+    }
+    Ok(())
+}
+
 /// reviewer_name trim 後是否為空。
 fn reviewer_name_empty(name: &Option<String>) -> bool {
     name.as_deref().map(str::trim).unwrap_or("").is_empty()
@@ -246,5 +267,7 @@ fn merge_reviewer(
         content: c.content.clone(),
         reply: c.reply.clone(),
         section_no: c.section_no.clone(),
+        commented_at: c.commented_at,
+        replied_at: c.replied_at,
     }
 }

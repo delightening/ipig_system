@@ -106,6 +106,8 @@ fn comment(
         content: content.to_string(),
         reply: reply.map(String::from),
         section_no: None,
+        commented_at: None,
+        replied_at: None,
     }
 }
 
@@ -250,6 +252,8 @@ async fn import_review_section_no_persists_and_exports() {
         content: "請補充麻醉劑量".to_string(),
         reply: None,
         section_no: Some("4.1.2".to_string()),
+        commented_at: None,
+        replied_at: None,
     };
     let committee = ImportReviewComment {
         reviewer_id: None,
@@ -257,6 +261,8 @@ async fn import_review_section_no_persists_and_exports() {
         content: "樣本數需說明".to_string(),
         reply: None,
         section_no: Some("5.3".to_string()),
+        commented_at: None,
+        replied_at: None,
     };
     let req = ImportReviewsRequest {
         secretary_comments: vec![secretary],
@@ -434,4 +440,69 @@ async fn record_import_reviews_guards() {
         matches!(err3, AppError::Validation(_)),
         "應 Validation，實得：{err3:?}"
     );
+}
+
+// ── 補登意見可帶當初的實際時間；未填者記為補登當下，次序不合理則拒收 ──
+#[tokio::test]
+#[serial]
+async fn import_review_keeps_original_comment_times() {
+    let app = TestApp::spawn().await;
+    let pi = seed_user_with_role(&app, "PI", "pi").await;
+    let sd = seed_user_with_role(&app, "EXPERIMENT_STAFF", "sd").await;
+    let protocol_id = import_pending_protocol(&app, pi, sd).await;
+
+    let commented_at = "2026-07-28T02:15:00Z".parse().expect("commented_at");
+    let replied_at = "2026-07-28T07:40:00Z".parse().expect("replied_at");
+    let dated = ImportReviewComment {
+        commented_at: Some(commented_at),
+        replied_at: Some(replied_at),
+        ..comment(None, None, "請說明術後照護", Some("已補充"))
+    };
+    let request = |first_round| ImportReviewsRequest {
+        secretary_comments: vec![],
+        committee_reviewers: vec![ImportCommitteeReviewer {
+            reviewer_id: None,
+            reviewer_name: Some("院外委員".to_string()),
+            first_round,
+            second_round: vec![],
+        }],
+        vet_review: None,
+    };
+
+    let undated = comment(None, None, "無時間紀錄", None);
+    ProtocolService::record_import_reviews(
+        &app.db_pool,
+        &SYSTEM_TEST,
+        protocol_id,
+        &request(vec![dated.clone(), undated]),
+    )
+    .await
+    .expect("record reviews");
+
+    let stored: Vec<(String, chrono::DateTime<chrono::Utc>)> = sqlx::query_as(
+        "SELECT content, created_at FROM review_comments WHERE protocol_id = $1 ORDER BY created_at",
+    )
+    .bind(protocol_id)
+    .fetch_all(&app.db_pool)
+    .await
+    .expect("fetch comments");
+    assert_eq!(stored[0], ("請說明術後照護".to_string(), commented_at));
+    assert_eq!(stored[1], ("已補充".to_string(), replied_at));
+    assert_eq!(stored[2].0, "無時間紀錄");
+    assert!(chrono::Utc::now() - stored[2].1 < chrono::Duration::minutes(5));
+
+    let reversed = ImportReviewComment {
+        commented_at: Some(replied_at),
+        replied_at: Some(commented_at),
+        ..dated
+    };
+    let err = ProtocolService::record_import_reviews(
+        &app.db_pool,
+        &SYSTEM_TEST,
+        protocol_id,
+        &request(vec![reversed]),
+    )
+    .await
+    .expect_err("回覆早於意見應拒收");
+    assert!(matches!(err, erp_backend::AppError::Validation(_)));
 }

@@ -15,13 +15,16 @@ export interface ReconstructedReviews {
   vetReview: ImportVetReview
 }
 
-/** 取某條意見的申請人回覆（第一條子意見內容） */
-function replyOf(all: ReviewCommentResponse[], parentId: string): string {
-  return all.find((r) => r.parent_comment_id === parentId)?.content ?? ''
-}
-
 function toComment(all: ReviewCommentResponse[], c: ReviewCommentResponse): ImportReviewComment {
-  return { content: c.content, reply: replyOf(all, c.id), section_no: c.section_no ?? '' }
+  // 申請人回覆＝第一條子意見；時間須帶回，否則全量取代會把實際時間改成重存當下
+  const reply = all.find((r) => r.parent_comment_id === c.id)
+  return {
+    content: c.content,
+    reply: reply?.content ?? '',
+    section_no: c.section_no ?? '',
+    commented_at: c.created_at,
+    replied_at: reply?.created_at ?? null,
+  }
 }
 
 /** 系統內審查者（有 id）→ 用 id；院外 → 用顯示名稱。 */
@@ -86,6 +89,7 @@ export function reconstructReviews(
       comment: i.comment ?? '',
       pi_reply: i.pi_reply ?? '',
     })),
+    signed_at: vet?.review_form?.signed_at ?? null,
   }
 
   return { secretary, secretaryComments, committeeReviewers, vetReview }

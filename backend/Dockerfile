@@ -53,7 +53,7 @@ ARG BUILD_TIME=""
 ENV GIT_SHA=${GIT_SHA}
 ENV BUILD_TIME=${BUILD_TIME}
 
-RUN cargo build --release --bin erp-backend --bin healthcheck --bin create_admin --bin create_guest --bin provision_legacy_pi_accounts --bin align_pens_to_legacy --bin backfill_sacrifice_from_legacy --bin import_application_notices --bin verify_audit_chain --bin bind_known_breaks --bin backfill_totp_encryption
+RUN cargo build --release --bin erp-backend --bin healthcheck --bin create_admin --bin create_guest --bin provision_legacy_pi_accounts --bin align_pens_to_legacy --bin backfill_sacrifice_from_legacy --bin import_application_notices --bin import_legacy_protocols --bin backfill_import_reviews --bin verify_audit_chain --bin bind_known_breaks --bin backfill_totp_encryption
 
 # Stage 4: Runtime — minimal Debian for user setup
 FROM debian:bookworm-slim AS runtime
@@ -82,6 +82,9 @@ COPY --from=builder /app/target/release/backfill_sacrifice_from_legacy /app/back
 # 不依賴容器內任何檔案，故 doc comment 的 `docker compose exec api /app/import_application_notices`
 # 才成立。與上方兩支相反：預設即寫入，--dry-run 才是預覽。
 COPY --from=builder /app/target/release/import_application_notices /app/import_application_notices
+# 歷史計畫與審查往來匯入工具：payload 以 --file 指定（不進映像），預設即寫入，--dry-run 才是預覽。
+COPY --from=builder /app/target/release/import_legacy_protocols /app/import_legacy_protocols
+COPY --from=builder /app/target/release/backfill_import_reviews /app/backfill_import_reviews
 # 稽核鏈／2FA 維運工具：需要 DATABASE_URL 與對應金鑰（AUDIT_HMAC_KEY／ENCRYPTION_KEY）才有用，
 # 映像本身不含任何金鑰。verify_audit_chain 唯讀；bind_known_breaks 與 backfill_totp_encryption
 # 預設 dry-run，加 --apply 才寫入。放進映像是因為 prod 沒有 cargo，否則每次都得臨時 build 映像。

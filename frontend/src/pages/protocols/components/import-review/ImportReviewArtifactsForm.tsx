@@ -32,7 +32,10 @@ const EMPTY_VET: ImportVetReview = { vet_name: '', decision: '', items: [] }
 function pruneComments(rows: ImportReviewComment[]): ImportReviewComment[] {
   return rows
     .filter((c) => c.content.trim().length > 0)
-    .map((c) => ({ ...c, content: c.content.trim(), reply: c.reply?.trim() || null }))
+    .map((c) => {
+      const reply = c.reply?.trim() || null
+      return { ...c, content: c.content.trim(), reply, replied_at: reply ? c.replied_at : null }
+    })
 }
 
 interface FormState {
@@ -67,7 +70,7 @@ function buildReviewsPayload(s: FormState, t: TFunction): { error: string } | { 
   const vetItems = s.vetReview.items.filter((i) => i.item_name.trim().length > 0)
   const hasVet = hasReviewer(s.vetReview.vet_id, s.vetReview.vet_name) || vetItems.length > 0
   const vet_review = hasVet
-    ? { ...s.vetReview, vet_name: s.vetReview.vet_name?.trim() || null, items: vetItems, signed_at: null }
+    ? { ...s.vetReview, vet_name: s.vetReview.vet_name?.trim() || null, items: vetItems }
     : null
   if (vet_review && !hasReviewer(vet_review.vet_id, vet_review.vet_name)) {
     return { error: t('protocolPages.importReview.artifacts.vetReviewerRequired') }

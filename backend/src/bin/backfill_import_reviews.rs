@@ -1,7 +1,7 @@
-//! 一次性：補登已匯入計畫的「執秘意見 + 獸醫師評比」審查文件（委員意見先 park）。
+//! 一次性：補登已匯入計畫的執秘意見、委員意見與獸醫師評比。
 //! 讀 {iacuc_no: ImportReviewsRequest} JSON → 逐筆呼叫 ProtocolService::record_import_reviews。
-//! ⚠️ record_import_reviews 為「全量取代」：本次只帶執秘+獸醫、committee 空；日後補委員時
-//! 須連執秘+獸醫一起帶（否則會被清掉）。僅作用於 import_pending=true 計畫。
+//! ⚠️ record_import_reviews 為「全量取代」：執秘、委員、獸醫須一次帶齊，漏帶的會被清掉。
+//! 僅作用於 import_pending=true 計畫。
 //!
 //! ## Usage
 //! ```bash
@@ -83,16 +83,23 @@ async fn main() -> Result<()> {
             continue;
         }
         let sec = req.secretary_comments.len();
+        let committee: usize = req
+            .committee_reviewers
+            .iter()
+            .map(|r| r.first_round.len() + r.second_round.len())
+            .sum();
         let vet = req.vet_review.as_ref().map(|v| v.items.len()).unwrap_or(0);
         if dry_run {
             ok += 1;
-            println!("[dry-run] {iacuc} ({id}) → 執秘 {sec} 筆 / 獸醫 {vet} 項 / 委員 0（park）");
+            println!(
+                "[dry-run] {iacuc} ({id}) → 執秘 {sec} 筆 / 委員 {committee} 筆 / 獸醫 {vet} 項"
+            );
             continue;
         }
         match ProtocolService::record_import_reviews(&pool, &actor, id, req).await {
             Ok(()) => {
                 ok += 1;
-                println!("OK {iacuc} ({id}) → 執秘 {sec} / 獸醫 {vet}");
+                println!("OK {iacuc} ({id}) → 執秘 {sec} / 委員 {committee} / 獸醫 {vet}");
             }
             Err(e) => {
                 err += 1;
