@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { LayoutItem, Layout } from 'react-grid-layout/legacy'
+import { LayoutItem, Layout } from 'react-grid-layout'
 import api from '@/lib/api'
 import { useAuthIsAdmin, useAuthStore } from '@/stores/auth'
 import { PageHeader } from '@/components/ui/page-header'
@@ -181,7 +181,7 @@ export function DashboardPage() {
 
   // 編輯模式下點 widget 右上角 ✕：將該 widget 設為隱藏（visible=false，可從「自訂儀表板」還原）。
   // 不從佈局陣列移除座標（保留還原時的原始位置）；隱藏後 visibleWidgets 少一個，grid
-  // compactType="vertical" 會自動把其餘卡片向上壓實補滿空位，並經 onLayoutChange 回寫新座標。
+  // verticalCompactor 會自動把其餘卡片向上壓實補滿空位，並經 onLayoutChange 回寫新座標。
   const handleHideWidget = useCallback((widgetId: string) => {
     setPendingLayout((prev) => {
       const base = prev ?? currentLayout

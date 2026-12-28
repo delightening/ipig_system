@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { LayoutItem } from 'react-grid-layout/legacy'
+import { LayoutItem } from 'react-grid-layout'
 import {
   buildResponsiveLayouts,
   breakpointFromWidth,
