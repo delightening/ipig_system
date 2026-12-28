@@ -250,16 +250,15 @@ impl DocumentService {
         Ok(rows.into_iter().collect())
     }
 
-    /// 明細共用檢查：儲位必填、儲位屬於本單據倉庫、數量與單價、單位。建立與修改都走這裡，
+    /// 明細共用檢查：批號與效期、儲位必填、儲位屬於本單據倉庫、數量與單價、單位。建立與修改都走這裡，
     /// 新規則加在這裡就會兩邊同時生效。
-    ///
-    /// 批號與效期另見 [`Self::assert_lines_batch_expiry`]：建立盤點單時刻意不檢查。
     async fn check_lines_tx(
         tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
         doc_type: DocType,
         warehouse_id: Option<Uuid>,
         lines: &[DocumentLineInput],
     ) -> Result<()> {
+        Self::assert_lines_batch_expiry(tx, doc_type, lines).await?;
         Self::assert_lines_have_shelf(doc_type, lines)?;
         let loc_ids: Vec<Uuid> = lines.iter().filter_map(|l| l.storage_location_id).collect();
         Self::assert_lines_shelf_in_warehouse(tx, doc_type, warehouse_id, &loc_ids).await?;
@@ -512,9 +511,6 @@ impl DocumentService {
                 ));
             }
 
-            // 盤點單不走這裡：底稿依現存量產生，建立時不檢查批號與效期（修改時會）。
-            Self::assert_lines_batch_expiry(&mut tx, req.doc_type, &req.lines).await?;
-
             req.lines.clone()
         };
 
@@ -632,7 +628,6 @@ impl DocumentService {
         let eff_wh = req.warehouse_id.or(existing.warehouse_id);
         match req.lines {
             Some(ref lines) => {
-                Self::assert_lines_batch_expiry(&mut tx, existing.doc_type, lines).await?;
                 Self::check_lines_tx(&mut tx, existing.doc_type, eff_wh, lines).await?;
             }
             // 只改倉庫、不帶明細時，也要用既有明細的儲位檢查。否則倉庫換了、明細仍掛在

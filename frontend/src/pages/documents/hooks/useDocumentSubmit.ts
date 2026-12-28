@@ -126,9 +126,10 @@ export function useDocumentSubmit({
         // 2026-05-20 (H2): TR 加入 — TR 移動庫存，若品項 track_batch 必須指定批號
         // 否則破壞批號可追溯性（GLP §11 要求）
         // R84-13（2026-08-13）：SR 已從 DocType 移除（業務上不存在銷貨退貨），從此清單移除，
-        // 與後端 requires_batch_expiry() 對齊（現涵蓋 GRN/SO/ADJ/STK/PR/TR）。
-        const requiresBatchExpiry = ['GRN', 'SO', 'ADJ', 'STK', 'TR', 'PR'].includes(mergedData.doc_type)
-        if (requiresBatchExpiry) {
+        // 與後端 requires_batch_expiry() 對齊（現涵蓋 GRN/SO/ADJ/PR/TR）。
+        // STK 盤點只帶值、不強制（2026-12-28 裁定）：缺批號或效期的既有庫存也要能登記實盤數。
+        const requiresBatchExpiry = ['GRN', 'SO', 'ADJ', 'TR', 'PR'].includes(mergedData.doc_type)
+        if (requiresBatchExpiry || mergedData.doc_type === 'STK') {
           const product = products?.find((p) => p.id === line.product_id)
           const refs = inputRefs.current[line.id]
 
@@ -140,10 +141,10 @@ export function useDocumentSubmit({
           const hasExpiry = !!(line.expiry_date?.trim() || domExpiry)
           const hasBatch = !!(line.batch_no?.trim() || domBatch)
 
-          if (product?.track_batch && !hasBatch) {
+          if (requiresBatchExpiry && product?.track_batch && !hasBatch) {
             throw new Error(lineMessage(idx + 1, t('erpDocs.documents.validation.batchRequired')))
           }
-          if (product?.track_expiry && !hasExpiry) {
+          if (requiresBatchExpiry && product?.track_expiry && !hasExpiry) {
             throw new Error(lineMessage(idx + 1, t('erpDocs.documents.validation.expiryRequired')))
           }
 

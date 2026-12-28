@@ -1,9 +1,8 @@
 //! 單據明細檢查的行為基準：建立與修改草稿時，每條規則的錯誤訊息，以及存進去的明細內容。
 //!
 //! 建立（`create`）與修改（`update`）原本各有一份明細檢查。整理成同一份之前先把結果記下來；
-//! 整理的 PR 不得修改這裡的預期值。兩條路徑刻意保留的差異也記在這裡：
-//! - 建立盤點單不檢查批號與效期，修改盤點單會檢查。
-//! - 建立時一定要有明細，修改時可以送空清單把明細清掉。
+//! 整理的 PR 不得修改這裡的預期值。兩條路徑保留的差異也記在這裡：
+//! 建立時一定要有明細，修改時可以送空清單把明細清掉。
 //!
 //! 整合測試只能在獨立丟棄 DB 跑（`TEST_DATABASE_URL`），見 `common/test_db.rs`。
 
@@ -370,7 +369,7 @@ async fn every_line_rule_gives_the_same_error_on_create_and_update() {
 async fn exceptions_that_are_allowed_stay_allowed() {
     let f = setup().await;
 
-    // 銷貨可以跨倉；入庫可以先不選儲位；盤點可以是 0；調整可以是負數；採購單不檢查批號。
+    // 銷貨可以跨倉；入庫可以先不選儲位；盤點可以是 0、也可以缺批號與效期；調整可以是負數；採購單不檢查批號。
     let allowed = vec![
         (
             DocType::SO,
@@ -390,6 +389,13 @@ async fn exceptions_that_are_allowed_stay_allowed() {
             DocType::STK,
             DocumentLineInput {
                 qty: Decimal::ZERO,
+                ..f.good_line(DocType::STK)
+            },
+        ),
+        (
+            DocType::STK,
+            DocumentLineInput {
+                product_id: f.tracked,
                 ..f.good_line(DocType::STK)
             },
         ),
@@ -419,20 +425,8 @@ async fn exceptions_that_are_allowed_stay_allowed() {
 
 #[tokio::test]
 #[serial]
-async fn known_differences_between_create_and_update() {
+async fn only_update_accepts_an_empty_line_list() {
     let f = setup().await;
-
-    // 盤點單的批號：建立不檢查，修改會檢查。
-    let untracked_batch = DocumentLineInput {
-        product_id: f.tracked,
-        ..f.good_line(DocType::STK)
-    };
-    let (created, updated) = f.outcomes(DocType::STK, untracked_batch).await;
-    assert_eq!(created, None);
-    assert_eq!(
-        updated.as_deref(),
-        Some("Validation: Line 2: Batch No is required for STK when product tracks batch")
-    );
 
     // 空明細：建立會擋，修改會清空。
     let empty = f.create(&f.request(DocType::PO, vec![])).await.err();
