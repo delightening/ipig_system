@@ -219,6 +219,117 @@ impl DocumentService {
         result
     }
 
+    async fn lock_document(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Document> {
+        sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut **tx)
+            .await?
+            .ok_or_else(|| AppError::NotFound("Document not found".to_string()))
+    }
+
+    async fn load_lines(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Vec<DocumentLine>> {
+        let lines = sqlx::query_as::<_, DocumentLine>(
+            "SELECT * FROM document_lines WHERE document_id = $1 ORDER BY line_no",
+        )
+        .bind(id)
+        .fetch_all(&mut **tx)
+        .await?;
+        Ok(lines)
+    }
+
+    /// 單據生效：寫庫存流水並過帳。一般核准與管理員最終核准共用，規則只改這裡。
+    ///
+    /// 過帳必須在庫存之後：領用的成本取自剛寫入的流水。回傳的儲位帳失真事件要等 commit
+    /// 之後才通知；失敗時呼叫端用 `rollback_then_notify_block` 收尾，不要直接 `?`。
+    async fn apply_effects_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        document: &Document,
+        lines: &[DocumentLine],
+        approved_by: Uuid,
+    ) -> Result<Vec<StorageDriftEvent>> {
+        let drift = if document.doc_type.affects_stock() {
+            StockService::process_document(tx, document, lines).await?
+        } else {
+            Vec::new()
+        };
+        Self::post_accounting(tx, document, lines, approved_by).await?;
+        Ok(drift)
+    }
+
+    /// 單據狀態改變後的稽核：讀回目前的單據，與 `before` 一起記成前後快照。明細不變。
+    async fn log_status_change_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &ActorContext,
+        event_type: &'static str,
+        label_suffix: &str,
+        before: &Document,
+        lines: &[DocumentLine],
+    ) -> Result<()> {
+        let after = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
+            .bind(before.id)
+            .fetch_one(&mut **tx)
+            .await?;
+        let display = format!(
+            "{}: {}{label_suffix}",
+            before.doc_type.prefix(),
+            after.doc_no
+        );
+        let before_snap = DocumentAuditSnapshot {
+            document: before,
+            lines,
+        };
+        let after_snap = DocumentAuditSnapshot {
+            document: &after,
+            lines,
+        };
+        AuditService::log_activity_tx(
+            tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "ERP",
+                event_type,
+                entity: Some(AuditEntity::new("document", before.id, &display)),
+                data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
+                request_context: None,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// GRN 核准時若有明細沒選儲位，額外留一筆稽核：這是「有意識地留下未分配、待事後上架」，
+    /// 不是資料遺失。
+    async fn log_unshelved_lines_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &ActorContext,
+        document: &Document,
+        lines: &[DocumentLine],
+    ) -> Result<()> {
+        let unshelved = || lines.iter().filter(|l| l.storage_location_id.is_none());
+        if unshelved().next().is_none() {
+            return Ok(());
+        }
+        let audit = GrnUnshelvedAudit {
+            doc_no: document.doc_no.clone(),
+            unshelved_line_nos: unshelved().map(|l| l.line_no).collect(),
+            unshelved_qty_total: unshelved().map(|l| l.qty).sum(),
+        };
+        let display = format!("{}: {}", document.doc_type.prefix(), document.doc_no);
+        AuditService::log_activity_tx(
+            tx,
+            actor,
+            ActivityLogEntry {
+                event_category: "ERP",
+                event_type: "DOC_GRN_APPROVED_UNSHELVED",
+                entity: Some(AuditEntity::new("document", document.id, &display)),
+                data_diff: Some(DataDiff::create_only(&audit)),
+                request_context: None,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
     /// 過期品預設不得領用；確有需要時，須在該項明細備註寫明原因（2026-12-26 使用者決定）。
     ///
     /// 明細沒填效期時改看該儲位的現貨：同品項（同批號）全部過期才算過期，
@@ -276,13 +387,7 @@ impl DocumentService {
 
         let mut tx = pool.begin().await?;
 
-        // FOR UPDATE 鎖 document + before snapshot
-        let document =
-            sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Document not found".to_string()))?;
+        let document = Self::lock_document(&mut tx, id).await?;
 
         if document.status != DocStatus::Draft {
             return Err(AppError::BusinessRule(
@@ -290,13 +395,7 @@ impl DocumentService {
             ));
         }
 
-        let before_lines = sqlx::query_as::<_, DocumentLine>(
-            "SELECT * FROM document_lines WHERE document_id = $1 ORDER BY line_no",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let before_doc = document.clone();
+        let lines = Self::load_lines(&mut tx, id).await?;
 
         if document.doc_type == DocType::SO {
             Self::assert_expired_lines_have_reason(&mut tx, id).await?;
@@ -410,32 +509,7 @@ impl DocumentService {
             .await?;
         }
 
-        // Audit: 讀取 after 狀態 + 寫入 audit
-        let after_doc = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let display = format!("{}: {}", doc_type.prefix(), after_doc.doc_no);
-        let before_snap = DocumentAuditSnapshot {
-            document: &before_doc,
-            lines: &before_lines,
-        };
-        let after_snap = DocumentAuditSnapshot {
-            document: &after_doc,
-            lines: &before_lines, // submit 不改 lines
-        };
-        AuditService::log_activity_tx(
-            &mut tx,
-            actor,
-            ActivityLogEntry {
-                event_category: "ERP",
-                event_type: "DOC_SUBMIT",
-                entity: Some(AuditEntity::new("document", id, &display)),
-                data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
-                request_context: None,
-            },
-        )
-        .await?;
+        Self::log_status_change_tx(&mut tx, actor, "DOC_SUBMIT", "", &document, &lines).await?;
 
         tx.commit().await?;
 
@@ -457,13 +531,7 @@ impl DocumentService {
 
         let mut tx = pool.begin().await?;
 
-        // FOR UPDATE 鎖 document，避免 race
-        let document =
-            sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Document not found".to_string()))?;
+        let document = Self::lock_document(&mut tx, id).await?;
 
         if document.status != DocStatus::Submitted {
             return Err(AppError::BusinessRule(
@@ -489,14 +557,7 @@ impl DocumentService {
         // R97-1 SoD：ADJ / GRN 的建立者不得自行核准（其餘類型放行，理由見常數註解）。
         assert_document_sod(&document, approved_by)?;
 
-        let lines = sqlx::query_as::<_, DocumentLine>(
-            "SELECT * FROM document_lines WHERE document_id = $1 ORDER BY line_no",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        let before_doc = document.clone();
+        let lines = Self::load_lines(&mut tx, id).await?;
 
         // 大金額 ADJ：WAREHOUSE_MANAGER 核准後不直接生效，改為等待 ADMIN 核准
         let needs_admin = document.requires_manager_approval == Some(true)
@@ -518,34 +579,13 @@ impl DocumentService {
             .execute(&mut *tx)
             .await?;
 
-            // Audit: WM 核准事件
-            let after_doc = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
-                .bind(id)
-                .fetch_one(&mut *tx)
-                .await?;
-            let display = format!(
-                "{}: {} (WM 核准)",
-                document.doc_type.prefix(),
-                after_doc.doc_no
-            );
-            let before_snap = DocumentAuditSnapshot {
-                document: &before_doc,
-                lines: &lines,
-            };
-            let after_snap = DocumentAuditSnapshot {
-                document: &after_doc,
-                lines: &lines,
-            };
-            AuditService::log_activity_tx(
+            Self::log_status_change_tx(
                 &mut tx,
                 actor,
-                ActivityLogEntry {
-                    event_category: "ERP",
-                    event_type: "DOC_WM_APPROVE",
-                    entity: Some(AuditEntity::new("document", id, &display)),
-                    data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
-                    request_context: None,
-                },
+                "DOC_WM_APPROVE",
+                " (WM 核准)",
+                &document,
+                &lines,
             )
             .await?;
 
@@ -562,25 +602,16 @@ impl DocumentService {
         //
         // 不用 `?`：領用被儲位庫存擋下時要先回滾、再通知倉管與操作者，
         // 而 `?` 會立刻 return，讓 tx 在背景 drop、通知也就沒機會發出去。
-        let mut stock_drift: Vec<StorageDriftEvent> = Vec::new();
-        if document.doc_type.affects_stock() {
-            match StockService::process_document(&mut tx, &document, &lines).await {
-                Ok(events) => stock_drift = events,
-                Err(e) => {
-                    return Err(rollback_then_notify_block(
-                        pool,
-                        tx,
-                        e,
-                        &document.doc_no,
-                        approved_by,
-                    )
-                    .await)
-                }
+        let stock_drift = match Self::apply_effects_tx(&mut tx, &document, &lines, approved_by)
+            .await
+        {
+            Ok(events) => events,
+            Err(e) => {
+                return Err(
+                    rollback_then_notify_block(pool, tx, e, &document.doc_no, approved_by).await,
+                )
             }
-        }
-
-        // 會計過帳（GRN/PR/SO 產生傳票分錄）；失敗則整張核准回滾。
-        Self::post_accounting(&mut tx, &document, &lines, approved_by).await?;
+        };
 
         // 更新單據狀態
         sqlx::query(
@@ -628,60 +659,10 @@ impl DocumentService {
 
         // Audit: 主 approve 事件（含 before/after snapshot；跨 service 的 stock/accounting
         // 變更在同 tx 內，DataDiff 主要反映 document 狀態轉換）
-        let after_doc = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let display = format!("{}: {}", document.doc_type.prefix(), after_doc.doc_no);
-        let before_snap = DocumentAuditSnapshot {
-            document: &before_doc,
-            lines: &lines,
-        };
-        let after_snap = DocumentAuditSnapshot {
-            document: &after_doc,
-            lines: &lines,
-        };
-        AuditService::log_activity_tx(
-            &mut tx,
-            actor,
-            ActivityLogEntry {
-                event_category: "ERP",
-                event_type: "DOC_APPROVE",
-                entity: Some(AuditEntity::new("document", id, &display)),
-                data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
-                request_context: None,
-            },
-        )
-        .await?;
+        Self::log_status_change_tx(&mut tx, actor, "DOC_APPROVE", "", &document, &lines).await?;
 
-        // GRN 軟擋：核准時若有明細未落貨架，額外寫一筆稽核事件（同 tx，進 HMAC chain）。
-        // 記錄這是「有意識地留下未分配、待事後分配上架」，而非資料遺失。
         if document.doc_type == DocType::GRN {
-            let mut unshelved_line_nos: Vec<i32> = Vec::new();
-            let mut unshelved_qty_total = Decimal::ZERO;
-            for line in lines.iter().filter(|l| l.storage_location_id.is_none()) {
-                unshelved_line_nos.push(line.line_no);
-                unshelved_qty_total += line.qty;
-            }
-            if !unshelved_line_nos.is_empty() {
-                let unshelved_audit = GrnUnshelvedAudit {
-                    doc_no: after_doc.doc_no.clone(),
-                    unshelved_line_nos,
-                    unshelved_qty_total,
-                };
-                AuditService::log_activity_tx(
-                    &mut tx,
-                    actor,
-                    ActivityLogEntry {
-                        event_category: "ERP",
-                        event_type: "DOC_GRN_APPROVED_UNSHELVED",
-                        entity: Some(AuditEntity::new("document", id, &display)),
-                        data_diff: Some(DataDiff::create_only(&unshelved_audit)),
-                        request_context: None,
-                    },
-                )
-                .await?;
-            }
+            Self::log_unshelved_lines_tx(&mut tx, actor, &document, &lines).await?;
         }
 
         tx.commit().await?;
@@ -715,12 +696,7 @@ impl DocumentService {
 
         let mut tx = pool.begin().await?;
 
-        let document =
-            sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Document not found".to_string()))?;
+        let document = Self::lock_document(&mut tx, id).await?;
 
         if document.status != DocStatus::Submitted {
             return Err(AppError::BusinessRule("單據必須為已提交狀態".to_string()));
@@ -761,29 +737,17 @@ impl DocumentService {
             )?;
         }
 
-        let lines = sqlx::query_as::<_, DocumentLine>(
-            "SELECT * FROM document_lines WHERE document_id = $1 ORDER BY line_no",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let before_doc = document.clone();
+        let lines = Self::load_lines(&mut tx, id).await?;
 
         // 寫入庫存流水（不用 `?` 的理由同 `approve`：擋下時要先回滾才發得出通知）
-        let mut stock_drift: Vec<StorageDriftEvent> = Vec::new();
-        if document.doc_type.affects_stock() {
-            match StockService::process_document(&mut tx, &document, &lines).await {
-                Ok(events) => stock_drift = events,
-                Err(e) => {
-                    return Err(
-                        rollback_then_notify_block(pool, tx, e, &document.doc_no, admin_id).await,
-                    )
-                }
+        let stock_drift = match Self::apply_effects_tx(&mut tx, &document, &lines, admin_id).await {
+            Ok(events) => events,
+            Err(e) => {
+                return Err(
+                    rollback_then_notify_block(pool, tx, e, &document.doc_no, admin_id).await,
+                )
             }
-        }
-
-        // 會計過帳；失敗則整張核准回滾。
-        Self::post_accounting(&mut tx, &document, &lines, admin_id).await?;
+        };
 
         // 更新單據為最終核准
         sqlx::query(
@@ -803,34 +767,13 @@ impl DocumentService {
         .execute(&mut *tx)
         .await?;
 
-        // Audit
-        let after_doc = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let display = format!(
-            "{}: {} (ADMIN 核准)",
-            document.doc_type.prefix(),
-            after_doc.doc_no
-        );
-        let before_snap = DocumentAuditSnapshot {
-            document: &before_doc,
-            lines: &lines,
-        };
-        let after_snap = DocumentAuditSnapshot {
-            document: &after_doc,
-            lines: &lines,
-        };
-        AuditService::log_activity_tx(
+        Self::log_status_change_tx(
             &mut tx,
             actor,
-            ActivityLogEntry {
-                event_category: "ERP",
-                event_type: "DOC_ADMIN_APPROVE",
-                entity: Some(AuditEntity::new("document", id, &display)),
-                data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
-                request_context: None,
-            },
+            "DOC_ADMIN_APPROVE",
+            " (ADMIN 核准)",
+            &document,
+            &lines,
         )
         .await?;
 
@@ -861,12 +804,7 @@ impl DocumentService {
 
         let mut tx = pool.begin().await?;
 
-        let document =
-            sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Document not found".to_string()))?;
+        let document = Self::lock_document(&mut tx, id).await?;
 
         if document.status != DocStatus::Submitted {
             return Err(AppError::BusinessRule("單據必須為已提交狀態".to_string()));
@@ -880,13 +818,7 @@ impl DocumentService {
             ));
         }
 
-        let lines = sqlx::query_as::<_, DocumentLine>(
-            "SELECT * FROM document_lines WHERE document_id = $1 ORDER BY line_no",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let before_doc = document.clone();
+        let lines = Self::load_lines(&mut tx, id).await?;
 
         // 退回草稿狀態，清除倉庫核准資訊
         sqlx::query(
@@ -910,35 +842,13 @@ impl DocumentService {
         .execute(&mut *tx)
         .await?;
 
-        // Audit
-        let after_doc = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
-            .await?;
-        let display = format!(
-            "{}: {} (ADMIN 駁回: {})",
-            document.doc_type.prefix(),
-            after_doc.doc_no,
-            reason
-        );
-        let before_snap = DocumentAuditSnapshot {
-            document: &before_doc,
-            lines: &lines,
-        };
-        let after_snap = DocumentAuditSnapshot {
-            document: &after_doc,
-            lines: &lines,
-        };
-        AuditService::log_activity_tx(
+        Self::log_status_change_tx(
             &mut tx,
             actor,
-            ActivityLogEntry {
-                event_category: "ERP",
-                event_type: "DOC_ADMIN_REJECT",
-                entity: Some(AuditEntity::new("document", id, &display)),
-                data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
-                request_context: None,
-            },
+            "DOC_ADMIN_REJECT",
+            &format!(" (ADMIN 駁回: {reason})"),
+            &document,
+            &lines,
         )
         .await?;
 
@@ -964,12 +874,7 @@ impl DocumentService {
 
         let mut tx = pool.begin().await?;
 
-        let document =
-            sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1 FOR UPDATE")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or_else(|| AppError::NotFound("Document not found".to_string()))?;
+        let document = Self::lock_document(&mut tx, id).await?;
 
         if document.status == DocStatus::Approved {
             return Err(AppError::BusinessRule(
@@ -977,13 +882,7 @@ impl DocumentService {
             ));
         }
 
-        let lines = sqlx::query_as::<_, DocumentLine>(
-            "SELECT * FROM document_lines WHERE document_id = $1 ORDER BY line_no",
-        )
-        .bind(id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let before_doc = document.clone();
+        let lines = Self::load_lines(&mut tx, id).await?;
 
         sqlx::query("UPDATE documents SET status = $1, updated_at = NOW() WHERE id = $2")
             .bind(DocStatus::Cancelled)
@@ -991,36 +890,8 @@ impl DocumentService {
             .execute(&mut *tx)
             .await?;
 
-        // Audit
-        let after_doc = sqlx::query_as::<_, Document>("SELECT * FROM documents WHERE id = $1")
-            .bind(id)
-            .fetch_one(&mut *tx)
+        Self::log_status_change_tx(&mut tx, actor, "DOC_CANCEL", " (作廢)", &document, &lines)
             .await?;
-        let display = format!(
-            "{}: {} (作廢)",
-            document.doc_type.prefix(),
-            after_doc.doc_no
-        );
-        let before_snap = DocumentAuditSnapshot {
-            document: &before_doc,
-            lines: &lines,
-        };
-        let after_snap = DocumentAuditSnapshot {
-            document: &after_doc,
-            lines: &lines,
-        };
-        AuditService::log_activity_tx(
-            &mut tx,
-            actor,
-            ActivityLogEntry {
-                event_category: "ERP",
-                event_type: "DOC_CANCEL",
-                entity: Some(AuditEntity::new("document", id, &display)),
-                data_diff: Some(DataDiff::compute(Some(&before_snap), Some(&after_snap))),
-                request_context: None,
-            },
-        )
-        .await?;
 
         tx.commit().await?;
 

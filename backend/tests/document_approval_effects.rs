@@ -249,6 +249,20 @@ impl Fixture {
         .expect("audit")
     }
 
+    /// 稽核的顯示名稱，單號以 # 代替。
+    async fn audit_labels(&self, id: Uuid) -> Vec<String> {
+        let no = self.document(id).await.doc_no;
+        let labels: Vec<String> = sqlx::query_scalar(
+            "SELECT entity_display_name FROM user_activity_logs \
+             WHERE entity_type = 'document' AND entity_id = $1 ORDER BY created_at, id",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .expect("audit labels");
+        labels.iter().map(|label| label.replace(&no, "#")).collect()
+    }
+
     async fn event_names(&self, id: Uuid) -> Vec<String> {
         let mut names: Vec<String> = self
             .audit_events(id)
@@ -558,6 +572,16 @@ async fn final_approval_moves_stock_only_after_the_second_signature() {
         ]
     );
 
+    assert_eq!(
+        f.audit_labels(adj).await,
+        [
+            "ADJ: #",
+            "ADJ: #",
+            "ADJ: # (WM 核准)",
+            "ADJ: # (ADMIN 核准)"
+        ]
+    );
+
     // 已生效的單據不能再核准、駁回或作廢
     let again = DocumentService::admin_approve(&f.pool, &f.admin, adj).await;
     assert_rule(again, "單據必須為已提交狀態");
@@ -612,6 +636,17 @@ async fn final_rejection_returns_to_draft_and_cancel_moves_nothing() {
             "DOC_ADMIN_REJECT",
             "DOC_SUBMIT",
             "DOC_CANCEL"
+        ]
+    );
+    assert_eq!(
+        f.audit_labels(adj).await,
+        [
+            "ADJ: #",
+            "ADJ: #",
+            "ADJ: # (WM 核准)",
+            "ADJ: # (ADMIN 駁回: 數量不對)",
+            "ADJ: #",
+            "ADJ: # (作廢)"
         ]
     );
 }
