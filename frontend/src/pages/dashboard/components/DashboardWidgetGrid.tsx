@@ -1,6 +1,6 @@
 import { useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Responsive, LayoutItem, Layout } from 'react-grid-layout/legacy'
+import { ResponsiveGridLayout, verticalCompactor, LayoutItem, Layout } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import 'react-resizable/css/styles.css'
 import { X } from 'lucide-react'
@@ -26,10 +26,10 @@ interface DashboardWidgetGridProps {
 
 /**
  * 儀表板 widget 網格：封裝 react-grid-layout 的 ResponsiveGridLayout 與 widget 卡片渲染。
- * 編輯模式下啟用拖曳 / 縮放、widget 右上角顯示 ✕ 隱藏鈕；compactType="vertical" 自動向上壓實，
+ * 編輯模式下啟用拖曳 / 縮放、widget 右上角顯示 ✕ 隱藏鈕；verticalCompactor 自動向上壓實，
  * 拖曳 / 縮放 / 隱藏 widget 後其餘卡片自動上移補滿垂直空隙（react-grid-layout 單軸壓實，僅向上）。
  *
- * 寬度自行量測（useGridWidth）而非用官方 WidthProvider：後者固定從 1280px 起跑，
+ * 寬度自行量測（useGridWidth）而非用官方 useContainerWidth：後者首幀從 1280px 起跑，
  * 在更寬的螢幕上會先畫一幀 lg 版面才跳到正確斷點（見 useGridWidth 註解）。
  */
 export function DashboardWidgetGrid({
@@ -56,7 +56,7 @@ export function DashboardWidgetGrid({
   if (width === null) return <div ref={containerRef} />
 
   return (
-    <Responsive
+    <ResponsiveGridLayout
       innerRef={containerRef}
       width={width}
       className="layout"
@@ -65,14 +65,11 @@ export function DashboardWidgetGrid({
       cols={GRID_COLS_BY_BREAKPOINT}
       rowHeight={GRID_ROW_HEIGHT}
       onLayoutChange={onLayoutChange}
-      isDraggable={isEditMode}
-      isResizable={isEditMode}
-      compactType="vertical"
-      preventCollision={false}
-      draggableCancel=".widget-remove-btn"
+      dragConfig={{ enabled: isEditMode, cancel: '.widget-remove-btn' }}
+      resizeConfig={{ enabled: isEditMode }}
+      compactor={verticalCompactor}
       margin={[16, 16]}
       containerPadding={[0, 0]}
-      useCSSTransforms={true}
     >
       {visibleWidgets.map((widget) => (
         <div
@@ -103,6 +100,6 @@ export function DashboardWidgetGrid({
           </div>
         </div>
       ))}
-    </Responsive>
+    </ResponsiveGridLayout>
   )
 }

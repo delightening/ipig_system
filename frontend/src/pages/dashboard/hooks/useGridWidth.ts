@@ -1,7 +1,7 @@
 /**
  * 儀表板網格容器寬度量測 Hook
  *
- * 為何不用 react-grid-layout 官方的 WidthProvider：
+ * 為何不用 react-grid-layout v2 的 WidthProvider（v3 已移除，以下為當初的理由）：
  * 它的寬度 state 固定以 1280px 起跑，掛載後才由 ResizeObserver（+ requestAnimationFrame）
  * 修正成真實寬度。在容器寬度 > 1280 的螢幕（1920 最大化 → 約 1680）第一幀會先以 lg（12 欄）
  * 畫一次，下一幀才跳到 xl（14 欄）→ 使用者看到「widget 先排錯位置再瞬間重排」。
@@ -13,7 +13,7 @@
  *
  * width === null 代表尚未量測，呼叫端此時只渲染一個掛著 containerRef 的空 div 當量尺。
  *
- * 為何也不用 v2 主入口的 `useContainerWidth`（Reuse ladder：框架原生優先，此處刻意不採）：
+ * 為何也不用主入口的 `useContainerWidth`（Reuse ladder：框架原生優先，此處刻意不採）：
  * 該 hook 在 `useEffect`（passive effect，paint 之後）才呼叫 measureWidth，第一幀一律用
  * `initialWidth`（預設同樣是 1280）。搭配 `measureBeforeMount` 雖能避免「畫錯位置」，但代價是
  * 多一個「只有空白量尺、還沒有網格」的已繪製影格（骨架 → 空白 → widget）。它也沒有寬度 0

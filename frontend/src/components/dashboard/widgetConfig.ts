@@ -1,7 +1,7 @@
 // Dashboard Widget 配置和類型定義
 
 import { ReactNode } from 'react'
-import { LayoutItem } from 'react-grid-layout/legacy'
+import { LayoutItem } from 'react-grid-layout'
 
 // Grid 配置常數
 export const GRID_COLS = 12  // 12 列網格

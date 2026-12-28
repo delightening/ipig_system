@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useEffect } from 'react'
+import { useMemo, useRef, useState, useEffect, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Can } from '@/components/auth'
 import { PERMISSIONS } from '@/lib/permissions.generated'
@@ -19,11 +19,9 @@ import {
     DoorOpen,
     Square,
 } from 'lucide-react'
-import ReactGridLayout, { WidthProvider } from 'react-grid-layout/legacy'
+import { GridLayout, noCompactor, useContainerWidth, type Layout } from 'react-grid-layout'
 import 'react-grid-layout/css/styles.css'
 import 'react-resizable/css/styles.css'
-
-const GridLayout = WidthProvider(ReactGridLayout)
 
 const COLS = 12
 const MARGIN = 12
@@ -49,6 +47,48 @@ interface GridLayoutItem {
     h: number
     minW?: number
     minH?: number
+}
+
+interface StorageGridProps {
+    layout: GridLayoutItem[]
+    rowHeight: number
+    isEditMode: boolean
+    onLayoutChange: (layout: Layout) => void
+    children: ReactNode
+}
+
+/**
+ * 儲位網格：自行量測容器寬度後才渲染。
+ * 獨立成元件是因為 useContainerWidth 只在掛載時綁定容器，
+ * 而外層在載入中／無儲位時不會渲染網格。
+ */
+function StorageGrid({ layout, rowHeight, isEditMode, onLayoutChange, children }: StorageGridProps) {
+    const { width, mounted, containerRef } = useContainerWidth({ measureBeforeMount: true })
+
+    return (
+        <div ref={containerRef}>
+            {mounted && (
+                <GridLayout
+                    className="layout"
+                    width={width}
+                    layout={layout}
+                    gridConfig={{
+                        cols: COLS,
+                        rowHeight,
+                        margin: [MARGIN, MARGIN],
+                        containerPadding: [0, 0],
+                    }}
+                    // threshold 0：按下即可拖曳，沿用升級前的手感（v3 預設要先移動 3px）
+                    dragConfig={{ enabled: isEditMode, threshold: 0 }}
+                    resizeConfig={{ enabled: isEditMode }}
+                    compactor={noCompactor}
+                    onLayoutChange={onLayoutChange}
+                >
+                    {children}
+                </GridLayout>
+            )}
+        </div>
+    )
 }
 
 interface StorageLocationEditorProps {
@@ -192,19 +232,11 @@ export function StorageLocationEditor({
 
             <div ref={containerRef} className="border rounded-lg bg-muted/30 p-4 min-h-[480px] relative">
                 {locations.length > 0 ? (
-                    <GridLayout
-                        className="layout"
+                    <StorageGrid
                         layout={gridLayout}
-                        cols={COLS}
                         rowHeight={rowHeight}
+                        isEditMode={isEditMode}
                         onLayoutChange={(layout) => handleInternalLayoutChange([...layout])}
-                        isDraggable={isEditMode}
-                        isResizable={isEditMode}
-                        margin={[MARGIN, MARGIN]}
-                        containerPadding={[0, 0]}
-                        useCSSTransforms={true}
-                        autoSize={true}
-                        compactType={null}
                     >
                         {locations.map((loc) => {
                             const isSelected = selectedLocationId === loc.id
@@ -296,7 +328,7 @@ export function StorageLocationEditor({
                                 </div>
                             )
                         })}
-                    </GridLayout>
+                    </StorageGrid>
                 ) : (
                     <div className="flex flex-col items-center justify-center h-full text-muted-foreground bg-white/50 rounded-lg">
                         <Package className="h-12 w-12 mb-2 opacity-20" />
