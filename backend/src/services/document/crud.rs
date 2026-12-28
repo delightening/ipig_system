@@ -250,6 +250,147 @@ impl DocumentService {
         Ok(rows.into_iter().collect())
     }
 
+    /// 明細共用檢查：批號與效期、儲位必填、儲位屬於本單據倉庫、數量與單價、單位。建立與修改都走這裡，
+    /// 新規則加在這裡就會兩邊同時生效。
+    async fn check_lines_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        doc_type: DocType,
+        warehouse_id: Option<Uuid>,
+        lines: &[DocumentLineInput],
+    ) -> Result<()> {
+        Self::assert_lines_batch_expiry(tx, doc_type, lines).await?;
+        Self::assert_lines_have_shelf(doc_type, lines)?;
+        let loc_ids: Vec<Uuid> = lines.iter().filter_map(|l| l.storage_location_id).collect();
+        Self::assert_lines_shelf_in_warehouse(tx, doc_type, warehouse_id, &loc_ids).await?;
+        Self::validate_line_qty_price(doc_type, lines)?;
+        Self::assert_lines_uom_defined(tx, lines).await
+    }
+
+    /// 儲位/貨架硬性必填（SO/ADJ/STK，見 `DocType::requires_shelf`）— 對應前端
+    /// useDocumentSubmit.ts。GRN（採購入庫）是軟擋（見 `DocType::shelf_soft_expected`）：
+    /// 缺儲位可建/核准，事後分配上架，故不在此擋。只靠前端擋的話，外部 API 或繞過前端會留下
+    /// storage_location_id IS NULL 的單據 → 庫存資料不一致。本層為 single source of truth。
+    fn assert_lines_have_shelf(doc_type: DocType, lines: &[DocumentLineInput]) -> Result<()> {
+        if !doc_type.requires_shelf() {
+            return Ok(());
+        }
+        match lines.iter().position(|l| l.storage_location_id.is_none()) {
+            Some(idx) => Err(AppError::ValidationWithCode {
+                code: ERR_DOC_LINE_SHELF_REQUIRED.to_string(),
+                message: format!("第 {} 行：儲位/貨架為必填項", idx + 1),
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// 品項有追蹤批號或效期時，該行必須填寫（適用單據見 `DocType::requires_batch_expiry`）。
+    async fn assert_lines_batch_expiry(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        doc_type: DocType,
+        lines: &[DocumentLineInput],
+    ) -> Result<()> {
+        if !doc_type.requires_batch_expiry() {
+            return Ok(());
+        }
+        // N+1 修復：一次撈本單所有品項的追蹤旗標，迴圈內查表（取代逐明細 SELECT）。
+        let product_ids: Vec<Uuid> = lines.iter().map(|l| l.product_id).collect();
+        let track_flags = Self::load_product_track_flags(tx, &product_ids).await?;
+        for (idx, line) in lines.iter().enumerate() {
+            let Some(&(track_batch, track_expiry)) = track_flags.get(&line.product_id) else {
+                continue;
+            };
+            if track_batch && line.batch_no.as_ref().is_none_or(|s| s.trim().is_empty()) {
+                return Err(AppError::Validation(format!(
+                    "Line {}: Batch No is required for {} when product tracks batch",
+                    idx + 1,
+                    doc_type.prefix()
+                )));
+            }
+            if track_expiry && line.expiry_date.is_none() {
+                return Err(AppError::Validation(format!(
+                    "Line {}: Expiry Date is required for {} when product tracks expiry",
+                    idx + 1,
+                    doc_type.prefix()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// 單據掛的計畫必須存在且已核准（含附條件核准）。
+    async fn assert_protocol_approved(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        protocol_id: Uuid,
+    ) -> Result<()> {
+        let status: ProtocolStatus =
+            sqlx::query_scalar("SELECT status FROM protocols WHERE id = $1")
+                .bind(protocol_id)
+                .fetch_optional(&mut **tx)
+                .await?
+                .ok_or_else(|| AppError::NotFound(format!("Protocol {} not found", protocol_id)))?;
+        if !status.is_approved() {
+            return Err(AppError::Validation(format!(
+                "Protocol {} is not in approved status (current: {})",
+                protocol_id,
+                status.display_name()
+            )));
+        }
+        Ok(())
+    }
+
+    /// 依序寫入明細，行號從 1 起。
+    async fn insert_lines_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        document_id: Uuid,
+        doc_type: DocType,
+        lines: &[DocumentLineInput],
+    ) -> Result<Vec<DocumentLine>> {
+        // SO 多倉銷貨：每行倉庫從其儲位反推回填（migration 136）。其他單據 warehouse_id 留 NULL，
+        // 沿用表頭倉。SO requires_shelf()==true，每行必有儲位，故映射齊全。
+        let line_warehouses = if doc_type == DocType::SO {
+            let loc_ids: Vec<Uuid> = lines.iter().filter_map(|l| l.storage_location_id).collect();
+            Self::load_shelf_warehouses(tx, &loc_ids).await?
+        } else {
+            std::collections::HashMap::new()
+        };
+
+        let mut inserted = Vec::with_capacity(lines.len());
+        for (idx, line) in lines.iter().enumerate() {
+            let line_warehouse_id = line
+                .storage_location_id
+                .and_then(|loc| line_warehouses.get(&loc).copied());
+            let doc_line = sqlx::query_as::<_, DocumentLine>(
+                r#"
+                INSERT INTO document_lines (
+                    id, document_id, line_no, product_id, qty, uom, unit_price,
+                    batch_no, expiry_date, remark, storage_location_id, warehouse_id,
+                    storage_location_from_id, storage_location_to_id
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                RETURNING *
+                "#,
+            )
+            .bind(Uuid::new_v4())
+            .bind(document_id)
+            .bind((idx + 1) as i32)
+            .bind(line.product_id)
+            .bind(line.qty)
+            .bind(&line.uom)
+            .bind(line.unit_price)
+            .bind(&line.batch_no)
+            .bind(line.expiry_date)
+            .bind(&line.remark)
+            .bind(line.storage_location_id)
+            .bind(line_warehouse_id)
+            .bind(line.storage_location_from_id)
+            .bind(line.storage_location_to_id)
+            .fetch_one(&mut **tx)
+            .await?;
+            inserted.push(doc_line);
+        }
+        Ok(inserted)
+    }
+
     /// 銷貨 / 出庫（SO / DO）開立授權（#61）。
     ///
     /// 僅「**該計畫的** SD（計劃負責人，`protocols.study_director_user_id`）」或 admin
@@ -370,96 +511,14 @@ impl DocumentService {
                 ));
             }
 
-            // GRN 單價必填且 > 0 的檢查已下沉 validate_line_qty_price（create / update
-            // 共用同一驗證），確保兩路徑規則一致。
-
-            // 強制檢查批號與效期 (特定單據類型結合品項設定)
-            if req.doc_type.requires_batch_expiry() {
-                // N+1 修復：一次撈本單所有品項的追蹤旗標，迴圈內查表（取代逐明細 SELECT）。
-                let product_ids: Vec<Uuid> = req.lines.iter().map(|l| l.product_id).collect();
-                let track_flags = Self::load_product_track_flags(&mut tx, &product_ids).await?;
-                for (idx, line) in req.lines.iter().enumerate() {
-                    if let Some(&(track_batch, track_expiry)) = track_flags.get(&line.product_id) {
-                        if track_batch && line.batch_no.as_ref().is_none_or(|s| s.trim().is_empty())
-                        {
-                            return Err(AppError::Validation(format!(
-                                "Line {}: Batch No is required for {} when product tracks batch",
-                                idx + 1,
-                                req.doc_type.prefix()
-                            )));
-                        }
-                        if track_expiry && line.expiry_date.is_none() {
-                            return Err(AppError::Validation(format!(
-                                "Line {}: Expiry Date is required for {} when product tracks expiry",
-                                idx + 1,
-                                req.doc_type.prefix()
-                            )));
-                        }
-                    }
-                }
-            }
-
             req.lines.clone()
         };
 
-        // 儲位/貨架硬性必填（DO/SO/ADJ/STK/SR/RTN）— 對應前端 useDocumentSubmit.ts。
-        // GRN（採購入庫）已改軟擋（見 DocType::shelf_soft_expected）：缺儲位可建/核准，
-        // 事後分配上架，故不在此擋。之前僅前端擋；外部 API 或繞過前端會留下
-        // storage_location_id IS NULL 的歷史單據 → 庫存資料不一致。本層為 single source of truth。
-        //
-        // 必須對 lines_to_create 而非 req.lines 驗證：STK 走 generate_stocktake_lines 自動產生
-        // 的 lines 也須一併檢查（生成端理論上會帶 storage_location_id，但若未來實作改動或
-        // 庫存源頭資料為 NULL 仍會洩漏到 audit / 庫存層）。
-        if req.doc_type.requires_shelf() {
-            for (idx, line) in lines_to_create.iter().enumerate() {
-                if line.storage_location_id.is_none() {
-                    return Err(AppError::ValidationWithCode {
-                        code: ERR_DOC_LINE_SHELF_REQUIRED.to_string(),
-                        message: format!("第 {} 行：儲位/貨架為必填項", idx + 1),
-                    });
-                }
-            }
-        }
+        // 必須對 lines_to_create 而非 req.lines 驗證：STK 自動產生的明細也須一併檢查。
+        Self::check_lines_tx(&mut tx, req.doc_type, req.warehouse_id, &lines_to_create).await?;
 
-        // 跨倉錯配防護（single source of truth）：單倉單據的每行儲位必須屬於本單據的倉庫。
-        // 否則 stock_ledger.warehouse ≠ 儲位.warehouse，「未分配 / 已在儲位」視圖會對不上
-        // （倉庫級查 ledger、儲位級查 storage_location_inventory）。assign_unassigned(#978)
-        // 已於「分配」路徑擋，本層補上「建單即帶儲位」這條路徑。TR 調撥走 from/to 另計不在此擋。
-        let create_loc_ids: Vec<Uuid> = lines_to_create
-            .iter()
-            .filter_map(|l| l.storage_location_id)
-            .collect();
-        Self::assert_lines_shelf_in_warehouse(
-            &mut tx,
-            req.doc_type,
-            req.warehouse_id,
-            &create_loc_ids,
-        )
-        .await?;
-
-        Self::validate_line_qty_price(req.doc_type, &lines_to_create)?;
-        Self::assert_lines_uom_defined(&mut tx, &lines_to_create).await?;
-
-        // 驗證 protocol_id 對應的計畫存在且為已核准狀態
         if let Some(protocol_id) = req.protocol_id {
-            let status: ProtocolStatus =
-                sqlx::query_scalar("SELECT status FROM protocols WHERE id = $1")
-                    .bind(protocol_id)
-                    .fetch_optional(&mut *tx)
-                    .await?
-                    .ok_or_else(|| {
-                        AppError::NotFound(format!("Protocol {} not found", protocol_id))
-                    })?;
-
-            if status != ProtocolStatus::Approved
-                && status != ProtocolStatus::ApprovedWithConditions
-            {
-                return Err(AppError::Validation(format!(
-                    "Protocol {} is not in approved status (current: {})",
-                    protocol_id,
-                    status.display_name()
-                )));
-            }
+            Self::assert_protocol_approved(&mut tx, protocol_id).await?;
         }
 
         // 建立單據頭
@@ -491,49 +550,8 @@ impl DocumentService {
         .fetch_one(&mut *tx)
         .await?;
 
-        // SO 多倉銷貨：每行倉庫從其儲位反推回填（migration 136）。其他單據 warehouse_id 留 NULL，
-        // 沿用表頭倉。SO requires_shelf()==true，每行必有儲位，故映射齊全。
-        let line_warehouses = if req.doc_type == DocType::SO {
-            Self::load_shelf_warehouses(&mut tx, &create_loc_ids).await?
-        } else {
-            std::collections::HashMap::new()
-        };
-
-        // 建立單據明細
-        let mut lines = Vec::new();
-        for (idx, line) in lines_to_create.iter().enumerate() {
-            let line_warehouse_id = line
-                .storage_location_id
-                .and_then(|loc| line_warehouses.get(&loc).copied());
-            let doc_line = sqlx::query_as::<_, DocumentLine>(
-                r#"
-                INSERT INTO document_lines (
-                    id, document_id, line_no, product_id, qty, uom, unit_price,
-                    batch_no, expiry_date, remark, storage_location_id, warehouse_id,
-                    storage_location_from_id, storage_location_to_id
-                )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-                RETURNING *
-                "#,
-            )
-            .bind(Uuid::new_v4())
-            .bind(document.id)
-            .bind((idx + 1) as i32)
-            .bind(line.product_id)
-            .bind(line.qty)
-            .bind(&line.uom)
-            .bind(line.unit_price)
-            .bind(&line.batch_no)
-            .bind(line.expiry_date)
-            .bind(&line.remark)
-            .bind(line.storage_location_id)
-            .bind(line_warehouse_id)
-            .bind(line.storage_location_from_id)
-            .bind(line.storage_location_to_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            lines.push(doc_line);
-        }
+        let lines =
+            Self::insert_lines_tx(&mut tx, document.id, req.doc_type, &lines_to_create).await?;
 
         // R26-12：audit snapshot 包含 document + lines 同一事件內
         let display = format!("{}: {}", document.doc_type.prefix(), document.doc_no);
@@ -602,60 +620,27 @@ impl DocumentService {
         .fetch_all(&mut *tx)
         .await?;
 
-        // 驗證 protocol_id 對應的計畫存在且為已核准狀態
         if let Some(protocol_id) = req.protocol_id {
-            let status: ProtocolStatus =
-                sqlx::query_scalar("SELECT status FROM protocols WHERE id = $1")
-                    .bind(protocol_id)
-                    .fetch_optional(&mut *tx)
-                    .await?
-                    .ok_or_else(|| {
-                        AppError::NotFound(format!("Protocol {} not found", protocol_id))
-                    })?;
-
-            if status != ProtocolStatus::Approved
-                && status != ProtocolStatus::ApprovedWithConditions
-            {
-                return Err(AppError::Validation(format!(
-                    "Protocol {} is not in approved status (current: {})",
-                    protocol_id,
-                    status.display_name()
-                )));
-            }
+            Self::assert_protocol_approved(&mut tx, protocol_id).await?;
         }
 
-        // 在執行任何 DB 寫入前，先對 req.lines 做完整預檢（shelf 必填）。
-        // 之前位於 line insert 迴圈內 → 即使 lines 違規，UPDATE documents 已先執行（浪費 write
-        // 並讓 audit before-snapshot 與 after-snapshot 之間出現失敗 tx）。預檢提早可短路。
-        if let Some(ref lines) = req.lines {
-            if existing.doc_type.requires_shelf() {
-                for (idx, line) in lines.iter().enumerate() {
-                    if line.storage_location_id.is_none() {
-                        return Err(AppError::ValidationWithCode {
-                            code: ERR_DOC_LINE_SHELF_REQUIRED.to_string(),
-                            message: format!("第 {} 行：儲位/貨架為必填項", idx + 1),
-                        });
-                    }
-                }
-            }
-            Self::validate_line_qty_price(existing.doc_type, lines)?;
-            Self::assert_lines_uom_defined(&mut tx, lines).await?;
-        }
-
-        // 跨倉錯配防護（同 create）：即使本次不更新明細，只要倉庫可能變更，也要用「最終有效
-        // 明細」驗證。否則只改 warehouse_id、不帶 lines 的部分更新會繞過此檢查（CodeRabbit
-        // critical）：倉庫換了、既有明細仍掛在舊倉庫的儲位 → 重現本 PR 要修的跨倉錯配。
-        // req.lines 提供 → 驗新明細儲位；否則沿用既有明細（before_lines）的儲位。
+        // 所有檢查都在寫入之前做完。倉庫用「最終有效」的值：新值優先，否則沿用既有。
         let eff_wh = req.warehouse_id.or(existing.warehouse_id);
-        let eff_loc_ids: Vec<Uuid> = match req.lines {
-            Some(ref lines) => lines.iter().filter_map(|l| l.storage_location_id).collect(),
-            None => before_lines
-                .iter()
-                .filter_map(|l| l.storage_location_id)
-                .collect(),
-        };
-        Self::assert_lines_shelf_in_warehouse(&mut tx, existing.doc_type, eff_wh, &eff_loc_ids)
-            .await?;
+        match req.lines {
+            Some(ref lines) => {
+                Self::check_lines_tx(&mut tx, existing.doc_type, eff_wh, lines).await?;
+            }
+            // 只改倉庫、不帶明細時，也要用既有明細的儲位檢查。否則倉庫換了、明細仍掛在
+            // 舊倉庫的儲位，會造成跨倉錯配（CodeRabbit critical）。
+            None => {
+                let loc_ids: Vec<Uuid> = before_lines
+                    .iter()
+                    .filter_map(|l| l.storage_location_id)
+                    .collect();
+                Self::assert_lines_shelf_in_warehouse(&mut tx, existing.doc_type, eff_wh, &loc_ids)
+                    .await?;
+            }
+        }
 
         // 更新單據頭
         sqlx::query(
@@ -693,85 +678,7 @@ impl DocumentService {
                 .execute(&mut *tx)
                 .await?;
 
-            // 建立新明細
-            let lines: &Vec<DocumentLineInput> = lines;
-            // N+1 修復：批號/效期需檢查時，一次撈本單所有品項追蹤旗標供迴圈查表。
-            let track_flags = if existing.doc_type.requires_batch_expiry() {
-                let product_ids: Vec<Uuid> = lines.iter().map(|l| l.product_id).collect();
-                Self::load_product_track_flags(&mut tx, &product_ids).await?
-            } else {
-                std::collections::HashMap::new()
-            };
-            // SO 多倉銷貨：每行倉庫從其儲位反推回填（migration 136）；其他單據留 NULL 沿用表頭倉。
-            let line_warehouses = if existing.doc_type == DocType::SO {
-                let loc_ids: Vec<Uuid> =
-                    lines.iter().filter_map(|l| l.storage_location_id).collect();
-                Self::load_shelf_warehouses(&mut tx, &loc_ids).await?
-            } else {
-                std::collections::HashMap::new()
-            };
-            for (idx, line) in lines.iter().enumerate() {
-                // 驗證必填欄位
-                if line.uom.is_empty() {
-                    return Err(AppError::Validation(format!(
-                        "Line {}: UOM is required",
-                        idx + 1
-                    )));
-                }
-
-                // 強制檢查批號與效期 (特定單據類型結合品項設定)
-                if existing.doc_type.requires_batch_expiry() {
-                    if let Some(&(track_batch, track_expiry)) = track_flags.get(&line.product_id) {
-                        if track_batch && line.batch_no.as_ref().is_none_or(|s| s.trim().is_empty())
-                        {
-                            return Err(AppError::Validation(format!(
-                                "Line {}: Batch No is required for {} when product tracks batch",
-                                idx + 1,
-                                existing.doc_type.prefix()
-                            )));
-                        }
-                        if track_expiry && line.expiry_date.is_none() {
-                            return Err(AppError::Validation(format!(
-                                "Line {}: Expiry Date is required for {} when product tracks expiry",
-                                idx + 1,
-                                existing.doc_type.prefix()
-                            )));
-                        }
-                    }
-                }
-
-                // shelf 必填驗證已於 UPDATE 前預檢（避免浪費 write）。
-
-                let line_warehouse_id = line
-                    .storage_location_id
-                    .and_then(|loc| line_warehouses.get(&loc).copied());
-                sqlx::query(
-                    r#"
-                    INSERT INTO document_lines (
-                        id, document_id, line_no, product_id, qty, uom, unit_price,
-                        batch_no, expiry_date, remark, storage_location_id, warehouse_id,
-                        storage_location_from_id, storage_location_to_id
-                    )
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-                    "#,
-                )
-                .bind(Uuid::new_v4())
-                .bind(id)
-                .bind((idx + 1) as i32)
-                .bind(line.product_id)
-                .bind(line.qty)
-                .bind(&line.uom)
-                .bind(line.unit_price)
-                .bind(&line.batch_no)
-                .bind(line.expiry_date)
-                .bind(&line.remark)
-                .bind(line.storage_location_id)
-                .bind(line_warehouse_id)
-                .bind(line.storage_location_from_id)
-                .bind(line.storage_location_to_id)
-                .execute(&mut *tx)
-                .await?;
-            }
+            Self::insert_lines_tx(&mut tx, id, existing.doc_type, lines).await?;
         }
 
         // 讀取 after 狀態用於 audit diff

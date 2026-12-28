@@ -17,7 +17,7 @@ const formData = {
   lines: [{ id: 'l1', line_no: 1, product_id: 'prod1', qty: '1', uom: 'EA', unit_price: '10' }],
 } as unknown as DocumentFormData
 
-function setup() {
+function setup(data: DocumentFormData = formData, products?: Parameters<typeof useDocumentSubmit>[0]['products']) {
   const client = new QueryClient()
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
@@ -30,11 +30,11 @@ function setup() {
       ...useDocumentSubmit({
         id: undefined,
         isEdit: false,
-        formData,
+        formData: data,
         collectLineValues: () => ({}),
         collectAllLineValues: () => {},
         setUnsavedChanges: () => {},
-        products: undefined,
+        products,
         isShelfRequired: false,
         inputRefs: { current: {} },
       }),
@@ -74,5 +74,44 @@ describe('新增單據並送審', () => {
     expect(keys[0]).toBeTruthy()
     expect(keys[1]).toBe(keys[0])
     expect(result.current.path).toBe('/documents/new')
+  })
+})
+
+describe('批號與效期必填', () => {
+  const tracked = [{ id: 'prod1', track_batch: true, track_expiry: true }] as unknown as Parameters<
+    typeof useDocumentSubmit
+  >[0]['products']
+  const withoutBatch = (docType: string) =>
+    ({
+      ...formData,
+      doc_type: docType,
+      lines: [{ ...formData.lines[0], unit_price: '', storage_location_id: 's1' }],
+    }) as unknown as DocumentFormData
+
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('盤點單缺批號與效期也能存', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'doc1' } })
+    const { result } = setup(withoutBatch('STK'), tracked)
+
+    act(() => result.current.submitMutation.mutate())
+
+    await waitFor(() => expect(post).toHaveBeenCalled())
+    expect(post.mock.calls[0][1]).toMatchObject({
+      doc_type: 'STK',
+      lines: [{ batch_no: null, expiry_date: null }],
+    })
+  })
+
+  it('調整單缺批號仍會擋下', async () => {
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'doc1' } })
+    const { result } = setup(withoutBatch('ADJ'), tracked)
+
+    act(() => result.current.submitMutation.mutate())
+
+    await waitFor(() => expect(result.current.submitMutation.isError).toBe(true))
+    expect(post).not.toHaveBeenCalled()
   })
 })

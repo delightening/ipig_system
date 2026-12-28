@@ -81,11 +81,13 @@ impl DocType {
     /// 是否對「有追蹤旗標的品項」強制要求批號與效期。
     /// 實際是否擋下仍逐品項看 `products.track_batch` / `track_expiry`（兩旗標各自獨立判斷，
     /// 見 `crud.rs` 驗證迴圈）——這裡只決定「哪些單據類型會做這個檢查」。
-    /// 涵蓋：入庫(GRN)、內部領用(SO)、調整(ADJ)、盤點(STK)、採購退貨(PR)、調撥(TR)。
+    /// 涵蓋：入庫(GRN)、內部領用(SO)、調整(ADJ)、採購退貨(PR)、調撥(TR)。
+    /// 盤點(STK)**不檢查**（使用者 2026-12-28 決定）：盤點是記錄現場實況，缺批號或效期的
+    /// 既有庫存也要能登記實盤數。
     pub fn requires_batch_expiry(&self) -> bool {
         matches!(
             self,
-            DocType::GRN | DocType::SO | DocType::ADJ | DocType::STK | DocType::PR | DocType::TR
+            DocType::GRN | DocType::SO | DocType::ADJ | DocType::PR | DocType::TR
         )
     }
 
