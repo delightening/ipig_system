@@ -101,7 +101,7 @@ const ENTITY_DISPLAY_NAME_MAX_BYTES: usize = 255;
 /// 顯示名稱過長時截短並以「…」結尾，切在 UTF-8 字元邊界。
 ///
 /// 顯示名稱只供清單閱讀與搜尋，不得因為過長讓整筆業務交易失敗。
-/// 完整內容仍在 `before_data` / `after_data`；此欄也不在 [`HmacInput`] 內，
+/// 原始資料列與有附 diff 的事件仍保留全文；此欄也不在 [`HmacInput`] 內，
 /// 截短不影響雜湊鏈的計算與驗證。
 fn fit_entity_display_name(name: &str) -> Cow<'_, str> {
     const ELLIPSIS: &str = "…";
