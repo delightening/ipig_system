@@ -1,5 +1,6 @@
 // 擴展的審計 Service
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -89,6 +90,26 @@ impl<'a> AuditEntity<'a> {
             entity_display_name: display,
         }
     }
+}
+
+/// `user_activity_logs.entity_display_name` 的欄位上限（`varchar(255)`）。
+///
+/// 以**位元組**計：正式資料庫編碼為 SQL_ASCII，`varchar(n)` 的 n 是位元組數，
+/// 中文一字占 3。UTF8 資料庫以字元計，依位元組截短必然也符合上限。
+const ENTITY_DISPLAY_NAME_MAX_BYTES: usize = 255;
+
+/// 顯示名稱過長時截短並以「…」結尾，切在 UTF-8 字元邊界。
+///
+/// 顯示名稱只供清單閱讀與搜尋，不得因為過長讓整筆業務交易失敗。
+/// 原始資料列與有附 diff 的事件仍保留全文；此欄也不在 [`HmacInput`] 內，
+/// 截短不影響雜湊鏈的計算與驗證。
+fn fit_entity_display_name(name: &str) -> Cow<'_, str> {
+    const ELLIPSIS: &str = "…";
+    if name.len() <= ENTITY_DISPLAY_NAME_MAX_BYTES {
+        return Cow::Borrowed(name);
+    }
+    let end = name.floor_char_boundary(ENTITY_DISPLAY_NAME_MAX_BYTES - ELLIPSIS.len());
+    Cow::Owned(format!("{}{ELLIPSIS}", &name[..end]))
 }
 
 /// HTTP 請求脈絡
@@ -613,7 +634,7 @@ impl AuditService {
             Some(ref e) => (
                 Some(e.entity_type),
                 Some(e.entity_id),
-                Some(e.entity_display_name),
+                Some(fit_entity_display_name(e.entity_display_name)),
             ),
             None => (None, None, None),
         };
@@ -645,7 +666,7 @@ impl AuditService {
         .bind(entry.event_type)
         .bind(entity_type)
         .bind(entity_id)
-        .bind(entity_name)
+        .bind(entity_name.as_deref())
         .bind(before_data.clone())
         .bind(after_data.clone())
         .bind(ip)
@@ -2295,5 +2316,29 @@ mod known_break_split_tests {
         let split = split_known_breaks(vec![link(id, "e1-after-tamper")], &known);
         assert_eq!(split.broken.len(), 1);
         assert!(split.acknowledged.is_empty() && split.unbound.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod entity_display_name_tests {
+    use super::{fit_entity_display_name, ENTITY_DISPLAY_NAME_MAX_BYTES};
+
+    #[test]
+    fn keeps_names_within_the_limit() {
+        for name in ["", "PIG-000001", &"豬".repeat(85)] {
+            assert_eq!(fit_entity_display_name(name), name);
+        }
+    }
+
+    #[test]
+    fn shortens_on_a_char_boundary_at_every_offset() {
+        for pad in 0..4 {
+            let name = format!("{}{}", "a".repeat(pad), "豬".repeat(100));
+            let fitted = fit_entity_display_name(&name);
+            assert!(fitted.len() <= ENTITY_DISPLAY_NAME_MAX_BYTES);
+            assert!(fitted.len() > ENTITY_DISPLAY_NAME_MAX_BYTES - 3);
+            let kept = fitted.strip_suffix('…').expect("應以 … 結尾");
+            assert!(name.starts_with(kept));
+        }
     }
 }
