@@ -333,3 +333,5 @@ export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
     setCategoryCode: lines.setCategoryCode,
   }
 }
+
+export type DocumentForm = ReturnType<typeof useDocumentForm>
