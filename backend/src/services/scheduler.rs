@@ -47,6 +47,9 @@ const IDEMPOTENCY_GC_CRON: &str = "0 55 3 * * *";
 /// 路徑上，漏接一條使用者就永久卡住且無法自救（2026-08-07 事故）。本作業是安全網。
 const PINNED_TODO_RECONCILE_CRON: &str = "0 50 3 * * *";
 
+/// 關卡待辦對齊：每 5 分鐘。補上沒有即時同步到的待辦（見 `sync_open_stage_todos`）。
+const STAGE_TODO_SYNC_CRON: &str = "30 */5 * * * *";
+
 /// R28-5 audit HMAC legacy backfill 監控 cron — 每 10 分鐘更新 gauge
 /// `ipig_audit_hmac_legacy_rows{version="null"}`，目標 → 0。
 const HMAC_LEGACY_GAUGE_CRON: &str = "0 */10 * * * *";
@@ -156,6 +159,7 @@ impl SchedulerService {
         Self::register_signature_bridge_gc_job(&sched, &db, t, &mut job_count).await?;
         Self::register_idempotency_gc_job(&sched, &db, t, &mut job_count).await?;
         Self::register_pinned_todo_reconcile_job(&sched, &db, t, &mut job_count).await?;
+        Self::register_stage_todo_sync_job(&sched, &db, t, &mut job_count).await?;
         Self::register_hmac_legacy_gauge_job(&sched, &db, t, &mut job_count).await?;
         Self::register_backup_admin_reminder_job(&sched, &db, t, &mut job_count).await?;
         Self::register_session_cleanup_job(&sched, &db, t, &mut job_count).await?;
@@ -907,14 +911,38 @@ impl SchedulerService {
                     // 本作業連續失敗不會觸發通知。補 gauge + alert 屬 follow-up。
                     Err(e) => error!("[Scheduler] pinned_todo_reconcile failed: {e}"),
                 }
-                match svc.sync_pending_field_corrections().await {
-                    Ok(n) => info!("[Scheduler] 動物欄位修正待辦已對齊（待審 {n} 筆）"),
-                    Err(e) => error!("[Scheduler] 動物欄位修正待辦對齊失敗: {e}"),
-                }
             })
         })?;
         sched.add(job).await?;
         info!("[Scheduler] ✓ Job 'pinned_todo_reconcile' registered (daily 03:50 UTC)");
+        *count += 1;
+        Ok(())
+    }
+
+    /// 關卡待辦對齊：每 5 分鐘把等待簽核的案件與「待處理」清單對齊。
+    async fn register_stage_todo_sync_job(
+        sched: &JobScheduler,
+        db: &PgPool,
+        token: &CancellationToken,
+        count: &mut u32,
+    ) -> SchedulerResult {
+        let db_clone = db.clone();
+        let token_outer = token.clone();
+        let job = Job::new_async(STAGE_TODO_SYNC_CRON, move |_uuid, _l| {
+            let db = db_clone.clone();
+            let token = token_outer.clone();
+            Box::pin(async move {
+                if token.is_cancelled() {
+                    return;
+                }
+                let svc = crate::services::NotificationService::new(db);
+                if let Err(e) = svc.sync_open_stage_todos().await {
+                    error!("[Scheduler] stage_todo_sync failed: {e}");
+                }
+            })
+        })?;
+        sched.add(job).await?;
+        info!("[Scheduler] ✓ Job 'stage_todo_sync' registered (every 5 minutes)");
         *count += 1;
         Ok(())
     }

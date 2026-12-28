@@ -180,6 +180,23 @@ impl Case {
         .expect("count decisions")
     }
 
+    /// 這筆變更申請此刻在 `who` 的「待處理」裡，而且不在 `others` 的清單裡。
+    async fn assert_waiting_on(&self, who: &Member, others: &[&Member]) {
+        let waiting: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT user_id FROM notifications \
+             WHERE related_entity_id = $1 AND kind = 'action' AND priority > 0",
+        )
+        .bind(self.amendment)
+        .fetch_all(&self.app.db_pool)
+        .await
+        .expect("query todos");
+        let count = waiting.iter().filter(|id| **id == who.id).count();
+        assert_eq!(count, 1, "輪到的人應有一則待處理");
+        for other in others {
+            assert!(!waiting.contains(&other.id), "沒輪到的人不應有待處理");
+        }
+    }
+
     /// 通知在背景寫入，最多等 5 秒。
     async fn assert_notified(&self, who: &Member, status_text: &str) {
         for _ in 0..50 {
@@ -214,11 +231,15 @@ fn chair_sign() -> Value {
 #[serial]
 async fn major_amendment_goes_vet_then_committee_then_chair() {
     let case = Case::submitted().await;
+    case.assert_waiting_on(&case.staff, &[&case.pi, &case.vet])
+        .await;
     let status = case
         .ok(&case.staff, "classify", json!({"amendment_type": "MAJOR"}))
         .await;
     assert_eq!(status, "VET_REVIEW");
     case.assert_notified(&case.vet, "待獸醫審查").await;
+    case.assert_waiting_on(&case.vet, &[&case.pi, &case.staff])
+        .await;
 
     // 獸醫審查通過前不可跳關，也沒有指派委員
     case.refused(&case.staff, "start-review", json!({}), "不得略過獸醫審查")
@@ -256,6 +277,8 @@ async fn major_amendment_goes_vet_then_committee_then_chair() {
         .await;
     assert_eq!(status, "REVISION_REQUIRED");
     case.assert_notified(&case.pi, "請說明採血量").await;
+    case.assert_waiting_on(&case.pi, &[&case.vet, &case.staff])
+        .await;
     case.refused(
         &case.staff,
         "status",
@@ -269,6 +292,7 @@ async fn major_amendment_goes_vet_then_committee_then_chair() {
         .ok(&case.vet, "vet-review", decision("APPROVE", "採血量合理"))
         .await;
     assert_eq!(status, "CLASSIFIED");
+    case.assert_waiting_on(&case.staff, &[&case.vet]).await;
     case.refused(
         &case.reviewers[0],
         "decision",
@@ -278,9 +302,13 @@ async fn major_amendment_goes_vet_then_committee_then_chair() {
     .await;
     case.ok(&case.staff, "start-review", json!({})).await;
     case.assert_notified(&case.reviewers[0], "審查中").await;
+    case.assert_waiting_on(&case.reviewers[0], &[&case.staff, &case.chair])
+        .await;
 
     assert_eq!(case.all_reviewers_approve().await, "PENDING_CHAIR");
     case.assert_notified(&case.chair, "待召集人簽核").await;
+    case.assert_waiting_on(&case.chair, &[&case.reviewers[0], &case.staff])
+        .await;
     case.refused(
         &case.reviewers[0],
         "decision",
@@ -324,6 +352,14 @@ async fn major_amendment_goes_vet_then_committee_then_chair() {
     assert!(no.ends_with("-R01"), "核准後換發 R 編號：{no}");
     assert_eq!(signer, case.chair.id);
     case.assert_notified(&case.pi, "已核准").await;
+    let open: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE related_entity_id = $1 AND priority > 0",
+    )
+    .bind(case.amendment)
+    .fetch_one(&case.app.db_pool)
+    .await
+    .expect("count todos");
+    assert_eq!(open, 0, "核准後不應再有人待處理");
 }
 
 #[tokio::test]

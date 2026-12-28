@@ -11,8 +11,9 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
+        refresh_stage_todos,
         stock::StorageDriftEvent,
-        AccountingService, AuditService, NotificationService, StockService,
+        AccountingService, AuditService, NotificationService, StageEntity, StockService,
     },
     AppError, Result,
 };
@@ -512,6 +513,7 @@ impl DocumentService {
         Self::log_status_change_tx(&mut tx, actor, "DOC_SUBMIT", "", &document, &lines).await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(id)).await;
 
         Self::get_by_id(pool, id).await
     }
@@ -590,6 +592,7 @@ impl DocumentService {
             .await?;
 
             tx.commit().await?;
+            refresh_stage_todos(pool, StageEntity::Document(id)).await;
             tracing::info!(
                 "[ADJ Approval] Document {} approved by warehouse manager, awaiting admin approval",
                 id
@@ -666,6 +669,7 @@ impl DocumentService {
         }
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(id)).await;
 
         // 儲位帳失真 → commit 之後才通知（缺 row 的靜默放行路徑；行為不變，只是讓它出聲）。
         notify_storage_drift_after_commit(pool, &stock_drift, approved_by).await;
@@ -778,6 +782,7 @@ impl DocumentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(id)).await;
 
         // 儲位帳失真 → commit 之後才通知（理由同 `approve`）
         notify_storage_drift_after_commit(pool, &stock_drift, admin_id).await;
@@ -853,6 +858,7 @@ impl DocumentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(id)).await;
 
         tracing::info!(
             "[ADJ Admin Reject] Document {} rejected by admin {}. Reason: {}",
@@ -894,6 +900,7 @@ impl DocumentService {
             .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(id)).await;
 
         Self::get_by_id(pool, id).await
     }

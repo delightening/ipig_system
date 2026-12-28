@@ -6,7 +6,8 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use erp_backend::services::NotificationService;
+use erp_backend::models::NotificationType;
+use erp_backend::services::{EventContext, NotificationPayload, NotificationService};
 
 #[path = "common/test_db.rs"]
 mod test_db;
@@ -58,6 +59,31 @@ async fn count_notifications(pool: &PgPool, user_id: Uuid, entity_id: Uuid) -> i
     .expect("count notifications")
 }
 
+/// 直接派送一個事件（這兩個事件的收件流程已改走關卡待辦，路由機制仍由此驗證）。
+async fn dispatch(
+    svc: &NotificationService,
+    event_type: &str,
+    entity_type: &str,
+    entity_id: Uuid,
+) -> i32 {
+    svc.dispatch_event(
+        event_type,
+        &EventContext {
+            entity_id: Some(entity_id),
+            ..Default::default()
+        },
+        NotificationPayload {
+            notification_type: NotificationType::DocumentApproval,
+            title: "派送測試".to_string(),
+            content: Some("派送測試".to_string()),
+            related_entity_type: Some(entity_type.to_string()),
+            related_entity_id: Some(entity_id),
+        },
+    )
+    .await
+    .expect("dispatch_event")
+}
+
 /// 角色型路由：WAREHOUSE_MANAGER 透過 dispatcher 收到正好 1 則 document_submitted 站內通知。
 #[tokio::test]
 async fn document_submitted_routes_to_warehouse_manager_via_dispatcher() {
@@ -67,10 +93,7 @@ async fn document_submitted_routes_to_warehouse_manager_via_dispatcher() {
 
     let doc_id = Uuid::new_v4();
     let svc = NotificationService::new(pool.clone());
-    let count = svc
-        .notify_document_submitted(doc_id, "PO-DISP-TEST", "PO", "tester")
-        .await
-        .expect("notify_document_submitted");
+    let count = dispatch(&svc, "document_submitted", "document", doc_id).await;
 
     assert!(count >= 1, "應至少建立 1 則站內通知，實得 {count}");
 
@@ -148,9 +171,7 @@ async fn dispatcher_dedups_multi_rule_same_user() {
 
     let doc_id = Uuid::new_v4();
     let svc = NotificationService::new(pool.clone());
-    svc.notify_document_submitted(doc_id, "PO-DEDUP", "PO", "tester")
-        .await
-        .expect("notify_document_submitted");
+    dispatch(&svc, "document_submitted", "document", doc_id).await;
 
     let n = count_notifications(&pool, user, doc_id).await;
     assert_eq!(n, 1, "多規則命中同一使用者應去重為 1 則，實得 {n}");
@@ -419,9 +440,7 @@ async fn dispatch_email_channel_enqueues_outbox_email() {
     .await
     .expect("seed overtime");
     let svc = NotificationService::new(pool.clone());
-    svc.notify_overtime_submitted(ot_id, "申請人甲", "2026-07-01", 2.0)
-        .await
-        .expect("notify_overtime_submitted");
+    dispatch(&svc, "overtime_submitted", "overtime_record", ot_id).await;
 
     // 還原 channel，避免共用 DB 下洩漏到其他測試。
     sqlx::query(

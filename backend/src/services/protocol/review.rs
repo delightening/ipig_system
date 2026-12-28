@@ -9,7 +9,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        refresh_stage_todos, AuditService, StageEntity,
     },
     AppError, Result,
 };
@@ -103,6 +103,7 @@ impl ProtocolService {
         )
         .await?;
 
+        refresh_stage_todos(pool, StageEntity::Protocol(req.protocol_id)).await;
         Ok(assignment)
     }
 

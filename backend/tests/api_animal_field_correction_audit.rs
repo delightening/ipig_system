@@ -624,7 +624,7 @@ async fn pending_correction_is_a_todo_for_reviewers_until_reviewed() {
     }
 }
 
-/// 接上待辦之前就已送出的申請沒有待辦，由每日排程補上；重跑不可重複。
+/// 接上待辦之前就已送出的申請沒有待辦，由排程補上；重跑不可重複。
 #[tokio::test]
 #[serial]
 async fn sync_backfills_todo_for_requests_created_before_the_hook() {
@@ -647,7 +647,7 @@ async fn sync_backfills_todo_for_requests_created_before_the_hook() {
 
     let svc = erp_backend::services::NotificationService::new(app.db_pool.clone());
     for _ in 0..2 {
-        svc.sync_pending_field_corrections().await.expect("sync");
+        svc.sync_open_stage_todos().await.expect("sync");
         assert_eq!(pending_todo_count(&app, &reviewer, &request_id).await, 1);
     }
 }

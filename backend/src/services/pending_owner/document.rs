@@ -200,6 +200,57 @@ impl CandidateCache {
     }
 }
 
+/// 一張單據目前這一關的處理人，供待辦清單使用（`notification/stage_rules.rs`）。
+pub(crate) struct DocumentStageRecipients {
+    pub doc_type: DocType,
+    /// 這一關要做的事，例「待倉管核准」。
+    pub action: &'static str,
+    pub recipients: Vec<Uuid>,
+}
+
+/// 單筆版：與 [`resolve_for_documents`] 共用同一組關卡與職務分離判準，但回傳 user id。
+/// 單據狀態從呼叫端的 `tx` 讀，才看得到同一交易內剛寫入的狀態。
+pub(crate) async fn stage_recipients_for_document(
+    pool: &PgPool,
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: Uuid,
+) -> Result<Option<DocumentStageRecipients>, AppError> {
+    let row = sqlx::query_as::<_, DocumentStageRow>(
+        r#"
+        SELECT id, doc_type, status, created_by, approved_by, system_generated,
+               reverses_doc_id, requires_manager_approval, manager_approval_status,
+               created_at, updated_at, approved_at
+        FROM documents
+        WHERE id = $1
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = row else { return Ok(None) };
+    let Some(stage) = stage_of(&row) else {
+        return Ok(None);
+    };
+    let excluded = sod_excluded(&row, stage);
+    let recipients = stage
+        .candidate_source()
+        .resolve(pool)
+        .await?
+        .into_iter()
+        .map(|(uid, _)| uid)
+        .filter(|uid| !excluded.contains(uid))
+        .collect();
+    Ok(Some(DocumentStageRecipients {
+        doc_type: row.doc_type,
+        action: match stage {
+            DocumentStage::Warehouse => "待倉管核准",
+            DocumentStage::Final => "待負責人終審",
+            DocumentStage::Reversal => "待核准沖銷",
+        },
+        recipients,
+    }))
+}
+
 /// 一次算出多筆單據的待處理人。
 ///
 /// 只回「真的還在等人」的那幾筆——非 `submitted` 的 id 不會出現在結果裡，

@@ -7,52 +7,9 @@ use crate::{
     models::{CreateNotificationRequest, NotificationType},
 };
 
-use super::{EventContext, NotificationPayload, NotificationService};
+use super::NotificationService;
 
 impl NotificationService {
-    /// 通知採購單已提交（依 notification_routing 表判斷收件角色）
-    pub async fn notify_document_submitted(
-        &self,
-        document_id: Uuid,
-        document_no: &str,
-        doc_type: &str,
-        creator_name: &str,
-    ) -> Result<i32, AppError> {
-        let type_text = match doc_type {
-            "PO" => "採購單",
-            "PR" => "採購退貨",
-            "SO" => "銷貨單",
-            _ => doc_type,
-        };
-        let title = format!("[iPig] 新{}待審核 - {}", type_text, document_no);
-        let content = format!(
-            "有新的{}待審核。\n\n單據編號：{}\n建立者：{}",
-            type_text, document_no, creator_name
-        );
-
-        // 統一派送：收件人與管道全由 notification_routing 決定（document_submitted → 角色型）。
-        let count = self
-            .dispatch_event(
-                "document_submitted",
-                &EventContext::default(),
-                NotificationPayload {
-                    notification_type: NotificationType::DocumentApproval,
-                    title,
-                    content: Some(content),
-                    related_entity_type: Some("document".to_string()),
-                    related_entity_id: Some(document_id),
-                },
-            )
-            .await?;
-
-        tracing::info!(
-            "[Notification] {}提交通知已發送給 {} 位收件者",
-            type_text,
-            count
-        );
-        Ok(count)
-    }
-
     /// 通知倉管人員：已核准的採購單尚未建立入庫單（未入庫提醒）
     ///
     /// 每張 PO **每一輪**只通知一次：dedup 只跳過置頂中（`priority > 0`）的既有通知，

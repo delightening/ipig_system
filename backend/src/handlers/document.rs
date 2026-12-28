@@ -179,22 +179,6 @@ pub async fn submit_document(
     let actor = ActorContext::User(current_user.clone());
     let document = DocumentService::submit(&state.db, &actor, id).await?;
 
-    // 非同步通知 WAREHOUSE_MANAGER
-    let db = state.db.clone();
-    let doc_id = document.document.id;
-    let doc_no = document.document.doc_no.clone();
-    let doc_type = document.document.doc_type.prefix().to_string();
-    let creator_name = document.created_by_name.clone();
-    tokio::spawn(async move {
-        let svc = NotificationService::new(db);
-        if let Err(e) = svc
-            .notify_document_submitted(doc_id, &doc_no, &doc_type, &creator_name)
-            .await
-        {
-            tracing::warn!("發送單據提交通知失敗: {e}");
-        }
-    });
-
     Ok(Json(document))
 }
 

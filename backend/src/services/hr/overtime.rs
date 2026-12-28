@@ -14,7 +14,7 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        refresh_stage_todos, AuditService, StageEntity,
     },
     Result,
 };
@@ -710,6 +710,7 @@ impl HrService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Overtime(id)).await;
 
         Self::get_overtime_inner(pool, id).await
     }
@@ -1059,6 +1060,7 @@ impl HrService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Overtime(id)).await;
 
         Self::get_overtime_inner(pool, id).await
     }
@@ -1461,6 +1463,7 @@ impl HrService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Overtime(id)).await;
 
         Self::get_overtime_inner(pool, id).await
     }
