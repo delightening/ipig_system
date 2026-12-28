@@ -1,4 +1,4 @@
-//! 單據、加班、計畫審查的關卡待辦：每一關只有該處理的人會在「待處理」看到，換關或結束就消失。
+//! 單據、加班、計畫審查、動物轉讓與安樂死的關卡待辦：每一關只有該處理的人會在「待處理」看到，換關或結束就消失。
 //!
 //! 變更申請走完整流程的驗證在 `api_amendment_signoff.rs`。
 
@@ -8,8 +8,8 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use erp_backend::constants::{
-    ROLE_DIRECTOR, ROLE_EXPERIMENT_STAFF, ROLE_IACUC_STAFF, ROLE_PI, ROLE_REVIEWER, ROLE_VET,
-    ROLE_WAREHOUSE_MANAGER,
+    ROLE_DIRECTOR, ROLE_EXPERIMENT_STAFF, ROLE_IACUC_CHAIR, ROLE_IACUC_STAFF, ROLE_PI,
+    ROLE_REVIEWER, ROLE_VET, ROLE_WAREHOUSE_MANAGER,
 };
 use erp_backend::middleware::{ActorContext, CurrentUser};
 use erp_backend::models::CreateOvertimeRequest;
@@ -302,4 +302,170 @@ async fn sweep_backfills_and_clears_without_duplicates() {
         .expect("cancel behind the service");
     svc.sync_open_stage_todos().await.expect("third sweep");
     assert_no_todo(&pool, manager, doc, "已作廢").await;
+}
+
+async fn seed_protocol(pool: &PgPool, pi: Uuid) -> String {
+    let id = Uuid::new_v4();
+    let iacuc = format!("STI-{}", &id.simple().to_string()[..12]);
+    sqlx::query(
+        "INSERT INTO protocols (id, protocol_no, iacuc_no, title, status, pi_user_id, created_by) \
+         VALUES ($1, $2, $3, '關卡待辦測試計畫', 'APPROVED', $4, $4)",
+    )
+    .bind(id)
+    .bind(format!("STP-{}", &id.simple().to_string()[..12]))
+    .bind(&iacuc)
+    .bind(pi)
+    .execute(pool)
+    .await
+    .expect("seed protocol");
+    iacuc
+}
+
+async fn seed_animal(pool: &PgPool, iacuc: &str, status: &str, creator: Uuid) -> Uuid {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO animals \
+             (id, ear_tag, breed, gender, entry_date, iacuc_no, status, created_by) \
+         VALUES ($1, $2, 'miniature', 'male', '2026-01-01', $3, $4::animal_status, $5)",
+    )
+    .bind(id)
+    .bind(format!("T{}", &id.simple().to_string()[..7]))
+    .bind(iacuc)
+    .bind(status)
+    .bind(creator)
+    .execute(pool)
+    .await
+    .expect("seed animal");
+    id
+}
+
+async fn set_transfer_status(pool: &PgPool, id: Uuid, status: &str) {
+    sqlx::query("UPDATE animal_transfers SET status = $2::animal_transfer_status WHERE id = $1")
+        .bind(id)
+        .bind(status)
+        .execute(pool)
+        .await
+        .expect("set transfer status");
+    refresh_stage_todos(pool, StageEntity::AnimalTransfer(id)).await;
+}
+
+/// 轉讓依序等獸醫、執行秘書、轉出計畫 PI、執行秘書；動物中途離場就不再等人。
+#[tokio::test]
+#[serial]
+async fn transfer_todo_follows_each_step() {
+    let pool = setup().await;
+    let staff = user_with_role(&pool, ROLE_IACUC_STAFF).await;
+    let vet = user_with_role(&pool, ROLE_VET).await;
+    let pi = user_with_role(&pool, ROLE_PI).await;
+    let other_pi = user_with_role(&pool, ROLE_PI).await;
+    let iacuc = seed_protocol(&pool, pi).await;
+    let to_iacuc = seed_protocol(&pool, other_pi).await;
+    let animal = seed_animal(&pool, &iacuc, "completed", staff).await;
+    let transfer = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO animal_transfers \
+             (id, animal_id, from_iacuc_no, to_iacuc_no, initiated_by, reason) \
+         VALUES ($1, $2, $3, $4, $5, '測試')",
+    )
+    .bind(transfer)
+    .bind(animal)
+    .bind(&iacuc)
+    .bind(&to_iacuc)
+    .bind(staff)
+    .execute(&pool)
+    .await
+    .expect("seed transfer");
+
+    set_transfer_status(&pool, transfer, "pending").await;
+    assert_todo(&pool, vet, transfer, "待獸醫評估").await;
+    assert_no_todo(&pool, staff, transfer, "輪到獸醫").await;
+
+    set_transfer_status(&pool, transfer, "vet_evaluated").await;
+    assert_todo(&pool, staff, transfer, "待指定轉入計畫").await;
+    assert_no_todo(&pool, vet, transfer, "獸醫已評估").await;
+
+    set_transfer_status(&pool, transfer, "plan_assigned").await;
+    assert_todo(&pool, pi, transfer, "待計畫主持人同意").await;
+    assert_no_todo(&pool, staff, transfer, "輪到 PI").await;
+    assert_no_todo(&pool, other_pi, transfer, "轉入 PI 還打不開動物頁").await;
+
+    set_transfer_status(&pool, transfer, "pi_approved").await;
+    assert_todo(&pool, staff, transfer, "待完成轉讓").await;
+    assert_no_todo(&pool, pi, transfer, "PI 已同意").await;
+
+    sqlx::query("UPDATE animals SET status = 'sudden_death' WHERE id = $1")
+        .bind(animal)
+        .execute(&pool)
+        .await
+        .expect("animal died");
+    NotificationService::new(pool.clone())
+        .sync_open_stage_todos()
+        .await
+        .expect("sweep");
+    assert_no_todo(&pool, staff, transfer, "動物已離場，轉讓無法完成").await;
+}
+
+async fn set_order_status(pool: &PgPool, id: Uuid, status: &str) {
+    sqlx::query("UPDATE euthanasia_orders SET status = $2::euthanasia_order_status WHERE id = $1")
+        .bind(id)
+        .bind(status)
+        .execute(pool)
+        .await
+        .expect("set order status");
+    refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(id)).await;
+}
+
+/// 安樂死單依序等 PI、指定的主席、執行人員。
+#[tokio::test]
+#[serial]
+async fn euthanasia_todo_follows_each_step() {
+    let pool = setup().await;
+    let vet = user_with_role(&pool, ROLE_VET).await;
+    let pi = user_with_role(&pool, ROLE_PI).await;
+    let chair = user_with_role(&pool, ROLE_IACUC_CHAIR).await;
+    let other_chair = user_with_role(&pool, ROLE_IACUC_CHAIR).await;
+    let executor = user_with_role(&pool, ROLE_EXPERIMENT_STAFF).await;
+    let iacuc = seed_protocol(&pool, pi).await;
+    let animal = seed_animal(&pool, &iacuc, "in_experiment", vet).await;
+    let order = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO euthanasia_orders \
+             (id, animal_id, vet_user_id, pi_user_id, reason, deadline_at) \
+         VALUES ($1, $2, $3, $4, '測試', now() + interval '1 day')",
+    )
+    .bind(order)
+    .bind(animal)
+    .bind(vet)
+    .bind(pi)
+    .execute(&pool)
+    .await
+    .expect("seed order");
+
+    set_order_status(&pool, order, "pending_pi").await;
+    assert_todo(&pool, pi, order, "待計畫主持人回覆").await;
+    assert_no_todo(&pool, vet, order, "可撤回不算輪到開單獸醫").await;
+
+    sqlx::query(
+        "INSERT INTO euthanasia_appeals \
+             (order_id, pi_user_id, reason, chair_user_id, chair_deadline_at) \
+         VALUES ($1, $2, '暫緩', $3, now() + interval '1 day')",
+    )
+    .bind(order)
+    .bind(pi)
+    .bind(chair)
+    .execute(&pool)
+    .await
+    .expect("seed appeal");
+    set_order_status(&pool, order, "chair_arbitration").await;
+    assert_todo(&pool, chair, order, "待裁決").await;
+    assert_no_todo(&pool, other_chair, order, "只有指定的主席").await;
+    assert_no_todo(&pool, pi, order, "PI 已回覆").await;
+
+    set_order_status(&pool, order, "approved").await;
+    assert_todo(&pool, executor, order, "待執行").await;
+    assert_todo(&pool, vet, order, "待執行").await;
+    assert_no_todo(&pool, chair, order, "已裁決").await;
+
+    set_order_status(&pool, order, "executed").await;
+    assert_no_todo(&pool, executor, order, "已執行").await;
 }

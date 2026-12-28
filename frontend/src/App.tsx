@@ -124,7 +124,9 @@ const AnimalsPage = lazy(() => import('@/pages/animals/AnimalsPage').then(m => (
 const AvailablePigsPage = lazy(() => import('@/pages/animals/AvailablePigsPage').then(m => ({ default: m.AvailablePigsPage })))
 const ReservationPlanningPage = lazy(() => import('@/pages/animals/ReservationPlanningPage').then(m => ({ default: m.ReservationPlanningPage })))
 const AnimalDetailPage = lazy(() => import('@/pages/animals/AnimalDetailPage').then(m => ({ default: m.AnimalDetailPage })))
-const EuthanasiaOrderRedirectPage = lazy(() => import('@/pages/animals/EuthanasiaOrderRedirectPage').then(m => ({ default: m.EuthanasiaOrderRedirectPage })))
+const EuthanasiaOrderRedirectPage = lazy(() => import('@/pages/animals/AnimalRecordRedirectPages').then(m => ({ default: m.EuthanasiaOrderRedirectPage })))
+const AnimalTransferRedirectPage = lazy(() => import('@/pages/animals/AnimalRecordRedirectPages').then(m => ({ default: m.AnimalTransferRedirectPage })))
+const EmergencyMedicationRedirectPage = lazy(() => import('@/pages/animals/AnimalRecordRedirectPages').then(m => ({ default: m.EmergencyMedicationRedirectPage })))
 const AnimalEditPage = lazy(() => import('@/pages/animals/AnimalEditPage').then(m => ({ default: m.AnimalEditPage })))
 const AnimalSourcesPage = lazy(() => import('@/pages/animals/AnimalSourcesPage').then(m => ({ default: m.AnimalSourcesPage })))
 
@@ -541,7 +543,9 @@ function App() {
                         頁內操作另由 <Can permission="animal.planning.manage"> 個別守（僅執秘）。 */}
                     <Route path="/animals/reservation-planning" element={<RequirePermission permission="animal.planning.view" fallback="redirect"><ReservationPlanningPage /></RequirePermission>} />
                     <Route path="/animals/:id" element={<AnimalDetailPage />} />
-                    {/* 安樂死通知的落點：單據 id → 所屬動物頁 */}
+                    {/* 待處理與通知的落點：紀錄 id → 所屬動物頁 */}
+                    <Route path="/animals/transfers/:id" element={<AnimalTransferRedirectPage />} />
+                    <Route path="/animals/observations/:id" element={<EmergencyMedicationRedirectPage />} />
                     <Route path="/euthanasia/orders/:id" element={<EuthanasiaOrderRedirectPage />} />
                     <Route path="/animals/:id/edit" element={<GuestBlock><AnimalEditPage /></GuestBlock>} />
                     <Route path="/animal-sources" element={<AnimalSourcesPage />} />

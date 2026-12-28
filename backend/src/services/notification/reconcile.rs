@@ -37,10 +37,13 @@ const KNOWN_ENTITY_TYPES: &[&str] = &[
     "equipment_disposal",
     "equipment_idle_request",
     "animal_field_correction",
-    // 下列三種由 `stages.rs::sync_open_stage_todos` 定期重算並解除，不需要 UNION 分支
+    // 下列由 `stages.rs::sync_open_stage_todos` 定期重算並解除，不需要 UNION 分支
     "overtime_record",
     "protocol",
     "amendment",
+    "animal_transfer",
+    "emergency_medication",
+    "euthanasia_order",
 ];
 
 /// 一筆待降級的置頂通知（供 dry-run 列印與 log）。

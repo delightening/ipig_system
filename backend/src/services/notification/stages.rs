@@ -43,7 +43,7 @@ use crate::models::{
 use crate::repositories::pending_owner as candidates;
 
 use super::dispatcher::{EventContext, NotificationPayload};
-use super::{stage_rules, NotificationService};
+use super::{stage_rules, stage_rules_animal, NotificationService};
 
 /// 會產生「等某人動作」關卡的業務實體。
 ///
@@ -71,6 +71,12 @@ pub enum StageEntity {
     Protocol(Uuid),
     /// 變更申請：分類、獸醫、委員、召集人與補件。
     Amendment(Uuid),
+    /// 動物轉讓：獸醫評估、指定計畫、PI 同意、完成。
+    AnimalTransfer(Uuid),
+    /// 緊急給藥（觀察紀錄）：待獸醫追認。
+    EmergencyMedication(Uuid),
+    /// 安樂死單：PI 回覆、暫緩裁決、執行。
+    EuthanasiaOrder(Uuid),
 }
 
 impl StageEntity {
@@ -85,6 +91,9 @@ impl StageEntity {
             Self::Overtime(_) => "overtime_record",
             Self::Protocol(_) => "protocol",
             Self::Amendment(_) => "amendment",
+            Self::AnimalTransfer(_) => "animal_transfer",
+            Self::EmergencyMedication(_) => "emergency_medication",
+            Self::EuthanasiaOrder(_) => "euthanasia_order",
         }
     }
 
@@ -97,13 +106,16 @@ impl StageEntity {
             | Self::Document(id)
             | Self::Overtime(id)
             | Self::Protocol(id)
-            | Self::Amendment(id) => id,
+            | Self::Amendment(id)
+            | Self::AnimalTransfer(id)
+            | Self::EmergencyMedication(id)
+            | Self::EuthanasiaOrder(id) => id,
         }
     }
 
     /// 對應的 `notification_routing` 事件碼，**只用來決定 email 管道**，不決定收件人。
     ///
-    /// `None` ＝ 該關卡沒有對應的路由事件（例：安樂死是固定通知），只發站內。
+    /// `None` ＝ 該關卡沒有對應的路由事件（例：動物轉讓），只發站內。
     fn channel_event(self) -> Option<&'static str> {
         match self {
             Self::EquipmentDisposal(_) => Some("equipment_disposal"),
@@ -111,8 +123,13 @@ impl StageEntity {
             Self::MaintenanceRecord(_) => Some("equipment_maintenance_review"),
             Self::Document(_) => Some("document_submitted"),
             Self::Overtime(_) => Some("overtime_submitted"),
-            // 計畫與變更申請的寄信仍由各自的狀態通知負責，這裡不重複寄
-            Self::AnimalFieldCorrection(_) | Self::Protocol(_) | Self::Amendment(_) => None,
+            // 計畫、變更申請、緊急給藥與安樂死的寄信仍由各自的通知負責，這裡不重複寄
+            Self::AnimalFieldCorrection(_)
+            | Self::Protocol(_)
+            | Self::Amendment(_)
+            | Self::AnimalTransfer(_)
+            | Self::EmergencyMedication(_)
+            | Self::EuthanasiaOrder(_) => None,
         }
     }
 }
@@ -157,6 +174,13 @@ async fn resolve_stage(
         StageEntity::Overtime(id) => stage_rules::overtime_stage(pool, tx, id).await,
         StageEntity::Protocol(id) => stage_rules::protocol_stage(pool, tx, id).await,
         StageEntity::Amendment(id) => stage_rules::amendment_stage(pool, tx, id).await,
+        StageEntity::AnimalTransfer(id) => stage_rules_animal::transfer_stage(pool, tx, id).await,
+        StageEntity::EmergencyMedication(id) => {
+            stage_rules_animal::emergency_stage(pool, tx, id).await
+        }
+        StageEntity::EuthanasiaOrder(id) => {
+            stage_rules_animal::euthanasia_stage(pool, tx, id).await
+        }
     }
 }
 
@@ -533,10 +557,20 @@ impl NotificationService {
                     'VET_REVIEW', 'CLASSIFIED', 'UNDER_REVIEW', 'PENDING_CHAIR',
                     'REVISION_REQUIRED')
             UNION
+            SELECT 'animal_transfer', id FROM animal_transfers
+                WHERE status IN ('pending', 'vet_evaluated', 'plan_assigned', 'pi_approved')
+            UNION
+            SELECT 'emergency_medication', id FROM animal_observations
+                WHERE emergency_status = 'pending_review' AND deleted_at IS NULL
+            UNION
+            SELECT 'euthanasia_order', id FROM euthanasia_orders
+                WHERE status IN ('pending_pi', 'appealed', 'chair_arbitration', 'approved')
+            UNION
             SELECT related_entity_type, related_entity_id FROM notifications
                 WHERE priority > 0 AND recipient_role = $1 AND related_entity_id IS NOT NULL
                   AND related_entity_type IN ('animal_field_correction', 'document',
-                      'overtime_record', 'protocol', 'amendment')
+                      'overtime_record', 'protocol', 'amendment', 'animal_transfer',
+                      'emergency_medication', 'euthanasia_order')
             "#,
         )
         .bind(RECIPIENT_ROLE_APPROVER)
@@ -551,6 +585,9 @@ impl NotificationService {
                 "overtime_record" => StageEntity::Overtime(id),
                 "protocol" => StageEntity::Protocol(id),
                 "amendment" => StageEntity::Amendment(id),
+                "animal_transfer" => StageEntity::AnimalTransfer(id),
+                "emergency_medication" => StageEntity::EmergencyMedication(id),
+                "euthanasia_order" => StageEntity::EuthanasiaOrder(id),
                 _ => continue,
             };
             match self.sync_stage_todos(entity).await {

@@ -20,7 +20,7 @@ type Tx<'a, 'b> = &'a mut Transaction<'b, Postgres>;
 /// 送審、退補與狀態推進的權限（`handlers/protocol/crud.rs`、`handlers/amendment.rs`）。
 const CHANGE_STATUS: &str = "aup.protocol.change_status";
 
-async fn holders(pool: &PgPool, permission: &str) -> Result<Vec<Uuid>, AppError> {
+pub(super) async fn holders(pool: &PgPool, permission: &str) -> Result<Vec<Uuid>, AppError> {
     let users = candidates::list_users_with_permission(pool, permission).await?;
     Ok(users.into_iter().map(|(id, _)| id).collect())
 }
