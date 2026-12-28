@@ -43,7 +43,7 @@ use crate::models::{
 use crate::repositories::pending_owner as candidates;
 
 use super::dispatcher::{EventContext, NotificationPayload};
-use super::{stage_rules, stage_rules_animal, NotificationService};
+use super::{stage_rules, stage_rules_admin, stage_rules_animal, NotificationService};
 
 /// 會產生「等某人動作」關卡的業務實體。
 ///
@@ -77,6 +77,14 @@ pub enum StageEntity {
     EmergencyMedication(Uuid),
     /// 安樂死單：PI 回覆、暫緩裁決、執行。
     EuthanasiaOrder(Uuid),
+    /// 人員訓練紀錄：待主管核對。
+    TrainingRecord(Uuid),
+    /// 計畫主持人帳號開通信：待核准寄出。
+    PiInvite(Uuid),
+    /// 管制文件：待核准發行。
+    ControlledDocument(Uuid),
+    /// 變更管制申請：待核准。
+    ChangeRequest(Uuid),
 }
 
 impl StageEntity {
@@ -94,6 +102,10 @@ impl StageEntity {
             Self::AnimalTransfer(_) => "animal_transfer",
             Self::EmergencyMedication(_) => "emergency_medication",
             Self::EuthanasiaOrder(_) => "euthanasia_order",
+            Self::TrainingRecord(_) => "training_record",
+            Self::PiInvite(_) => "pi_account_invite",
+            Self::ControlledDocument(_) => "controlled_document",
+            Self::ChangeRequest(_) => "change_request",
         }
     }
 
@@ -109,7 +121,11 @@ impl StageEntity {
             | Self::Amendment(id)
             | Self::AnimalTransfer(id)
             | Self::EmergencyMedication(id)
-            | Self::EuthanasiaOrder(id) => id,
+            | Self::EuthanasiaOrder(id)
+            | Self::TrainingRecord(id)
+            | Self::PiInvite(id)
+            | Self::ControlledDocument(id)
+            | Self::ChangeRequest(id) => id,
         }
     }
 
@@ -129,7 +145,11 @@ impl StageEntity {
             | Self::Amendment(_)
             | Self::AnimalTransfer(_)
             | Self::EmergencyMedication(_)
-            | Self::EuthanasiaOrder(_) => None,
+            | Self::EuthanasiaOrder(_)
+            | Self::TrainingRecord(_)
+            | Self::PiInvite(_)
+            | Self::ControlledDocument(_)
+            | Self::ChangeRequest(_) => None,
         }
     }
 }
@@ -180,6 +200,14 @@ async fn resolve_stage(
         }
         StageEntity::EuthanasiaOrder(id) => {
             stage_rules_animal::euthanasia_stage(pool, tx, id).await
+        }
+        StageEntity::TrainingRecord(id) => stage_rules_admin::training_stage(pool, tx, id).await,
+        StageEntity::PiInvite(id) => stage_rules_admin::pi_invite_stage(pool, tx, id).await,
+        StageEntity::ControlledDocument(id) => {
+            stage_rules_admin::controlled_document_stage(pool, tx, id).await
+        }
+        StageEntity::ChangeRequest(id) => {
+            stage_rules_admin::change_request_stage(pool, tx, id).await
         }
     }
 }
@@ -566,11 +594,22 @@ impl NotificationService {
             SELECT 'euthanasia_order', id FROM euthanasia_orders
                 WHERE status IN ('pending_pi', 'appealed', 'chair_arbitration', 'approved')
             UNION
+            SELECT 'training_record', id FROM training_records WHERE verified_at IS NULL
+            UNION
+            SELECT 'pi_account_invite', id FROM pi_account_invites WHERE status = 'pending'
+            UNION
+            SELECT 'controlled_document', id FROM controlled_documents
+                WHERE status = 'under_review'
+            UNION
+            SELECT 'change_request', id FROM change_requests
+                WHERE status IN ('submitted', 'under_review')
+            UNION
             SELECT related_entity_type, related_entity_id FROM notifications
                 WHERE priority > 0 AND recipient_role = $1 AND related_entity_id IS NOT NULL
                   AND related_entity_type IN ('animal_field_correction', 'document',
                       'overtime_record', 'protocol', 'amendment', 'animal_transfer',
-                      'emergency_medication', 'euthanasia_order')
+                      'emergency_medication', 'euthanasia_order', 'training_record',
+                      'pi_account_invite', 'controlled_document', 'change_request')
             "#,
         )
         .bind(RECIPIENT_ROLE_APPROVER)
@@ -588,6 +627,10 @@ impl NotificationService {
                 "animal_transfer" => StageEntity::AnimalTransfer(id),
                 "emergency_medication" => StageEntity::EmergencyMedication(id),
                 "euthanasia_order" => StageEntity::EuthanasiaOrder(id),
+                "training_record" => StageEntity::TrainingRecord(id),
+                "pi_account_invite" => StageEntity::PiInvite(id),
+                "controlled_document" => StageEntity::ControlledDocument(id),
+                "change_request" => StageEntity::ChangeRequest(id),
                 _ => continue,
             };
             match self.sync_stage_todos(entity).await {

@@ -144,6 +144,14 @@ describe('notificationTargetPath', () => {
         expect(notificationTargetPath({ related_entity_type: 'animal_transfer' })).toBeNull()
     })
 
+    it('訓練核對、開通信、管制文件與變更管制落在各自的核准畫面', () => {
+        const path = (type: string) => notificationTargetPath({ related_entity_type: type })
+        expect(path('training_record')).toBe('/hr/training-records')
+        expect(path('pi_account_invite')).toBe('/protocols?tab=pi-invites')
+        expect(path('controlled_document')).toBe('/admin/document-control')
+        expect(path('change_request')).toBe('/admin/change-control')
+    })
+
     it('特休與補休到期提醒落在請假頁', () => {
         expect(
             notificationTargetPath({ related_entity_type: 'balance_expiry', related_entity_id: 'x' }),

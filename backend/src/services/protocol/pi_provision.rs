@@ -14,7 +14,7 @@ use crate::{
     models::{audit_diff::DataDiff, Protocol, User},
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, AuthService, EmailService,
+        refresh_stage_todos, AuditService, AuthService, EmailService, StageEntity,
     },
     AppError, Result,
 };
@@ -53,6 +53,7 @@ impl ProtocolService {
             })?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::PiInvite(invite_id)).await;
         Ok(email)
     }
 
@@ -293,22 +294,28 @@ impl ProtocolService {
         .await?;
 
         // 待核准開通信（覆蓋同計畫舊 pending）
-        sqlx::query("DELETE FROM pi_account_invites WHERE protocol_id = $1 AND status = 'pending'")
-            .bind(protocol_id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query(
+        let replaced: Vec<Uuid> = sqlx::query_scalar(
+            "DELETE FROM pi_account_invites WHERE protocol_id = $1 AND status = 'pending' RETURNING id",
+        )
+        .bind(protocol_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let invite_id: Uuid = sqlx::query_scalar(
             r#"INSERT INTO pi_account_invites (protocol_id, pi_user_id, email, status, provisioned_by, provisioned_at)
-               VALUES ($1, $2, $3, 'pending', $4, NOW())"#,
+               VALUES ($1, $2, $3, 'pending', $4, NOW())
+               RETURNING id"#,
         )
         .bind(protocol_id)
         .bind(pi_user_id)
         .bind(&email)
         .bind(provisioned_by)
-        .execute(&mut *tx)
+        .fetch_one(&mut *tx)
         .await?;
 
         tx.commit().await?;
+        for id in replaced.into_iter().chain([invite_id]) {
+            refresh_stage_todos(pool, StageEntity::PiInvite(id)).await;
+        }
 
         Ok((pi_user_id, email, created_new_account))
     }

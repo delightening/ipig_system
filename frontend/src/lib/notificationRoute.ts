@@ -70,11 +70,18 @@ export function notificationTargetPath(notification: {
             return '/equipment?tab=idle'
         case 'animal_field_correction':
             return '/animals/animal-field-corrections'
+        case 'pi_account_invite':
+            return '/protocols?tab=pi-invites'
+        case 'controlled_document':
+            return '/admin/document-control'
+        case 'change_request':
+            return '/admin/change-control'
         case 'qa_schedule_overdue':
             return '/admin/qau/schedules'
         case 'balance_expiry':
             return '/hr/leaves'
         case 'training_expiry':
+        case 'training_record':
             return '/hr/training-records'
         case 'vet_patrol_reports':
             return '/vet-patrol-reports'

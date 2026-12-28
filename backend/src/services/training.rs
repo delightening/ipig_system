@@ -13,7 +13,7 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        refresh_stage_todos, AuditService, StageEntity,
     },
     Result,
 };
@@ -238,6 +238,7 @@ impl TrainingService {
         .await?;
         Self::log_change(&mut tx, actor, "TRAINING_CREATE", None, &record).await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::TrainingRecord(record.id)).await;
 
         Ok(record)
     }
@@ -324,6 +325,7 @@ impl TrainingService {
         .await?;
         Self::log_change(&mut tx, actor, "TRAINING_VERIFY", Some(&existing), &record).await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::TrainingRecord(id)).await;
 
         Ok(record)
     }

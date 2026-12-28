@@ -8,7 +8,9 @@ use crate::models::glp_compliance::*;
 use crate::models::Protocol;
 use crate::repositories::glp_compliance as repo;
 use crate::services::audit::{ActivityLogEntry, AuditEntity};
-use crate::services::{AuditService, SignatureService, SignatureType};
+use crate::services::{
+    refresh_stage_todos, AuditService, SignatureService, SignatureType, StageEntity,
+};
 use crate::Result;
 use serde_json::Value as JsonValue;
 use sqlx::PgPool;
@@ -583,6 +585,7 @@ impl GlpComplianceService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::ChangeRequest(id)).await;
         Ok(after)
     }
 
@@ -661,6 +664,7 @@ impl GlpComplianceService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::ChangeRequest(id)).await;
         Ok(after)
     }
 

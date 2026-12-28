@@ -11,7 +11,9 @@ use crate::models::audit_diff::{AuditRedact, DataDiff};
 use crate::models::controlled_documents::*;
 use crate::repositories::controlled_documents as repo;
 use crate::services::audit::{ActivityLogEntry, AuditEntity};
-use crate::services::{AuditService, SignatureService, SignatureType};
+use crate::services::{
+    refresh_stage_todos, AuditService, SignatureService, SignatureType, StageEntity,
+};
 use crate::Result;
 
 const DOC_TYPE_SOP: &str = "sop";
@@ -228,6 +230,7 @@ impl ControlledDocumentService {
         )
         .await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::ControlledDocument(id)).await;
         Ok(after)
     }
 
@@ -348,6 +351,7 @@ impl ControlledDocumentService {
         )
         .await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::ControlledDocument(id)).await;
         Ok(after)
     }
 
