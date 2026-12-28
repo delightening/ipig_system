@@ -168,6 +168,11 @@ impl ProtocolService {
         .execute(pool)
         .await?;
 
+        crate::services::refresh_stage_todos(
+            pool,
+            crate::services::StageEntity::Protocol(protocol_id),
+        )
+        .await;
         Ok(())
     }
 }

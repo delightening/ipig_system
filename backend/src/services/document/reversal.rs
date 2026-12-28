@@ -19,8 +19,9 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
+        refresh_stage_todos,
         stock::StorageDriftEvent,
-        AccountingService, AuditService, StockService,
+        AccountingService, AuditService, StageEntity, StockService,
     },
     AppError, Result,
 };
@@ -204,6 +205,7 @@ impl DocumentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(reversal_id)).await;
         Self::get_by_id(pool, reversal_id).await
     }
 
@@ -370,6 +372,7 @@ impl DocumentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Document(reversal_id)).await;
 
         // 儲位帳失真 → commit 之後才通知（理由見 workflow.rs 的該函式說明）
         notify_storage_drift_after_commit(pool, &stock_drift, admin_id).await;

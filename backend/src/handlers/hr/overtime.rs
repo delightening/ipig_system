@@ -110,26 +110,7 @@ pub async fn submit_overtime(
 ) -> Result<Json<OvertimeWithUser>> {
     let actor = ActorContext::User(current_user.clone());
     let record = HrService::submit_overtime(&state.db, &actor, id).await?;
-    notify_overtime_reviewers(&state, &record);
     Ok(Json(record))
-}
-
-/// 背景通知目前這一關的審核人（收件人由通知路由依單據狀態決定）。
-fn notify_overtime_reviewers(state: &AppState, record: &OvertimeWithUser) {
-    let db = state.db.clone();
-    let applicant_name = record.user_name.clone();
-    let overtime_date = record.overtime_date.to_string();
-    let hours: f64 = record.hours.try_into().unwrap_or(0.0);
-    let overtime_id = record.id;
-    tokio::spawn(async move {
-        let svc = NotificationService::new(db);
-        if let Err(e) = svc
-            .notify_overtime_submitted(overtime_id, &applicant_name, &overtime_date, hours)
-            .await
-        {
-            tracing::warn!("發送加班申請通知失敗: {e}");
-        }
-    });
 }
 
 /// 核准加班申請
@@ -155,9 +136,6 @@ pub async fn approve_overtime(
     };
     let actor = ActorContext::User(current_user.clone());
     let record = HrService::approve_overtime(&state.db, &actor, id, approval_level).await?;
-    if record.status == "pending_admin" {
-        notify_overtime_reviewers(&state, &record);
-    }
     // R72-3：最終核准（approved）後通知申請人（中間階段不發）
     if record.status == "approved" {
         let db = state.db.clone();

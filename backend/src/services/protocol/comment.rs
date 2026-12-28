@@ -8,7 +8,7 @@ use crate::{
         CreateCommentRequest, ProtocolActivityType, ReplyCommentRequest, ReviewComment,
         ReviewCommentResponse,
     },
-    services::access,
+    services::{access, refresh_stage_todos, StageEntity},
     AppError, Result,
 };
 
@@ -88,6 +88,7 @@ impl ProtocolService {
             None,
         )
         .await?;
+        refresh_stage_todos(pool, StageEntity::Protocol(protocol_id)).await;
 
         Ok(comment)
     }

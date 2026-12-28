@@ -214,42 +214,6 @@ impl NotificationService {
         .await
     }
 
-    /// 通知加班申請待負責人核准（收件人依單據目前關卡決定）
-    pub async fn notify_overtime_submitted(
-        &self,
-        overtime_id: Uuid,
-        applicant_name: &str,
-        overtime_date: &str,
-        hours: f64,
-    ) -> Result<i32, AppError> {
-        let title = format!("[iPig] 新加班申請 - {}", applicant_name);
-        let content = format!(
-            "有新的加班申請待審核。\n\n申請人：{}\n加班日期：{}\n加班時數：{} 小時",
-            applicant_name, overtime_date, hours
-        );
-
-        // 統一派送：收件人與管道由 notification_routing 決定（overtime_submitted → resolver 型）。
-        let count = self
-            .dispatch_event(
-                "overtime_submitted",
-                &EventContext {
-                    entity_id: Some(overtime_id),
-                    ..Default::default()
-                },
-                NotificationPayload {
-                    notification_type: NotificationType::OvertimeApproval,
-                    title,
-                    content: Some(content),
-                    related_entity_type: Some("overtime_record".to_string()),
-                    related_entity_id: Some(overtime_id),
-                },
-            )
-            .await?;
-
-        tracing::info!("[Notification] 加班申請通知已發送給 {} 位審核者", count);
-        Ok(count)
-    }
-
     /// R72-3：通知申請人「請假已最終核准」。
     /// GDPR：僅通知 is_active 且未軟刪除的帳號（停用/已刪除不寄）。
     pub async fn notify_leave_approved(

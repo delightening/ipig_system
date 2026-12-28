@@ -25,7 +25,7 @@
 //!
 //! 那邊算「卡在誰」給**列表頁顯示**（回人名與人數），這邊算「發給誰」給**待辦清單**。
 //! 單據三關的判準已在那邊，故本模組直接呼叫它的
-//! [`crate::services::pending_owner::stage_recipients_for_document`]，不重寫一份。
+//! [`crate::services::pending_owner::document::stage_recipients_for_document`]，不重寫一份。
 //! 其餘關卡的判準目前只有本模組有；`services/pending_owner` 日後展開到同樣的關卡時，
 //! **兩邊必須收斂成一份**（TODO.md R112-7）。
 
@@ -43,14 +43,16 @@ use crate::models::{
 use crate::repositories::pending_owner as candidates;
 
 use super::dispatcher::{EventContext, NotificationPayload};
-use super::NotificationService;
+use super::{stage_rules, NotificationService};
 
 /// 會產生「等某人動作」關卡的業務實體。
 ///
-/// 變體對應 `notifications.related_entity_type`，**新增變體要同步三處**：
+/// 變體對應 `notifications.related_entity_type`，**新增變體要同步四處**：
 /// [`StageEntity::entity_type`]、`services/notification/reconcile.rs` 的
-/// `KNOWN_ENTITY_TYPES` 與其 UNION 分支、`frontend/src/lib/notificationRoute.ts` 的 case。
-/// 漏掉第二處的後果是卡死的待辦沒有安全網；漏掉第三處是點了待辦沒有落點。
+/// `KNOWN_ENTITY_TYPES` 與其 UNION 分支、
+/// [`NotificationService::sync_open_stage_todos`]、`frontend/src/lib/notificationRoute.ts` 的 case。
+/// 漏掉第二處的後果是卡死的待辦沒有安全網；漏掉第三處是既有案件補不上待辦；
+/// 漏掉第四處是點了待辦沒有落點。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StageEntity {
     /// 設備報廢申請：待核准。
@@ -61,6 +63,14 @@ pub enum StageEntity {
     MaintenanceRecord(Uuid),
     /// 動物欄位修正申請（耳號、出生日期、進場日期…）：待審核。
     AnimalFieldCorrection(Uuid),
+    /// ERP 單據：倉管核准、終審、沖銷核准。
+    Document(Uuid),
+    /// 加班申請：行政關、負責人終審。
+    Overtime(Uuid),
+    /// 計畫書：行政、獸醫、委員審查與補件。
+    Protocol(Uuid),
+    /// 變更申請：分類、獸醫、委員、召集人與補件。
+    Amendment(Uuid),
 }
 
 impl StageEntity {
@@ -71,6 +81,10 @@ impl StageEntity {
             Self::EquipmentIdle(_) => "equipment_idle_request",
             Self::MaintenanceRecord(_) => "maintenance_record",
             Self::AnimalFieldCorrection(_) => "animal_field_correction",
+            Self::Document(_) => "document",
+            Self::Overtime(_) => "overtime_record",
+            Self::Protocol(_) => "protocol",
+            Self::Amendment(_) => "amendment",
         }
     }
 
@@ -79,7 +93,11 @@ impl StageEntity {
             Self::EquipmentDisposal(id)
             | Self::EquipmentIdle(id)
             | Self::MaintenanceRecord(id)
-            | Self::AnimalFieldCorrection(id) => id,
+            | Self::AnimalFieldCorrection(id)
+            | Self::Document(id)
+            | Self::Overtime(id)
+            | Self::Protocol(id)
+            | Self::Amendment(id) => id,
         }
     }
 
@@ -91,7 +109,10 @@ impl StageEntity {
             Self::EquipmentDisposal(_) => Some("equipment_disposal"),
             Self::EquipmentIdle(_) => Some("equipment_idle_request"),
             Self::MaintenanceRecord(_) => Some("equipment_maintenance_review"),
-            Self::AnimalFieldCorrection(_) => None,
+            Self::Document(_) => Some("document_submitted"),
+            Self::Overtime(_) => Some("overtime_submitted"),
+            // 計畫與變更申請的寄信仍由各自的狀態通知負責，這裡不重複寄
+            Self::AnimalFieldCorrection(_) | Self::Protocol(_) | Self::Amendment(_) => None,
         }
     }
 }
@@ -132,6 +153,10 @@ async fn resolve_stage(
         StageEntity::EquipmentIdle(id) => idle_stage(pool, tx, id).await,
         StageEntity::MaintenanceRecord(id) => maintenance_stage(pool, tx, id).await,
         StageEntity::AnimalFieldCorrection(id) => field_correction_stage(pool, tx, id).await,
+        StageEntity::Document(id) => stage_rules::document_stage(pool, tx, id).await,
+        StageEntity::Overtime(id) => stage_rules::overtime_stage(pool, tx, id).await,
+        StageEntity::Protocol(id) => stage_rules::protocol_stage(pool, tx, id).await,
+        StageEntity::Amendment(id) => stage_rules::amendment_stage(pool, tx, id).await,
     }
 }
 
@@ -361,6 +386,7 @@ impl NotificationService {
             .unwrap_or_default();
 
         // ① 解除「還置頂、但已不在收件人名單」的——涵蓋轉關、終態、撤回、SoD 變動。
+        //    標題不同代表已轉到下一關而收件人剛好相同，舊的一併解除、由②建立新的。
         //    只降 priority 不動 is_read/read_at（理由見 reconcile.rs：會踩到 GC 條件）。
         //
         // ⚠️ `recipient_role` 這個條件不可省：同一個 `document` id 上還掛著採購單
@@ -374,7 +400,7 @@ impl NotificationService {
               AND related_entity_id = $2
               AND priority > $4
               AND recipient_role = $5
-              AND NOT (user_id = ANY($3))
+              AND (NOT (user_id = ANY($3)) OR title IS DISTINCT FROM $6)
             "#,
         )
         .bind(entity_type)
@@ -382,6 +408,7 @@ impl NotificationService {
         .bind(&desired)
         .bind(PRIORITY_NORMAL)
         .bind(RECIPIENT_ROLE_APPROVER)
+        .bind(todo.as_ref().map(|t| t.title.as_str()))
         .execute(&mut **tx)
         .await?;
 
@@ -447,6 +474,7 @@ impl NotificationService {
         };
         let ctx = EventContext {
             actor_id,
+            entity_id: Some(entity_id),
             ..Default::default()
         };
         // 查不到 / 查詢失敗 → 只發站內。email 是加值不是必要條件，不值得為它讓業務 tx 失敗。
@@ -478,23 +506,70 @@ impl NotificationService {
         }))
     }
 
-    /// 替目前所有待審的動物欄位修正申請補齊待辦，回傳處理的申請數。
+    /// 把所有「正在等人」與「還掛著待辦」的實體重新對齊一次，回傳處理的筆數。
     ///
-    /// 建立與審核時已各自同步；這支補的是那兩個時點涵蓋不到的情況：接上待辦之前就
-    /// 已送出的申請，以及申請送出後才取得審核權限的人。只補站內待辦，不寄信。
-    pub async fn sync_pending_field_corrections(&self) -> Result<usize, AppError> {
-        let ids: Vec<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM animal_field_correction_requests WHERE status = 'pending'",
+    /// 各業務動作完成時已各自同步；這支補的是那些時點涵蓋不到的情況：接上待辦之前就
+    /// 在等的案件、之後才取得權限的人、同步當下失敗，以及沒有呼叫同步的寫入路徑
+    /// （例如盤點核准自動產生的調整單）。只補站內待辦，不寄信。
+    /// 單筆失敗只記錄，不影響其他筆。設備三種由各自的流程同步，不在此列。
+    pub async fn sync_open_stage_todos(&self) -> Result<usize, AppError> {
+        let rows: Vec<(String, Uuid)> = sqlx::query_as(
+            r#"
+            SELECT 'animal_field_correction', id FROM animal_field_correction_requests
+                WHERE status = 'pending'
+            UNION
+            SELECT 'document', id FROM documents WHERE status = 'submitted'
+            UNION
+            SELECT 'overtime_record', id FROM overtime_records
+                WHERE status IN ('pending_admin_staff', 'pending_admin')
+            UNION
+            SELECT 'protocol', id FROM protocols
+                WHERE status::text IN ('SUBMITTED', 'PRE_REVIEW', 'RESUBMITTED', 'VET_REVIEW',
+                    'UNDER_REVIEW', 'REVISION_REQUIRED', 'PRE_REVIEW_REVISION_REQUIRED',
+                    'VET_REVISION_REQUIRED')
+            UNION
+            SELECT 'amendment', id FROM amendments
+                WHERE NOT is_historical AND status::text IN ('SUBMITTED', 'RESUBMITTED',
+                    'VET_REVIEW', 'CLASSIFIED', 'UNDER_REVIEW', 'PENDING_CHAIR',
+                    'REVISION_REQUIRED')
+            UNION
+            SELECT related_entity_type, related_entity_id FROM notifications
+                WHERE priority > 0 AND recipient_role = $1 AND related_entity_id IS NOT NULL
+                  AND related_entity_type IN ('animal_field_correction', 'document',
+                      'overtime_record', 'protocol', 'amendment')
+            "#,
         )
+        .bind(RECIPIENT_ROLE_APPROVER)
         .fetch_all(&self.db)
         .await?;
-        for id in &ids {
-            let mut tx = self.db.begin().await?;
-            self.sync_stage_todos_tx(&mut tx, StageEntity::AnimalFieldCorrection(*id), None)
-                .await?;
-            tx.commit().await?;
+
+        let mut synced = 0;
+        for (entity_type, id) in rows {
+            let entity = match entity_type.as_str() {
+                "animal_field_correction" => StageEntity::AnimalFieldCorrection(id),
+                "document" => StageEntity::Document(id),
+                "overtime_record" => StageEntity::Overtime(id),
+                "protocol" => StageEntity::Protocol(id),
+                "amendment" => StageEntity::Amendment(id),
+                _ => continue,
+            };
+            match self.sync_stage_todos(entity).await {
+                Ok(_) => synced += 1,
+                Err(e) => tracing::warn!(entity_type, %id, "關卡待辦對齊失敗: {e}"),
+            }
         }
-        Ok(ids.len())
+        Ok(synced)
+    }
+
+    /// 自成一個交易的 [`Self::sync_stage_todos_tx`]。
+    async fn sync_stage_todos(
+        &self,
+        entity: StageEntity,
+    ) -> Result<Option<StageEmailBatch>, AppError> {
+        let mut tx = self.db.begin().await?;
+        let emails = self.sync_stage_todos_tx(&mut tx, entity, None).await?;
+        tx.commit().await?;
+        Ok(emails)
     }
 
     /// [`Self::sync_stage_todos_tx`] 的 commit 後配套：把該批 email 寄出去。
@@ -503,5 +578,17 @@ impl NotificationService {
         let Some(batch) = batch else { return };
         self.send_routed_emails(batch.event_type, &batch.payload, &batch.recipients)
             .await;
+    }
+}
+
+/// 業務交易 commit 之後，把這筆案件的待辦對齊到最新狀態並寄出該寄的信。
+///
+/// 失敗只記錄、不回傳：業務動作已經完成，待辦晚一點由排程的
+/// [`NotificationService::sync_open_stage_todos`] 補上即可。
+pub async fn refresh_stage_todos(pool: &PgPool, entity: StageEntity) {
+    let svc = NotificationService::new(pool.clone());
+    match svc.sync_stage_todos(entity).await {
+        Ok(emails) => svc.send_stage_emails(emails).await,
+        Err(e) => tracing::warn!(?entity, "更新關卡待辦失敗: {e}"),
     }
 }

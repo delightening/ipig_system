@@ -12,8 +12,9 @@ use crate::{
     services::{
         access::{AmendmentWrite, Scoped},
         audit::{ActivityLogEntry, AuditEntity},
+        refresh_stage_todos,
         signature::DelegationRef,
-        AuditService, SignatureService,
+        AuditService, SignatureService, StageEntity,
     },
     AppError, Result,
 };
@@ -319,6 +320,7 @@ impl AmendmentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
 
         Ok(amendment)
     }
@@ -389,6 +391,7 @@ impl AmendmentService {
         };
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
         Ok(amendment)
     }
 
@@ -549,6 +552,7 @@ impl AmendmentService {
             Some("開始審查".to_string()),
         )
         .await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
 
         Ok(amendment)
     }
@@ -652,6 +656,7 @@ impl AmendmentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(amendment_id)).await;
         Ok(assignment)
     }
 
@@ -869,6 +874,7 @@ impl AmendmentService {
                 )
                 .await?;
                 tx.commit().await?;
+                refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
                 return Ok(after);
             }
         }
@@ -887,6 +893,7 @@ impl AmendmentService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
 
         Ok(amendment)
     }

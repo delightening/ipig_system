@@ -13,7 +13,7 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        refresh_stage_todos, AuditService, StageEntity,
     },
     AppError, Result,
 };
@@ -363,6 +363,7 @@ impl ProtocolService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Protocol(id)).await;
 
         Ok(after)
     }
@@ -408,6 +409,7 @@ impl ProtocolService {
         let mut tx = pool.begin().await?;
         let result = Self::change_status_tx(&mut tx, actor, id, req).await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Protocol(id)).await;
         Ok(result)
     }
 }

@@ -15,7 +15,7 @@ use crate::{
         Amendment, AmendmentChairDecision, AmendmentChairDecisionRequest, AmendmentStatus,
         AmendmentType, AmendmentVetDecision, AmendmentVetReviewRequest,
     },
-    services::{SignatureService, SignatureType},
+    services::{refresh_stage_todos, SignatureService, SignatureType, StageEntity},
     AppError, Result,
 };
 
@@ -76,6 +76,7 @@ impl AmendmentService {
         };
         let after = transition_tx(&mut tx, actor, &before, transition).await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
         Ok(after)
     }
 
@@ -108,6 +109,7 @@ impl AmendmentService {
         };
         let after = transition_tx(&mut tx, actor, &before, transition).await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::Amendment(id)).await;
         Ok(after)
     }
 }
