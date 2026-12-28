@@ -8,14 +8,14 @@ use validator::Validate;
 
 use super::{
     exit_correction::{ExitCorrection, ExitCorrectionDetails},
-    AnimalService,
+    AnimalService, AnimalWeightService,
 };
 use crate::{
     middleware::ActorContext,
     models::{
         audit_diff::DataDiff, Animal, AnimalBreed, AnimalFieldCorrectionRequestListItem,
         AnimalGender, CreateAnimalFieldCorrectionRequest, ReviewAnimalFieldCorrectionRequest,
-        CORRECTABLE_FIELDS,
+        UpdateWeightRequest, CORRECTABLE_FIELDS,
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
@@ -80,13 +80,7 @@ impl AnimalFieldCorrectionService {
         if field == "entry_date" {
             let new_date = Self::parse_entry_date(&req.new_value)?;
             let mut conn = pool.acquire().await?;
-            let earliest = Self::earliest_record_date(&mut conn, animal_id).await?;
-            super::utils::AnimalUtils::ensure_entry_date_plausible(
-                new_date,
-                crate::time::today_taiwan_naive(),
-                animal.birth_date,
-                earliest,
-            )?;
+            Self::check_entry_date(&mut conn, &animal, new_date).await?;
         }
 
         let id = Uuid::new_v4();
@@ -285,15 +279,16 @@ impl AnimalFieldCorrectionService {
 
             // 進場日期：核准當下重驗。申請建立後動物可能又多了紀錄或被改過出生日期，
             // 建立時通過的申請不代表現在仍合理（與出生日期的核准重驗同一個道理）。
+            // 唯一較早的紀錄是建檔體重時，一併改到新日期。
             if field_name == "entry_date" {
                 let new_date = Self::parse_entry_date(&new_value)?;
-                let earliest = Self::earliest_record_date(&mut tx, animal_id).await?;
-                super::utils::AnimalUtils::ensure_entry_date_plausible(
-                    new_date,
-                    crate::time::today_taiwan_naive(),
-                    before.birth_date,
-                    earliest,
-                )?;
+                if let Some(weight_id) = Self::check_entry_date(&mut tx, &before, new_date).await? {
+                    let weight = UpdateWeightRequest {
+                        measure_date: Some(new_date),
+                        weight: None,
+                    };
+                    AnimalWeightService::update_tx(&mut tx, actor, weight_id, &weight).await?;
+                }
             }
 
             // 套用修正（同一 tx）
@@ -400,37 +395,60 @@ impl AnimalFieldCorrectionService {
             .map_err(|_| AppError::Validation("進場日期格式須為 YYYY-MM-DD".to_string()))
     }
 
-    /// 該動物已有紀錄（體重、觀察、手術、疫苗驅蟲、血液檢查；不含已軟刪除）的最早日期。
+    /// 對照動物現況檢查新的進場日期，建立申請與核准共用。
     ///
-    /// 沒有任何紀錄回 `None`。只有本檔兩處（建立申請、核准）使用，所以不抽到 repositories。
-    async fn earliest_record_date(
+    /// 早於新日期的紀錄（體重、觀察、手術、疫苗驅蟲、血液檢查；不含已軟刪除）若只有一筆，
+    /// 而且是建檔時以進場日期寫入的體重，就不擋，回傳它的 id 供核准時一併改日期
+    /// （使用者 2026-12-28 裁定）。有兩筆以上，或那一筆是別的紀錄，就擋下。
+    async fn check_entry_date(
         conn: &mut sqlx::PgConnection,
-        animal_id: Uuid,
-    ) -> Result<Option<NaiveDate>> {
-        let earliest: Option<NaiveDate> = sqlx::query_scalar(
+        animal: &Animal,
+        new_date: NaiveDate,
+    ) -> Result<Option<Uuid>> {
+        // 最多取兩筆就足以判斷；weight_id 只有體重紀錄才有值
+        let earlier: Vec<(NaiveDate, Option<Uuid>)> = sqlx::query_as(
             r#"
-            SELECT MIN(d) FROM (
-                SELECT measure_date AS d FROM animal_weights
+            SELECT d, weight_id FROM (
+                SELECT measure_date AS d, id AS weight_id FROM animal_weights
                     WHERE animal_id = $1 AND deleted_at IS NULL
                 UNION ALL
-                SELECT event_date FROM animal_observations
+                SELECT event_date, NULL FROM animal_observations
                     WHERE animal_id = $1 AND deleted_at IS NULL
                 UNION ALL
-                SELECT surgery_date FROM animal_surgeries
+                SELECT surgery_date, NULL FROM animal_surgeries
                     WHERE animal_id = $1 AND deleted_at IS NULL
                 UNION ALL
-                SELECT administered_date FROM animal_vaccinations
+                SELECT administered_date, NULL FROM animal_vaccinations
                     WHERE animal_id = $1 AND deleted_at IS NULL
                 UNION ALL
-                SELECT test_date FROM animal_blood_tests
+                SELECT test_date, NULL FROM animal_blood_tests
                     WHERE animal_id = $1 AND deleted_at IS NULL
             ) records
+            WHERE d < $2
+            ORDER BY d
+            LIMIT 2
             "#,
         )
-        .bind(animal_id)
-        .fetch_one(conn)
+        .bind(animal.id)
+        .bind(new_date)
+        .fetch_all(conn)
         .await?;
-        Ok(earliest)
+
+        let initial_weight = match earlier.as_slice() {
+            [(date, weight_id)] if *date == animal.entry_date => *weight_id,
+            _ => None,
+        };
+        let blocking = earlier
+            .first()
+            .map(|(date, _)| *date)
+            .filter(|_| initial_weight.is_none());
+        super::utils::AnimalUtils::ensure_entry_date_plausible(
+            new_date,
+            crate::time::today_taiwan_naive(),
+            animal.birth_date,
+            blocking,
+        )?;
+        Ok(initial_weight)
     }
 
     async fn apply_correction(
@@ -458,9 +476,8 @@ impl AnimalFieldCorrectionService {
                     .await?;
             }
             "entry_date" => {
-                // 只改 animals.entry_date。建立動物時自動寫入的初始體重紀錄（以進場日期當量測日）
-                // 刻意不連動——使用者 2026-11-12 裁定：體重紀錄是獨立的量測事實，
-                // 需要時另行更正體重紀錄。
+                // 只改 animals.entry_date。建檔體重只有在會早於新進場日期時，才由 `review`
+                // 一併改日期；進場日期往前改時不動體重（使用者 2026-11-12、2026-12-28 裁定）。
                 let d = Self::parse_entry_date(new_value)?;
                 sqlx::query("UPDATE animals SET entry_date = $2, updated_at = NOW() WHERE id = $1")
                     .bind(animal_id)

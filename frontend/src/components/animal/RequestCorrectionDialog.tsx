@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { CORRECTABLE_FIELDS, type CorrectableField } from '@/lib/api'
+import { getApiErrorMessage } from '@/lib/apiError'
 import { isIsoDateAfter, taipeiTodayIso } from '@/lib/utils'
 import { Loader2 } from 'lucide-react'
 import type { Animal } from '@/lib/api'
@@ -52,6 +53,7 @@ export function RequestCorrectionDialog({
   const [newValue, setNewValue] = useState('')
   const [reason, setReason] = useState('')
   const [isPending, setIsPending] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   const getCurrentValue = () => {
     switch (field) {
@@ -78,6 +80,7 @@ export function RequestCorrectionDialog({
     e.preventDefault()
     if (!newValue.trim() || !reason.trim() || birthDateInFuture) return
     setIsPending(true)
+    setSubmitError(null)
     try {
       await onSubmit({
         field_name: field,
@@ -88,6 +91,9 @@ export function RequestCorrectionDialog({
       setField('ear_tag')
       setNewValue('')
       setReason('')
+    } catch (error) {
+      // 4xx 沒有全域提示，不在這裡顯示的話，使用者按下去會像沒有反應
+      setSubmitError(getApiErrorMessage(error))
     } finally {
       setIsPending(false)
     }
@@ -98,6 +104,7 @@ export function RequestCorrectionDialog({
       setField('ear_tag')
       setNewValue('')
       setReason('')
+      setSubmitError(null)
     }
     onOpenChange(next)
   }
@@ -131,7 +138,7 @@ export function RequestCorrectionDialog({
         return (
           <>
             <Input type="date" value={newValue} onChange={(e) => setNewValue(e.target.value)} />
-            {/* 只改進場日期；建立動物時自動寫入的初始體重紀錄不會連動（使用者 2026-11-12 裁定） */}
+            {/* 建檔體重是唯一較早的紀錄時，核准會一併改日期（使用者 2026-12-28 裁定） */}
             <p className="text-xs text-muted-foreground">{t('animalActions.correction.entryDateHint')}</p>
           </>
         )
@@ -169,6 +176,7 @@ export function RequestCorrectionDialog({
   // 切換欄位時重置 newValue 並設定預設
   const handleFieldChange = (v: string) => {
     setField(v as CorrectableField)
+    setSubmitError(null)
     switch (v) {
       case 'ear_tag':
         setNewValue(animal.ear_tag)
@@ -234,6 +242,9 @@ export function RequestCorrectionDialog({
                 required
               />
             </div>
+            {submitError && (
+              <p className="text-sm text-destructive" role="alert">{submitError}</p>
+            )}
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)}>

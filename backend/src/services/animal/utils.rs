@@ -65,7 +65,8 @@ impl AnimalUtils {
         if let Some(earliest) = earliest_record {
             if entry_date > earliest {
                 return Err(AppError::Validation(format!(
-                    "進場日期（{}）不可晚於該動物已有紀錄的最早日期（{}）",
+                    "進場日期（{}）不可晚於該動物已有紀錄的最早日期（{}）。\
+                     請先確認並更正早於新日期的紀錄，再提交申請",
                     entry_date, earliest
                 )));
             }

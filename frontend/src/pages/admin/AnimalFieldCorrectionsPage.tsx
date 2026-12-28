@@ -167,7 +167,9 @@ export function AnimalFieldCorrectionsPage() {
       description: t(
         field_name === 'exit_status'
           ? 'adminGlp.fieldCorrections.confirm.exitDescription'
-          : 'adminGlp.fieldCorrections.confirm.description',
+          : field_name === 'entry_date'
+            ? 'adminGlp.fieldCorrections.confirm.entryDateDescription'
+            : 'adminGlp.fieldCorrections.confirm.description',
         { earTag },
       ),
       confirmLabel: t('adminGlp.fieldCorrections.confirm.label'),

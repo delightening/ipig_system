@@ -5980,7 +5980,7 @@
       "earTagHint": "e.g. 001",
       "genderHint": "Select gender",
       "breedHint": "Select breed",
-      "entryDateHint": "Only the entry date is changed; the initial weight record created with the animal keeps its own date. Correct the weight record separately if needed.",
+      "entryDateHint": "If the only record earlier than the new entry date is the weight saved when the animal was created, it moves to the new date on approval. If other earlier records exist, correct them before submitting.",
       "title": "Request Field Correction",
       "description": "Ear tag, birth date, entry date, gender, and breed cannot be edited directly once created. If a value was entered incorrectly, you can submit a correction request, which takes effect after a system administrator approves it. Ear tag: {{earTag}}",
       "selectField": "Select the field to correct",
@@ -9177,6 +9177,7 @@
       "approve": "Approve",
       "reject": "Reject",
       "confirm": {
+        "entryDateDescription": "Approving changes the entry date of animal {{earTag}}. If the only earlier record is the weight saved when the animal was created, its date changes too. Approve?",
         "exitDescription": "Approving returns animal {{earTag}} to on-site status, voids the sacrifice record and adds a correction note to the selected observations. All original content is kept. Approve?",
         "title": "Confirm Correction Approval",
         "description": "Approving will apply this correction directly to the identification fields (ear tag no. / birth date / entry date / gender / breed) of animal {{earTag}}. This action cannot be undone. Confirm approval?",
