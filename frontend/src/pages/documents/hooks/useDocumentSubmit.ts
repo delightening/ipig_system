@@ -23,7 +23,8 @@ interface UseDocumentSubmitOptions {
   formData: DocumentFormData
   collectLineValues: (lineId: string) => Partial<DocumentLine>
   collectAllLineValues: () => void
-  setUnsavedChanges: (v: boolean) => void
+  /** 存檔成功後、換頁前呼叫 */
+  onSaved: () => void
   products: Product[] | undefined
   isShelfRequired: boolean
   inputRefs: MutableRefObject<InputRefs>
@@ -32,7 +33,7 @@ interface UseDocumentSubmitOptions {
 export function useDocumentSubmit({
   id, isEdit, formData,
   collectLineValues, collectAllLineValues,
-  setUnsavedChanges, products, isShelfRequired, inputRefs,
+  onSaved, products, isShelfRequired, inputRefs,
 }: UseDocumentSubmitOptions) {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -197,7 +198,7 @@ export function useDocumentSubmit({
     onSuccess: () => {
       resetIdempotencyKey()
       queryClient.invalidateQueries({ queryKey: ['documents'] })
-      setUnsavedChanges(false)
+      onSaved()
       toast({
         title: t('common.success'),
         description: isEdit ? t('erpDocs.documents.save.updated') : t('erpDocs.documents.save.created'),
@@ -236,7 +237,7 @@ export function useDocumentSubmit({
       if (response.documentId) {
         await queryClient.invalidateQueries({ queryKey: ['document', response.documentId] })
       }
-      setUnsavedChanges(false)
+      onSaved()
       if (response.submitError) {
         toast({
           title: t('erpDocs.documents.toast.savedButSubmitFailed'),

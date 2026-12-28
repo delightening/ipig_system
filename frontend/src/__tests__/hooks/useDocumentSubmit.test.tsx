@@ -33,7 +33,7 @@ function setup(data: DocumentFormData = formData, products?: Parameters<typeof u
         formData: data,
         collectLineValues: () => ({}),
         collectAllLineValues: () => {},
-        setUnsavedChanges: () => {},
+        onSaved: () => {},
         products,
         isShelfRequired: false,
         inputRefs: { current: {} },

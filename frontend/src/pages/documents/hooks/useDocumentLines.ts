@@ -210,9 +210,13 @@ export function useDocumentLines(
   )
 
   const handleLineBlur = useCallback(() => {
+    // 只點進欄位又離開、沒有改值，不算有未儲存內容
+    const changed = formData.lines.some((line) =>
+      Object.entries(collectLineValues(line.id)).some(([key, value]) => (line[key as keyof DocumentLine] ?? '') !== value),
+    )
     collectAllLineValues()
-    setUnsavedChanges(true)
-  }, [collectAllLineValues, setUnsavedChanges])
+    if (changed) setUnsavedChanges(true)
+  }, [formData.lines, collectLineValues, collectAllLineValues, setUnsavedChanges])
 
   const handleBatchShelfSelect = useCallback(
     (shelfId: string) => {

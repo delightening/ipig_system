@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/dialog'
 import { Loader2, AlertTriangle } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { UnsavedChangesDialog } from '@/components/UnsavedChangesDialog'
 import type { DocType } from '@/lib/api'
 import type { Document as ErpDocument } from '@/types/erp'
 import { DocumentFormHeader } from './components/DocumentFormHeader'
@@ -54,9 +55,7 @@ export function DocumentEditPage() {
     setProductSearchOpen,
     productSearch,
     setProductSearch,
-    showUnsavedDialog,
-    setShowUnsavedDialog,
-    confirmNavigation,
+    leaveGuard,
     lineAmounts,
     inputRefs,
     loadingDocument,
@@ -74,7 +73,6 @@ export function DocumentEditPage() {
     openProductSearch,
     handleBatchChange,
     handleLineBlur,
-    handleBack,
     handleProtocolSelect,
     handleIacucNoSelect,
     updateLineAmount,
@@ -143,7 +141,6 @@ export function DocumentEditPage() {
       <DocumentFormHeader
         isEdit={isEdit}
         docTypeName={formData.doc_type ? DOC_TYPE_NAMES[formData.doc_type] : ''}
-        onBack={handleBack}
         onSave={() => saveMutation.mutate()}
         onSubmit={() => submitMutation.mutate()}
         isSaving={saveMutation.isPending}
@@ -573,28 +570,6 @@ export function DocumentEditPage() {
         </>
       )}
 
-      <Dialog open={showUnsavedDialog} onOpenChange={setShowUnsavedDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-status-warning-solid" />
-              {t('erpDocs.documents.form.unsaved.title')}
-            </DialogTitle>
-            <DialogDescription>
-              {t('erpDocs.documents.form.unsaved.description')}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowUnsavedDialog(false)}>
-              {t('erpDocs.documents.form.unsaved.keepEditing')}
-            </Button>
-            <Button variant="destructive" onClick={confirmNavigation}>
-              {t('erpDocs.documents.form.unsaved.discard')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <Dialog open={showIacucWarning} onOpenChange={setShowIacucWarning}>
         <DialogContent>
           <DialogHeader>
@@ -631,6 +606,12 @@ export function DocumentEditPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <UnsavedChangesDialog
+        isBlocked={leaveGuard.isBlocked}
+        onProceed={leaveGuard.proceed}
+        onReset={leaveGuard.reset}
+      />
     </div>
   )
 }

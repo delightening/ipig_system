@@ -8209,12 +8209,6 @@
         "adjModify": "修改現有庫存",
         "adjAdd": "新增庫存品項",
         "remarkPlaceholder": "輸入備註...",
-        "unsaved": {
-          "title": "尚有未儲存的變更",
-          "description": "您有尚未儲存的變更，確定要離開嗎？離開後變更將會遺失。",
-          "keepEditing": "繼續編輯",
-          "discard": "放棄變更"
-        },
         "iacucWarning": {
           "title": "專屬採購計畫不符警告",
           "description": "此批次產品（批號：{{batchNo}}）是專門為計畫 <hl>{{sourceIacuc}}</hl> 採購的。<br/><br/>您目前選擇的銷貨計畫為 <cur>{{currentProtocol}}</cur>。確定要繼續使用此批次嗎？",

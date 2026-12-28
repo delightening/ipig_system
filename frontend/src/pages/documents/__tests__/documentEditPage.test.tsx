@@ -6,7 +6,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { createMemoryRouter, Link, Outlet, RouterProvider, useLocation } from 'react-router-dom'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { toast } from '@/components/ui/use-toast'
@@ -92,22 +92,34 @@ beforeEach(() => {
   post = vi.spyOn(api, 'post').mockResolvedValue({ data: { id: 'new1' } })
 })
 
-function Location() {
+function Layout() {
   const { pathname, search } = useLocation()
-  return <div data-testid="path">{pathname + search}</div>
+  return (
+    <>
+      <div data-testid="path">{pathname + search}</div>
+      <Link to="/elsewhere">去別頁</Link>
+      <Outlet />
+    </>
+  )
 }
 
 function open(path: string) {
+  const router = createMemoryRouter(
+    [
+      {
+        element: <Layout />,
+        children: [
+          { path: '/documents/new', element: <DocumentEditPage /> },
+          { path: '/documents/:id/edit', element: <DocumentEditPage /> },
+          { path: '*', element: null },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  )
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[path]}>
-        <Location />
-        <Routes>
-          <Route path="/documents/new" element={<DocumentEditPage />} />
-          <Route path="/documents/:id/edit" element={<DocumentEditPage />} />
-          <Route path="*" element={null} />
-        </Routes>
-      </MemoryRouter>
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
 }
@@ -391,14 +403,14 @@ describe('新增單據', () => {
     })
   })
 
-  it('入庫單從採購單挑品項，帶入單價與剩餘數量', async () => {
+  it.each(['片', '包'])('入庫單從採購單挑品項，帶入單價、剩餘數量與採購單位（%s）', async (uom) => {
     responses['/documents'] = [
       { id: 'po1', doc_no: 'PO-1', doc_date: '2026-12-01', partner_id: 'pt1' },
       { id: 'po2', doc_no: 'PO-2', doc_date: '2026-12-01', partner_id: 'other' },
     ]
     responses['/documents/po1/receipt-status'] = {
       po_id: 'po1', po_no: 'PO-1', status: 'partial',
-      items: [{ product_id: 'p2', product_sku: 'SKU-2', product_name: '紗布', base_uom: '片', uom: '片', unit_price: 12, ordered_qty: 10, received_qty: 4, remaining_qty: 6 }],
+      items: [{ product_id: 'p2', product_sku: 'SKU-2', product_name: '紗布', base_uom: '片', uom, unit_price: 12, ordered_qty: 10, received_qty: 4, remaining_qty: 6 }],
     }
     open('/documents/new?type=GRN')
     await pickFromTree(fieldBy('倉庫 *'), '主倉')
@@ -426,7 +438,7 @@ describe('新增單據', () => {
     expect(lastPayload(post)).toMatchObject({
       source_doc_id: 'po1',
       partner_id: 'pt1',
-      lines: [{ product_id: 'p2', qty: 6, unit_price: 12, uom: '片' }],
+      lines: [{ product_id: 'p2', qty: 6, unit_price: 12, uom }],
     })
   })
 
@@ -477,5 +489,47 @@ describe('新增單據', () => {
       remark: '複製來的',
       lines: [{ product_id: 'p1', qty: 2, uom: '盒', unit_price: 150 }],
     })
+  })
+})
+
+describe('離開提醒', () => {
+  const po = { doc_type: 'PO', partner_id: 'pt1' }
+  const leave = () => fireEvent.click(screen.getByText('去別頁'))
+  const answer = async (name: string) =>
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name }))
+
+  it('改過內容離開時提醒，可以留下或離開', async () => {
+    await openSaved(po)
+    fireEvent.change(within(dataRow()).getAllByRole('spinbutton')[0], { target: { value: '9' } })
+    leave()
+    await answer('繼續編輯')
+    expect(screen.getByTestId('path')).toHaveTextContent('/documents/d1/edit')
+    expect(within(dataRow()).getAllByRole('spinbutton')[0]).toHaveValue(9)
+    leave()
+    await answer('離開')
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/elsewhere'))
+  })
+
+  it('只點進欄位、沒有改值時不提醒', async () => {
+    await openSaved(po)
+    within(dataRow())
+      .getAllByRole('spinbutton')
+      .forEach((input) => {
+        fireEvent.focus(input)
+        fireEvent.blur(input)
+      })
+    leave()
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/elsewhere'))
+  })
+
+  it.each([
+    ['儲存草稿', '/documents?type=PO'],
+    ['儲存並送審', '/documents/d1'],
+  ])('改過內容後按「%s」不提醒', async (button, target) => {
+    await openSaved(po)
+    fireEvent.change(within(dataRow()).getAllByRole('spinbutton')[0], { target: { value: '9' } })
+    press(button)
+    await waitFor(() => expect(screen.getByTestId('path').textContent).toBe(target))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
   })
 })

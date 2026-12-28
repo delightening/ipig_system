@@ -3,7 +3,7 @@
  * 組合 useDocumentLines + useDocumentSubmit，管理表單資料與查詢
  */
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import api, {
   Document,
@@ -14,6 +14,7 @@ import api, {
 } from '@/lib/api'
 import { STALE_TIME } from '@/lib/query'
 import { useAssignableProtocols } from '@/hooks/useAssignableProtocols'
+import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import { formatQuantity, formatUnitPrice } from '@/lib/utils'
 import type { DocumentFormData } from '../types'
 import { useDocumentLines, generateLineId } from './useDocumentLines'
@@ -27,7 +28,6 @@ export interface UseDocumentFormOptions {
 
 export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
   const { id } = useParams<{ id: string }>()
-  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const isCopy = searchParams.get('copy') === 'true'
   const isEdit = !!id && id !== 'new'
@@ -49,8 +49,7 @@ export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
   })
 
   const [unsavedChanges, setUnsavedChanges] = useState(false)
-  const [showUnsavedDialog, setShowUnsavedDialog] = useState(false)
-  const [pendingNavigation, setPendingNavigation] = useState<string | null>(null)
+  const leaveGuard = useUnsavedChangesGuard(unsavedChanges)
 
   // --- Sub-hooks ---
   const lines = useDocumentLines(formData, setFormData, setUnsavedChanges)
@@ -141,7 +140,10 @@ export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
     id, isEdit, formData,
     collectLineValues: lines.collectLineValues,
     collectAllLineValues: lines.collectAllLineValues,
-    setUnsavedChanges,
+    onSaved: () => {
+      leaveGuard.markSaved()
+      setUnsavedChanges(false)
+    },
     products,
     isShelfRequired,
     inputRefs: lines.inputRefs,
@@ -268,30 +270,6 @@ export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formData.lines.length, isEdit])
 
-  useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (unsavedChanges) { e.preventDefault(); e.returnValue = '' }
-    }
-    window.addEventListener('beforeunload', handleBeforeUnload)
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
-  }, [unsavedChanges])
-
-  // --- Navigation ---
-  const handleBack = useCallback(() => {
-    const targetPath = `/documents${formData.doc_type && formData.doc_type !== ('' as DocType) ? `?type=${formData.doc_type}` : ''}`
-    if (unsavedChanges) {
-      setPendingNavigation(targetPath)
-      setShowUnsavedDialog(true)
-    } else {
-      navigate(targetPath)
-    }
-  }, [formData.doc_type, unsavedChanges, navigate])
-
-  const confirmNavigation = useCallback(() => {
-    setShowUnsavedDialog(false)
-    if (pendingNavigation) navigate(pendingNavigation)
-  }, [pendingNavigation, navigate])
-
   const handleProtocolSelect = useCallback(
     (protocolId: string) => {
       updateField('protocol_id', protocolId)
@@ -321,7 +299,7 @@ export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
     productSearch: lines.productSearch,
     setProductSearch: lines.setProductSearch,
     selectedLineId: lines.selectedLineId,
-    showUnsavedDialog, setShowUnsavedDialog, confirmNavigation,
+    leaveGuard,
     lineAmounts: lines.lineAmounts,
     inputRefs: lines.inputRefs,
     loadingDocument, products, warehouses, partners,
@@ -336,7 +314,7 @@ export function useDocumentForm({ defaultType }: UseDocumentFormOptions) {
     openProductSearch: lines.openProductSearch,
     handleBatchChange: handleBatchChangeWrapped,
     handleLineBlur: lines.handleLineBlur,
-    handleBack, handleProtocolSelect, handleIacucNoSelect,
+    handleProtocolSelect, handleIacucNoSelect,
     updateLineAmount: lines.updateLineAmount,
     updateLineField: lines.updateLineField,
     saveMutation, submitMutation,

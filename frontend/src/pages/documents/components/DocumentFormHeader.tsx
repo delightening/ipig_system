@@ -6,7 +6,6 @@ import { Save, Send, Loader2 } from 'lucide-react'
 interface DocumentFormHeaderProps {
   isEdit: boolean
   docTypeName: string
-  onBack: () => void
   onSave: () => void
   onSubmit: () => void
   isSaving: boolean
