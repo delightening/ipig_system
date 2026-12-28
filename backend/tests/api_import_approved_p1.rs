@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use erp_backend::middleware::{ActorContext, CurrentUser};
 use erp_backend::models::{ImportApprovedProtocolRequest, ProtocolStatus, UpdateProtocolRequest};
-use erp_backend::services::{access, ProtocolService};
+use erp_backend::services::{access, AuditService, ProtocolService};
 use erp_backend::AppError;
 
 /// R75-P4：update 改吃 `Scoped<ProtocolEdit>`。import 補登測試以一個帶標準 edit
@@ -198,6 +198,55 @@ async fn import_persists_source_form_version() {
         .await
         .expect("匯入（未帶版本）應成功");
     assert_eq!(p2.source_form_version, None, "未帶版本應為 NULL");
+}
+
+// ── 中英文並列的長標題：稽核顯示名稱截短，計畫標題完整保留，雜湊鏈仍可驗證 ──
+//
+// `varchar(255)` 在 SQL_ASCII 資料庫（正式環境；CI 的 `--locale=C` 亦同）以位元組計，
+// 標題字元數未達 255 仍可能超過上限。
+#[tokio::test]
+#[serial]
+async fn import_long_bilingual_title_succeeds() {
+    let app = TestApp::spawn().await;
+    let pi = seed_pi(&app).await;
+    let sd = seed_sd(&app).await;
+    let title = format!(
+        "{} {}",
+        "長標題測試計畫".repeat(6),
+        "Long title ".repeat(16)
+    );
+    assert!(title.chars().count() < 255 && title.len() > 255);
+
+    let from = chrono::Utc::now() - chrono::Duration::seconds(5);
+    let mut req = import_req(pi, sd, &format!("PIG-{}", &Uuid::new_v4().to_string()[..8]));
+    req.title = title.clone();
+    let p = ProtocolService::import_approved(&app.db_pool, &SYSTEM_TEST, &req, sd)
+        .await
+        .expect("長標題匯入應成功");
+    assert_eq!(p.title, title, "計畫標題不得截短");
+
+    let (log_id, display, after_title): (Uuid, String, String) = sqlx::query_as(
+        "SELECT id, entity_display_name, after_data->>'title' FROM user_activity_logs \
+         WHERE entity_id = $1 AND event_type = 'PROTOCOL_IMPORT_APPROVED'",
+    )
+    .bind(p.id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("應有匯入稽核紀錄");
+    assert!(display.len() <= 255, "實得 {} 位元組", display.len());
+    let kept = display.strip_suffix('…').expect("截短時應以 … 結尾");
+    assert!(title.starts_with(kept));
+    assert_eq!(after_title, title, "稽核內容應保留完整標題");
+
+    let to = chrono::Utc::now() + chrono::Duration::seconds(5);
+    let report = AuditService::verify_chain_range(&app.db_pool, from, to)
+        .await
+        .expect("verify_chain_range");
+    assert!(report.verified_rows > 0);
+    assert!(
+        report.broken_links.iter().all(|b| b.id != log_id),
+        "截短顯示名稱不應造成斷鏈"
+    );
 }
 
 // ── 匯入即標記 import_pending + 存 application_no ──
