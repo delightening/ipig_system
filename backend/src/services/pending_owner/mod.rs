@@ -22,6 +22,7 @@
 //! - **動物欄位更正**：`animal.field_correction.review` 2026-08-26 實查**沒有授予
 //!   任何角色**，候選人恆為「靠短路取得權限的管理員」；而該頁路由本身就限
 //!   `role="admin"`（`App.tsx:526`）。看的人與能處理的人是同一群，零資訊量。
+//!   （審核人的「待處理」清單另由 `services/notification/stages.rs` 產生。）
 //! - **PI 開通信**：同理，`handlers/protocol/pi_provision.rs:80` 限管理員檢視。
 //!
 //! # 效能

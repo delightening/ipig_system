@@ -928,3 +928,56 @@ async fn reconcile_recognises_maintenance_entity_type() {
         report_out.unknown_entity_types
     );
 }
+
+/// 動物欄位修正：待審的不得降級；已審完或動物已刪除的要降級。
+#[tokio::test]
+#[serial]
+async fn reconcile_handles_animal_field_correction_pins() {
+    let pool = setup_pool().await;
+    let requester = seed_user(&pool).await;
+    let reviewer = seed_user(&pool).await;
+
+    let mut pins = Vec::new();
+    for (status, animal_deleted, should_resolve) in [
+        ("pending", false, false),
+        ("approved", false, true),
+        ("pending", true, true),
+    ] {
+        let animal: Uuid = sqlx::query_scalar(
+            "INSERT INTO animals (ear_tag, breed, gender, entry_date, created_by, deleted_at) \
+             VALUES ('001', 'miniature', 'male', '2026-01-01', $1, \
+                     CASE WHEN $2 THEN NOW() END) RETURNING id",
+        )
+        .bind(requester)
+        .bind(animal_deleted)
+        .fetch_one(&pool)
+        .await
+        .expect("seed animal");
+        let request: Uuid = sqlx::query_scalar(
+            "INSERT INTO animal_field_correction_requests \
+                 (animal_id, field_name, old_value, new_value, reason, status, requested_by) \
+             VALUES ($1, 'ear_tag', '001', '002', '測試', $2, $3) RETURNING id",
+        )
+        .bind(animal)
+        .bind(status)
+        .bind(requester)
+        .fetch_one(&pool)
+        .await
+        .expect("seed correction request");
+        let pin = seed_stage_pin(&pool, reviewer, "animal_field_correction", request).await;
+        pins.push((pin, status, animal_deleted, should_resolve));
+    }
+
+    let report = NotificationService::new(pool.clone())
+        .reconcile_pinned_notifications(false)
+        .await
+        .expect("reconcile");
+
+    for (pin, status, animal_deleted, should_resolve) in pins {
+        assert_eq!(
+            report.resolved.iter().any(|r| r.id == pin),
+            should_resolve,
+            "status={status} animal_deleted={animal_deleted}"
+        );
+    }
+}

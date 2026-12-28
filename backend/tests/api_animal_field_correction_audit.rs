@@ -561,3 +561,93 @@ async fn update_rejects_future_experiment_date_but_allows_past() {
         past.text().await
     );
 }
+
+// ── 待處理清單：送出即出現在審核人的待辦，審完即消失 ──
+
+/// 某人「待處理」清單裡關於這筆申請的待辦數（條件同 `?entry=todo`）。
+async fn pending_todo_count(app: &TestApp, token: &str, request_id: &str) -> usize {
+    let res = app
+        .auth_get("/api/v1/notifications?entry=todo&per_page=100", token)
+        .await;
+    assert_eq!(res.status().as_u16(), 200, "讀取待處理清單應成功");
+    let body: serde_json::Value = res.json().await.expect("parse todo list");
+    body["data"]
+        .as_array()
+        .expect("data array")
+        .iter()
+        .filter(|n| {
+            n["related_entity_type"] == "animal_field_correction"
+                && n["related_entity_id"] == request_id
+        })
+        .count()
+}
+
+async fn review_correction(app: &TestApp, request_id: &str, approved: bool, token: &str) {
+    let res = app
+        .auth_post(
+            &format!("/api/v1/animals/animal-field-corrections/{request_id}/review"),
+            &serde_json::json!({ "approved": approved, "reject_reason": "測試" }),
+            token,
+        )
+        .await;
+    assert_eq!(res.status().as_u16(), 200, "審核應成功");
+}
+
+#[tokio::test]
+#[serial]
+async fn pending_correction_is_a_todo_for_reviewers_until_reviewed() {
+    let app = TestApp::spawn().await;
+    let reviewer = app.login_as_admin().await;
+    let requester = app.login_new_user_with_role("fc-req", "admin").await;
+    let u = seed_user(&app).await;
+    let aid = seed_animal(&app, u).await;
+
+    for approved in [true, false] {
+        let request_id = create_correction(&app, aid, "003", &requester).await;
+        assert_eq!(
+            pending_todo_count(&app, &reviewer, &request_id).await,
+            1,
+            "待審申請應出現在審核人的待處理清單"
+        );
+        assert_eq!(
+            pending_todo_count(&app, &requester, &request_id).await,
+            0,
+            "申請人不可自核，不應收到自己的待辦"
+        );
+
+        review_correction(&app, &request_id, approved, &reviewer).await;
+        assert_eq!(
+            pending_todo_count(&app, &reviewer, &request_id).await,
+            0,
+            "審核後（approved={approved}）待辦應消失"
+        );
+    }
+}
+
+/// 接上待辦之前就已送出的申請沒有待辦，由每日排程補上；重跑不可重複。
+#[tokio::test]
+#[serial]
+async fn sync_backfills_todo_for_requests_created_before_the_hook() {
+    let app = TestApp::spawn().await;
+    let reviewer = app.login_as_admin().await;
+    let u = seed_user(&app).await;
+    let aid = seed_animal(&app, u).await;
+    let request_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO animal_field_correction_requests \
+             (animal_id, field_name, old_value, new_value, reason, requested_by) \
+         VALUES ($1, 'ear_tag', '001', '004', '測試', $2) RETURNING id",
+    )
+    .bind(aid)
+    .bind(u)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("insert pending request");
+    let request_id = request_id.to_string();
+    assert_eq!(pending_todo_count(&app, &reviewer, &request_id).await, 0);
+
+    let svc = erp_backend::services::NotificationService::new(app.db_pool.clone());
+    for _ in 0..2 {
+        svc.sync_pending_field_corrections().await.expect("sync");
+        assert_eq!(pending_todo_count(&app, &reviewer, &request_id).await, 1);
+    }
+}

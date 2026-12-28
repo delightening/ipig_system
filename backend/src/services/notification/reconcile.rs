@@ -36,6 +36,7 @@ const KNOWN_ENTITY_TYPES: &[&str] = &[
     "maintenance_record",
     "equipment_disposal",
     "equipment_idle_request",
+    "animal_field_correction",
 ];
 
 /// 一筆待降級的置頂通知（供 dry-run 列印與 log）。
@@ -436,6 +437,26 @@ impl NotificationService {
               AND n.recipient_role = 'approver'
               AND n.related_entity_id IS NOT NULL
               AND (x.id IS NULL OR x.status <> 'pending')
+
+            UNION ALL
+
+            -- 動物欄位修正待審核（`stages.rs::field_correction_stage`）
+            SELECT n.id, n.title, n.related_entity_type, n.related_entity_id,
+                   n.user_id, n.created_at,
+                   CASE
+                     WHEN x.id IS NULL THEN '關聯的動物欄位修正申請已不存在'
+                     WHEN x.status <> 'pending'
+                       THEN '關聯的動物欄位修正申請已處理（狀態：' || x.status || '）'
+                     ELSE '關聯的動物已刪除'
+                   END AS reason
+            FROM notifications n
+            LEFT JOIN animal_field_correction_requests x ON x.id = n.related_entity_id
+            LEFT JOIN animals a ON a.id = x.animal_id
+            WHERE n.priority > 0
+              AND n.related_entity_type = 'animal_field_correction'
+              AND n.recipient_role = 'approver'
+              AND n.related_entity_id IS NOT NULL
+              AND (x.id IS NULL OR x.status <> 'pending' OR a.deleted_at IS NOT NULL)
 
             ORDER BY created_at
             "#,
