@@ -59,6 +59,8 @@ pub enum StageEntity {
     EquipmentIdle(Uuid),
     /// 設備維修 / 保養紀錄：待驗收。
     MaintenanceRecord(Uuid),
+    /// 動物欄位修正申請（耳號、出生日期、進場日期…）：待審核。
+    AnimalFieldCorrection(Uuid),
 }
 
 impl StageEntity {
@@ -68,14 +70,16 @@ impl StageEntity {
             Self::EquipmentDisposal(_) => "equipment_disposal",
             Self::EquipmentIdle(_) => "equipment_idle_request",
             Self::MaintenanceRecord(_) => "maintenance_record",
+            Self::AnimalFieldCorrection(_) => "animal_field_correction",
         }
     }
 
     pub fn id(self) -> Uuid {
         match self {
-            Self::EquipmentDisposal(id) | Self::EquipmentIdle(id) | Self::MaintenanceRecord(id) => {
-                id
-            }
+            Self::EquipmentDisposal(id)
+            | Self::EquipmentIdle(id)
+            | Self::MaintenanceRecord(id)
+            | Self::AnimalFieldCorrection(id) => id,
         }
     }
 
@@ -87,6 +91,7 @@ impl StageEntity {
             Self::EquipmentDisposal(_) => Some("equipment_disposal"),
             Self::EquipmentIdle(_) => Some("equipment_idle_request"),
             Self::MaintenanceRecord(_) => Some("equipment_maintenance_review"),
+            Self::AnimalFieldCorrection(_) => None,
         }
     }
 }
@@ -126,6 +131,7 @@ async fn resolve_stage(
         StageEntity::EquipmentDisposal(id) => disposal_stage(pool, tx, id).await,
         StageEntity::EquipmentIdle(id) => idle_stage(pool, tx, id).await,
         StageEntity::MaintenanceRecord(id) => maintenance_stage(pool, tx, id).await,
+        StageEntity::AnimalFieldCorrection(id) => field_correction_stage(pool, tx, id).await,
     }
 }
 
@@ -240,6 +246,58 @@ async fn maintenance_stage(
         content: Some(format!("「{name}」的{type_text}紀錄已標記完修，待您驗收。")),
         notification_type: NotificationType::SystemAlert,
     }))
+}
+
+/// 動物欄位修正待審核。判準：`animal.field_correction.review`
+/// （`handlers/animal/field_correction.rs::review_animal_field_correction`）、
+/// 狀態必須是 `pending`、申請人不得自核（`AnimalFieldCorrectionService::review`）。
+///
+/// 動物已軟刪除時視為不在等人：審核頁（`list_pending`）也不列這種申請。
+async fn field_correction_stage(
+    pool: &PgPool,
+    tx: &mut Transaction<'_, Postgres>,
+    id: Uuid,
+) -> Result<Option<StageTodo>, AppError> {
+    let row: Option<(String, Uuid, String)> = sqlx::query_as(
+        "SELECT r.field_name, r.requested_by, a.ear_tag \
+         FROM animal_field_correction_requests r \
+         JOIN animals a ON a.id = r.animal_id AND a.deleted_at IS NULL \
+         WHERE r.id = $1 AND r.status = 'pending'",
+    )
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((field_name, requested_by, ear_tag)) = row else {
+        return Ok(None);
+    };
+
+    let recipients = candidates::list_users_with_permission(pool, "animal.field_correction.review")
+        .await?
+        .into_iter()
+        .map(|(uid, _)| uid)
+        .filter(|uid| *uid != requested_by)
+        .collect();
+
+    let field = correction_field_label(&field_name);
+    Ok(Some(StageTodo {
+        recipients,
+        title: format!("[iPig] 動物資料修正待審核 - 耳號 {ear_tag}"),
+        content: Some(format!("耳號 {ear_tag} 的「{field}」修正申請待您審核。")),
+        notification_type: NotificationType::SystemAlert,
+    }))
+}
+
+/// `CORRECTABLE_FIELDS` 各欄位的顯示名稱，用字同審核頁。
+fn correction_field_label(field_name: &str) -> &str {
+    match field_name {
+        "ear_tag" => "耳號",
+        "birth_date" => "出生日期",
+        "entry_date" => "進場日期",
+        "gender" => "性別",
+        "breed" => "品種",
+        "exit_status" => "離場狀態",
+        other => other,
+    }
 }
 
 async fn equipment_name(pool: &PgPool, equipment_id: Uuid) -> Result<String, AppError> {
@@ -418,6 +476,25 @@ impl NotificationService {
             },
             recipients,
         }))
+    }
+
+    /// 替目前所有待審的動物欄位修正申請補齊待辦，回傳處理的申請數。
+    ///
+    /// 建立與審核時已各自同步；這支補的是那兩個時點涵蓋不到的情況：接上待辦之前就
+    /// 已送出的申請，以及申請送出後才取得審核權限的人。只補站內待辦，不寄信。
+    pub async fn sync_pending_field_corrections(&self) -> Result<usize, AppError> {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM animal_field_correction_requests WHERE status = 'pending'",
+        )
+        .fetch_all(&self.db)
+        .await?;
+        for id in &ids {
+            let mut tx = self.db.begin().await?;
+            self.sync_stage_todos_tx(&mut tx, StageEntity::AnimalFieldCorrection(*id), None)
+                .await?;
+            tx.commit().await?;
+        }
+        Ok(ids.len())
     }
 
     /// [`Self::sync_stage_todos_tx`] 的 commit 後配套：把該批 email 寄出去。

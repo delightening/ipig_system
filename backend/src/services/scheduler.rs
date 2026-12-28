@@ -907,6 +907,10 @@ impl SchedulerService {
                     // 本作業連續失敗不會觸發通知。補 gauge + alert 屬 follow-up。
                     Err(e) => error!("[Scheduler] pinned_todo_reconcile failed: {e}"),
                 }
+                match svc.sync_pending_field_corrections().await {
+                    Ok(n) => info!("[Scheduler] 動物欄位修正待辦已對齊（待審 {n} 筆）"),
+                    Err(e) => error!("[Scheduler] 動物欄位修正待辦對齊失敗: {e}"),
+                }
             })
         })?;
         sched.add(job).await?;

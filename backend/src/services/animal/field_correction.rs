@@ -19,7 +19,7 @@ use crate::{
     },
     services::{
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        AuditService, NotificationService, StageEntity,
     },
     AppError, Result,
 };
@@ -84,6 +84,7 @@ impl AnimalFieldCorrectionService {
         }
 
         let id = Uuid::new_v4();
+        let mut tx = pool.begin().await?;
         sqlx::query(
             r#"
             INSERT INTO animal_field_correction_requests
@@ -98,8 +99,10 @@ impl AnimalFieldCorrectionService {
         .bind(&req.new_value)
         .bind(&req.reason)
         .bind(requested_by)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+        Self::sync_review_todos_tx(pool, &mut tx, id, requested_by).await?;
+        tx.commit().await?;
 
         Ok(id)
     }
@@ -139,8 +142,27 @@ impl AnimalFieldCorrectionService {
         .bind(sqlx::types::Json(&details))
         .fetch_one(&mut *tx)
         .await?;
+        Self::sync_review_todos_tx(pool, &mut tx, id, requested_by).await?;
         tx.commit().await?;
         Ok(id)
+    }
+
+    /// 把審核人的「待處理」清單對齊到這筆申請目前的狀態：待審時出現，審完即消失。
+    /// 須在申請狀態寫入同一個 tx 之後、commit 之前呼叫。這一關不寄信，故忽略回傳值。
+    async fn sync_review_todos_tx(
+        pool: &PgPool,
+        tx: &mut Transaction<'_, Postgres>,
+        request_id: Uuid,
+        actor_id: Uuid,
+    ) -> Result<()> {
+        NotificationService::new(pool.clone())
+            .sync_stage_todos_tx(
+                tx,
+                StageEntity::AnimalFieldCorrection(request_id),
+                Some(actor_id),
+            )
+            .await?;
+        Ok(())
     }
 
     async fn lock_animal_tx(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<Animal> {
@@ -369,6 +391,7 @@ impl AnimalFieldCorrectionService {
             .await?;
         }
 
+        Self::sync_review_todos_tx(pool, &mut tx, request_id, reviewed_by).await?;
         tx.commit().await?;
         Ok(())
     }

@@ -50,6 +50,16 @@ describe('notificationTargetPath', () => {
         ).toBe('/hr/overtime')
     })
 
+    it('動物資料修正待辦導向修正審核頁', () => {
+        expect(
+            notificationTargetPath({
+                related_entity_type: 'animal_field_correction',
+                related_entity_id: 'r1',
+                kind: 'action',
+            }),
+        ).toBe('/animals/animal-field-corrections')
+    })
+
     it('庫存類通知要帶過濾參數，否則點進去看到的是未過濾的庫存頁', () => {
         expect(notificationTargetPath({ related_entity_type: 'low_stock' })).toBe(
             '/inventory?filter=low_stock',
