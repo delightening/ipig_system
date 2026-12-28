@@ -116,7 +116,7 @@ async fn approve_field_correction_changes_animal_and_writes_audit() {
 //
 // 動物走 API 建立（才會自動寫入初始體重紀錄）。要釘住：
 // - 申請記下舊值、核准後動物的進場日期更新、留稽核
-// - 初始體重紀錄的量測日**不連動**（使用者 2026-11-12 裁定，體重紀錄是獨立的量測事實）
+// - 進場日期往前改時，初始體重紀錄的量測日**不連動**（使用者 2026-11-12 裁定）
 #[tokio::test]
 #[serial]
 async fn approve_entry_date_correction_changes_animal_but_not_initial_weight() {
@@ -390,15 +390,104 @@ async fn entry_date_correction_rejects_date_before_birth() {
 
 #[tokio::test]
 #[serial]
-async fn entry_date_correction_rejects_date_after_earliest_record() {
+async fn entry_date_correction_moves_only_a_lone_initial_weight() {
     let app = TestApp::spawn().await;
     let token = app.login_as_admin().await;
+    let requester = app.login_new_user_with_role("fc-req", "admin").await;
     // 初始體重紀錄的量測日 = 2026-07-13
     let aid = create_animal_via_api(&app, &token, None).await;
+    let approve = async |request_id: &str| {
+        app.auth_post(
+            &format!("/api/v1/animals/animal-field-corrections/{request_id}/review"),
+            &serde_json::json!({ "approved": true }),
+            &token,
+        )
+        .await
+        .status()
+        .as_u16()
+    };
+    let dates = async || -> (String, Vec<String>) {
+        sqlx::query_as(
+            "SELECT entry_date::text, ARRAY(SELECT measure_date::text FROM animal_weights \
+             WHERE animal_id = $1 ORDER BY measure_date) FROM animals WHERE id = $1",
+        )
+        .bind(aid)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("dates")
+    };
 
-    let (status, body) = post_entry_date_request(&app, aid, "2026-07-14", &token).await;
-    assert_eq!(status, 400, "晚於最早紀錄應回 400，實際 {body}");
-    assert!(body.contains("最早日期"), "錯誤訊息應說明原因，實際 {body}");
+    // 進場前在來源牧場施打的補鐵不算較早的紀錄，也不會被改日期
+    sqlx::query(
+        "INSERT INTO animal_vaccinations (animal_id, administered_date, deworming_dose) \
+         VALUES ($1, '2026-07-14', 'IRON')",
+    )
+    .bind(aid)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert iron");
+
+    // 只有建檔體重較早：可以申請，核准後體重日期一併更正並留稽核
+    let request_id =
+        create_field_correction(&app, aid, "entry_date", "2026-07-15", &requester).await;
+    assert_eq!(dates().await.1, ["2026-07-13"], "核准前不應改動體重");
+    assert_eq!(approve(&request_id).await, 200);
+    assert_eq!(
+        dates().await,
+        ("2026-07-15".into(), vec!["2026-07-15".into()])
+    );
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_activity_logs WHERE event_type = 'WEIGHT_UPDATE' \
+         AND entity_id = (SELECT id FROM animal_weights WHERE animal_id = $1)",
+    )
+    .bind(aid)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("weight audit");
+    assert_eq!(audits, 1, "體重日期的變更必須留稽核");
+    let iron: String = sqlx::query_scalar(
+        "SELECT administered_date::text FROM animal_vaccinations WHERE animal_id = $1",
+    )
+    .bind(aid)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("iron date");
+    assert_eq!(iron, "2026-07-14", "施打日期不應改動");
+
+    // 申請後又多一筆較早的紀錄，成為兩筆：核准與新申請都擋下，資料不變
+    let request_id =
+        create_field_correction(&app, aid, "entry_date", "2026-07-20", &requester).await;
+    sqlx::query(
+        "INSERT INTO animal_weights (animal_id, measure_date, weight) \
+         VALUES ($1, '2026-07-18', 26.0)",
+    )
+    .bind(aid)
+    .execute(&app.db_pool)
+    .await
+    .expect("second weight");
+    assert_eq!(approve(&request_id).await, 400, "核准時應重驗並擋下");
+    let (status, body) = post_entry_date_request(&app, aid, "2026-07-20", &token).await;
+    assert_eq!(status, 400, "有兩筆較早的紀錄應回 400，實際 {body}");
+    assert!(
+        body.contains("最早日期（2026-07-15）"),
+        "錯誤訊息應說明原因，實際 {body}"
+    );
+    assert_eq!(
+        dates().await,
+        (
+            "2026-07-15".into(),
+            vec!["2026-07-15".into(), "2026-07-18".into()]
+        )
+    );
+
+    // 唯一較早的紀錄不是建檔體重（日期與進場日期不同）：不可自動改，擋下
+    sqlx::query("DELETE FROM animal_weights WHERE animal_id = $1 AND measure_date = '2026-07-15'")
+        .bind(aid)
+        .execute(&app.db_pool)
+        .await
+        .expect("remove initial weight");
+    let (status, body) = post_entry_date_request(&app, aid, "2026-07-20", &token).await;
+    assert_eq!(status, 400, "實際量測的體重不可自動改日期，實際 {body}");
 }
 
 #[tokio::test]

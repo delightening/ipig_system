@@ -243,14 +243,26 @@ impl AnimalWeightService {
         id: Uuid,
         req: &UpdateWeightRequest,
     ) -> Result<AnimalWeight> {
-        actor.require_user()?;
         let mut tx = pool.begin().await?;
+        let after = Self::update_tx(&mut tx, actor, id, req).await?;
+        tx.commit().await?;
+        Ok(after)
+    }
+
+    /// 在呼叫端的交易內更新體重紀錄並留稽核。
+    pub(crate) async fn update_tx(
+        tx: &mut Transaction<'_, Postgres>,
+        actor: &ActorContext,
+        id: Uuid,
+        req: &UpdateWeightRequest,
+    ) -> Result<AnimalWeight> {
+        actor.require_user()?;
 
         let before = sqlx::query_as::<_, AnimalWeight>(
             "SELECT * FROM animal_weights WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
         )
         .bind(id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| AppError::NotFound("體重紀錄不存在".into()))?;
 
@@ -266,7 +278,7 @@ impl AnimalWeightService {
         .bind(id)
         .bind(req.measure_date)
         .bind(req.weight)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut **tx)
         .await?;
 
         let display = format!(
@@ -274,7 +286,7 @@ impl AnimalWeightService {
             after.animal_id, after.measure_date, after.weight
         );
         AuditService::log_activity_tx(
-            &mut tx,
+            tx,
             actor,
             ActivityLogEntry {
                 event_category: "ANIMAL",
@@ -286,7 +298,6 @@ impl AnimalWeightService {
         )
         .await?;
 
-        tx.commit().await?;
         Ok(after)
     }
 
