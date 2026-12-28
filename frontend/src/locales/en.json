@@ -8209,12 +8209,6 @@
         "adjModify": "Modify Existing Stock",
         "adjAdd": "Add Stock Item",
         "remarkPlaceholder": "Enter remarks...",
-        "unsaved": {
-          "title": "Unsaved Changes",
-          "description": "You have unsaved changes. Are you sure you want to leave? Your changes will be lost.",
-          "keepEditing": "Keep Editing",
-          "discard": "Discard Changes"
-        },
         "iacucWarning": {
           "title": "Dedicated Purchase Protocol Mismatch Warning",
           "description": "This batch of product (Batch No.: {{batchNo}}) was purchased specifically for protocol <hl>{{sourceIacuc}}</hl>.<br/><br/>The sales protocol you have currently selected is <cur>{{currentProtocol}}</cur>. Are you sure you want to keep using this batch?",

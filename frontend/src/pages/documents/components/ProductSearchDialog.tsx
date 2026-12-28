@@ -43,6 +43,8 @@ export interface ProductSelectExtraData {
   warehouse_id?: string
   unit_price?: number
   remaining_qty?: number
+  /** 剩餘數量與單價所用的單位（採購單那一行的單位） */
+  uom?: string
   sourceIacuc?: string
 }
 
@@ -238,7 +240,7 @@ function PoItemRows({
           onClick={() =>
             onSelect(
               { id: item.product_id, sku: item.product_sku, name: item.product_name, base_uom: item.base_uom } as Product,
-              { unit_price: item.unit_price ?? 0, remaining_qty: item.remaining_qty }
+              { unit_price: item.unit_price ?? 0, remaining_qty: item.remaining_qty, uom: item.uom }
             )
           }
         >

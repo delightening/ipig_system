@@ -219,6 +219,11 @@ export function DocumentLineEditor({
           if (isPoLinkedGrn && extraData) {
             newLine.unit_price = String(extraData.unit_price || '')
             newLine.qty = String(extraData.remaining_qty || '')
+            // 數量與單價都以採購單那一行的單位計，單位必須一起帶，否則 10 盒會變成 10 雙
+            if (extraData.uom && extraData.uom !== product.base_uom) {
+              newLine.uom = extraData.uom
+              newLine.alt_uoms = [extraData.uom]
+            }
           } else if (extraData) {
             newLine.batch_no = extraData.batch_no || ''
             newLine.expiry_date = extraData.expiry_date || ''
