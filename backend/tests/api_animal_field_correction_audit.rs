@@ -417,6 +417,16 @@ async fn entry_date_correction_moves_only_a_lone_initial_weight() {
         .expect("dates")
     };
 
+    // 進場前在來源牧場施打的補鐵不算較早的紀錄，也不會被改日期
+    sqlx::query(
+        "INSERT INTO animal_vaccinations (animal_id, administered_date, deworming_dose) \
+         VALUES ($1, '2026-07-14', 'IRON')",
+    )
+    .bind(aid)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert iron");
+
     // 只有建檔體重較早：可以申請，核准後體重日期一併更正並留稽核
     let request_id =
         create_field_correction(&app, aid, "entry_date", "2026-07-15", &requester).await;
@@ -435,6 +445,14 @@ async fn entry_date_correction_moves_only_a_lone_initial_weight() {
     .await
     .expect("weight audit");
     assert_eq!(audits, 1, "體重日期的變更必須留稽核");
+    let iron: String = sqlx::query_scalar(
+        "SELECT administered_date::text FROM animal_vaccinations WHERE animal_id = $1",
+    )
+    .bind(aid)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("iron date");
+    assert_eq!(iron, "2026-07-14", "施打日期不應改動");
 
     // 申請後又多一筆較早的紀錄，成為兩筆：核准與新申請都擋下，資料不變
     let request_id =

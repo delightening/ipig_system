@@ -5980,7 +5980,7 @@
       "earTagHint": "e.g. 001",
       "genderHint": "Select gender",
       "breedHint": "Select breed",
-      "entryDateHint": "If the only record earlier than the new entry date is the weight saved when the animal was created, it moves to the new date on approval. If other earlier records exist, correct them before submitting.",
+      "entryDateHint": "If the only record earlier than the new entry date is the weight saved when the animal was created, it moves to the new date on approval. Vaccination, deworming and iron records are not affected. If other earlier records exist, correct them before submitting.",
       "title": "Request Field Correction",
       "description": "Ear tag, birth date, entry date, gender, and breed cannot be edited directly once created. If a value was entered incorrectly, you can submit a correction request, which takes effect after a system administrator approves it. Ear tag: {{earTag}}",
       "selectField": "Select the field to correct",

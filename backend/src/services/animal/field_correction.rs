@@ -397,9 +397,11 @@ impl AnimalFieldCorrectionService {
 
     /// 對照動物現況檢查新的進場日期，建立申請與核准共用。
     ///
-    /// 早於新日期的紀錄（體重、觀察、手術、疫苗驅蟲、血液檢查；不含已軟刪除）若只有一筆，
+    /// 早於新日期的紀錄（體重、觀察、手術、血液檢查；不含已軟刪除）若只有一筆，
     /// 而且是建檔時以進場日期寫入的體重，就不擋，回傳它的 id 供核准時一併改日期
     /// （使用者 2026-12-28 裁定）。有兩筆以上，或那一筆是別的紀錄，就擋下。
+    ///
+    /// 疫苗、驅蟲與補鐵不列入：可能是進場前在來源牧場施打的，早於進場日期並不矛盾。
     async fn check_entry_date(
         conn: &mut sqlx::PgConnection,
         animal: &Animal,
@@ -416,9 +418,6 @@ impl AnimalFieldCorrectionService {
                     WHERE animal_id = $1 AND deleted_at IS NULL
                 UNION ALL
                 SELECT surgery_date, NULL FROM animal_surgeries
-                    WHERE animal_id = $1 AND deleted_at IS NULL
-                UNION ALL
-                SELECT administered_date, NULL FROM animal_vaccinations
                     WHERE animal_id = $1 AND deleted_at IS NULL
                 UNION ALL
                 SELECT test_date, NULL FROM animal_blood_tests
