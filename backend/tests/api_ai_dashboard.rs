@@ -74,6 +74,7 @@ async fn seed_protocol(
     .bind(sd)
     .bind(end_in_days)
     .bind(json!({
+        "basic": {"sponsor": {"name": " 範例單位 "}},
         "animals": {"animals": [{"number": 4}, {"number": "2"}]},
         "surgery": {"surgery_description": surgery_description}
     }))
@@ -155,6 +156,7 @@ async fn dashboard_reports_pigs_and_cases_per_sd() {
         (&json!(3), &json!(6))
     );
     assert_eq!(a["stage"], "surgery");
+    assert_eq!(a["sponsor_name"], "範例單位");
     assert_eq!(a["overdue_days"], 3);
     let last = staff.last().expect("dashboard shape");
     assert!(last["id"].is_null());
@@ -189,6 +191,56 @@ async fn case_without_surgery_content_is_running() {
         assert_eq!(case["has_surgery"], false);
         assert_eq!(case["stage"], "running");
     }
+}
+
+/// 結案的案子另外列，附結案日（台灣時間），不算進行中。
+#[tokio::test]
+#[serial]
+async fn closed_cases_are_listed_separately_with_closing_date() {
+    let app = TestApp::spawn().await;
+    let sd = seed_user(&app, "dash closed", true).await;
+    let key = seed_key(&app, sd, json!(["animal.read", "protocol.read"])).await;
+    seed_protocol(&app, Some(sd), sd, 5, "N/A").await;
+    let before = dashboard(&app, &key).await["active_cases"].clone();
+    let (closed, _) = seed_protocol(&app, Some(sd), sd, -400, "N/A").await;
+    let (undated, _) = seed_protocol(&app, Some(sd), sd, -400, "N/A").await;
+    sqlx::query("UPDATE protocols SET status = 'CLOSED' WHERE id = ANY($1)")
+        .bind(vec![closed, undated])
+        .execute(&app.db_pool)
+        .await
+        .expect("close");
+    // UTC 還在 2025 年，台灣已經是 2026 年
+    sqlx::query(
+        "INSERT INTO protocol_activities (protocol_id, activity_type, actor_id, created_at)
+         VALUES ($1, 'CLOSED', $2, '2025-12-31T17:00:00Z')",
+    )
+    .bind(closed)
+    .bind(sd)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert activity");
+
+    let body = dashboard(&app, &key).await;
+    assert_eq!(body["active_cases"], before, "結案的不算進行中");
+    let staff = body["staff"].as_array().expect("dashboard shape");
+    let row = staff
+        .iter()
+        .find(|s| s["id"] == json!(sd))
+        .expect("staff row");
+    assert_eq!(row["cases"].as_array().expect("cases").len(), 1);
+    let listed: Vec<_> = row["closed_cases"]
+        .as_array()
+        .expect("closed cases")
+        .iter()
+        .map(|c| (c["id"].clone(), c["closed_on"].clone()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (json!(closed), json!("2026-01-01")),
+            (json!(undated), Value::Null)
+        ]
+    );
 }
 
 #[tokio::test]

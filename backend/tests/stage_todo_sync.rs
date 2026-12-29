@@ -587,14 +587,23 @@ async fn admin_approvals_wait_for_someone_other_than_the_author() {
     .fetch_one(&pool)
     .await
     .expect("seed invite");
-    refresh_stage_todos(&pool, StageEntity::PiInvite(invite)).await;
+    // 開通信先不列待辦；先前已發出的，定期對齊時要收掉
+    sqlx::query(
+        "INSERT INTO notifications \
+             (user_id, type, title, related_entity_type, related_entity_id, kind, priority, \
+              recipient_role) \
+         VALUES ($1, 'system_alert', '開通信待核准', 'pi_account_invite', $2, 'action', 1, \
+              'approver')",
+    )
+    .bind(admin)
+    .bind(invite)
+    .execute(&pool)
+    .await
+    .expect("seed old invite todo");
     assert_todo(&pool, admin, invite, "開通信待核准").await;
-    assert_no_todo(&pool, approver, invite, "沒有核准寄送權").await;
-    sqlx::query("DELETE FROM pi_account_invites WHERE id = $1")
-        .bind(invite)
-        .execute(&pool)
+    NotificationService::new(pool.clone())
+        .sync_open_stage_todos()
         .await
-        .expect("replace invite");
-    refresh_stage_todos(&pool, StageEntity::PiInvite(invite)).await;
-    assert_no_todo(&pool, admin, invite, "已被新的開通信取代").await;
+        .expect("sync");
+    assert_no_todo(&pool, admin, invite, "開通信先不列待辦").await;
 }
