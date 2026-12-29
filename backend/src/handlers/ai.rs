@@ -176,7 +176,7 @@ pub async fn ai_dashboard(
     }
 
     let start = std::time::Instant::now();
-    let result = AiService::get_dashboard(&state.db).await;
+    let result = AiService::get_dashboard(&state.db, caller.api_key_id).await;
     let status = if result.is_ok() { 200 } else { 500 };
     log_ai_query(
         &state,

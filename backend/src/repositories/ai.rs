@@ -4,7 +4,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::models::ai::{AiApiKey, DashboardCaseRow, DashboardPigs};
+use crate::models::ai::{AiApiKey, AiApiKeyRow, DashboardCaseRow, DashboardPigs};
 use crate::models::BREEDING_PROTOCOL_NO;
 use crate::services::QUARANTINE_DAYS;
 use crate::AppError;
@@ -42,13 +42,14 @@ impl AiRepository {
         scopes: &serde_json::Value,
         expires_at: Option<DateTime<Utc>>,
         rate_limit_per_minute: i32,
+        todo_user_id: Option<Uuid>,
     ) -> Result<AiApiKey, AppError>
     where
         E: sqlx::PgExecutor<'e>,
     {
         let row = sqlx::query_as::<_, AiApiKey>(
-            r#"INSERT INTO ai_api_keys (name, key_hash, key_prefix, created_by, scopes, expires_at, rate_limit_per_minute)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
+            r#"INSERT INTO ai_api_keys (name, key_hash, key_prefix, created_by, scopes, expires_at, rate_limit_per_minute, todo_user_id)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                RETURNING *"#,
         )
         .bind(name)
@@ -58,17 +59,56 @@ impl AiRepository {
         .bind(scopes)
         .bind(expires_at)
         .bind(rate_limit_per_minute)
+        .bind(todo_user_id)
         .fetch_one(executor)
         .await?;
         Ok(row)
     }
 
-    pub async fn list_api_keys(pool: &PgPool) -> Result<Vec<AiApiKey>, AppError> {
-        let rows =
-            sqlx::query_as::<_, AiApiKey>("SELECT * FROM ai_api_keys ORDER BY created_at DESC")
-                .fetch_all(pool)
-                .await?;
+    pub async fn list_api_keys(pool: &PgPool) -> Result<Vec<AiApiKeyRow>, AppError> {
+        let rows = sqlx::query_as::<_, AiApiKeyRow>(
+            r#"SELECT k.*, u.display_name AS todo_user_name
+               FROM ai_api_keys k
+               LEFT JOIN users u ON u.id = k.todo_user_id
+               ORDER BY k.created_at DESC"#,
+        )
+        .fetch_all(pool)
+        .await?;
         Ok(rows)
+    }
+
+    /// 可以當待辦對象的使用者姓名；不存在或已停用回 None
+    pub async fn active_user_name<'e, E>(
+        executor: E,
+        user_id: Uuid,
+    ) -> Result<Option<String>, AppError>
+    where
+        E: sqlx::PgExecutor<'e>,
+    {
+        let name = sqlx::query_scalar(
+            "SELECT display_name FROM users WHERE id = $1 AND is_active AND deleted_at IS NULL",
+        )
+        .bind(user_id)
+        .fetch_optional(executor)
+        .await?;
+        Ok(name)
+    }
+
+    /// 這把 key 的待辦對象（id、姓名）；沒有指定或對象已停用回 None
+    pub async fn todo_user(
+        pool: &PgPool,
+        api_key_id: Uuid,
+    ) -> Result<Option<(Uuid, String)>, AppError> {
+        let row = sqlx::query_as(
+            r#"SELECT u.id, u.display_name
+               FROM ai_api_keys k
+               JOIN users u ON u.id = k.todo_user_id
+               WHERE k.id = $1 AND u.is_active AND u.deleted_at IS NULL"#,
+        )
+        .bind(api_key_id)
+        .fetch_optional(pool)
+        .await?;
+        Ok(row)
     }
 
     // ── 查詢日誌 ──

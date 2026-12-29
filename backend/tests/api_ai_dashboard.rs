@@ -200,3 +200,81 @@ async fn dashboard_requires_both_scopes() {
     let res = app.auth_get("/api/v1/ai/dashboard", &key).await;
     assert_eq!(res.status(), 403);
 }
+
+async fn seed_notification(app: &TestApp, user: Uuid, title: &str, kind: &str, priority: i16) {
+    sqlx::query(
+        "INSERT INTO notifications (user_id, type, title, related_entity_type, related_entity_id, kind, priority)
+         VALUES ($1, 'system_alert', $2, 'leave_request', $3, $4, $5)",
+    )
+    .bind(user)
+    .bind(title)
+    .bind(Uuid::new_v4())
+    .bind(kind)
+    .bind(priority)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert notification");
+}
+
+/// 管理員建立 key 時指定待辦對象，儀表只帶出那一位的未完成待辦。
+#[tokio::test]
+#[serial]
+async fn dashboard_shows_todos_of_the_chosen_user_only() {
+    let app = TestApp::spawn().await;
+    let admin = app.login_as_admin().await;
+    let boss = seed_user(&app, "dash boss", false).await;
+    let other = seed_user(&app, "dash other", false).await;
+    seed_notification(&app, boss, "待我簽核", "action", 1).await;
+    seed_notification(&app, boss, "已處理完", "action", 0).await;
+    seed_notification(&app, boss, "一般通知", "info", 0).await;
+    seed_notification(&app, other, "別人的待辦", "action", 1).await;
+
+    let create = |todo_user: Value| json!({"name": "widget", "todo_user_id": todo_user});
+    let res = app
+        .auth_post("/api/v1/ai/admin/keys", &create(json!(boss)), &admin)
+        .await;
+    assert_eq!(res.status(), 201);
+    let created: Value = TestApp::json(res).await;
+    let key = created["api_key"].as_str().expect("raw key").to_string();
+
+    let todos = dashboard(&app, &key).await["todos"].clone();
+    assert_eq!(todos["user_name"], "dash boss");
+    assert_eq!(todos["total"], 1);
+    assert_eq!(todos["items"].as_array().expect("items").len(), 1);
+    assert_eq!(todos["items"][0]["title"], "待我簽核");
+    assert_eq!(todos["items"][0]["entity_type"], "leave_request");
+
+    let keys: Value = TestApp::json(app.auth_get("/api/v1/ai/admin/keys", &admin).await).await;
+    let listed = keys
+        .as_array()
+        .expect("key list")
+        .iter()
+        .find(|k| k["id"] == created["id"])
+        .expect("created key");
+    assert_eq!(listed["todo_user_name"], "dash boss");
+
+    sqlx::query("UPDATE users SET is_active = false WHERE id = $1")
+        .bind(boss)
+        .execute(&app.db_pool)
+        .await
+        .expect("deactivate");
+    assert!(
+        dashboard(&app, &key).await["todos"].is_null(),
+        "停用的帳號不再帶出待辦"
+    );
+    let res = app
+        .auth_post("/api/v1/ai/admin/keys", &create(json!(boss)), &admin)
+        .await;
+    assert!(res.status().is_client_error(), "不能指定停用的帳號");
+}
+
+/// 沒有指定對象的 key（含這次更新前建立的）不能帶出任何人的待辦。
+#[tokio::test]
+#[serial]
+async fn dashboard_without_todo_user_has_no_todos() {
+    let app = TestApp::spawn().await;
+    let owner = seed_user(&app, "dash no todo", false).await;
+    seed_notification(&app, owner, "建立者的待辦", "action", 1).await;
+    let key = seed_key(&app, owner, json!(["read"])).await;
+    assert!(dashboard(&app, &key).await["todos"].is_null());
+}

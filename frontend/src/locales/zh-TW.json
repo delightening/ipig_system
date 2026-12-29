@@ -2666,6 +2666,9 @@
           "description": "查詢動物、計畫、觀察、手術、體重、設施、庫存、人資資料"
         }
       },
+      "todoUserLabel": "待辦對象（桌面儀表用，選填）",
+      "todoUserPlaceholder": "不顯示待辦",
+      "todoUserHint": "拿到這組金鑰的人，可以看到這位使用者的待處理清單。",
       "rateLimitLabel": "速率限制（次/分鐘）",
       "rateLimitRequired": "請輸入速率限制",
       "rateLimitMin": "最小為 1",
@@ -3272,6 +3275,7 @@
       "colName": "名稱",
       "colKeyPrefix": "金鑰前綴",
       "colScopes": "權限",
+      "colTodoUser": "待辦對象",
       "colRate": "速率",
       "colUsageCount": "使用次數",
       "colLastUsed": "最後使用",

@@ -5,7 +5,7 @@ import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Toaster } from '@/components/ui/toaster'
 import { useAuthStore } from '@/stores/auth'
-import { RequirePermission, ProtectedRoute, ForcePasswordRoute, DashboardRoute, AdminRoute, GuestBlock, useHasDashboardAccess } from '@/components/auth'
+import { RequirePermission, ProtectedRoute, ForcePasswordRoute, DashboardRoute, AdminRoute, GuestBlock, TodoLinkRedirect, useHasDashboardAccess } from '@/components/auth'
 import { CookieConsent } from '@/components/CookieConsent'
 import { useUIPreferences } from '@/stores/uiPreferences'
 
@@ -332,6 +332,8 @@ function App() {
                     }
                 >
                     <Route path="/" element={<Navigate to={getHomeRedirect()} replace />} />
+                    {/* 桌面儀表點待辦時開這裡，再轉到該筆的處理頁 */}
+                    <Route path="/todo-link" element={<TodoLinkRedirect />} />
 
                     {/* Dashboard 與 ERP 模組路由 */}
                     <Route element={<DashboardRoute />}>

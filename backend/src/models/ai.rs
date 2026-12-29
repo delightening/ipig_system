@@ -21,6 +21,16 @@ pub struct AiApiKey {
     pub rate_limit_per_minute: i32,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// 桌面儀表要顯示誰的待處理清單；None = 不顯示待辦
+    pub todo_user_id: Option<Uuid>,
+}
+
+/// 金鑰清單的一列：多帶待辦對象的姓名
+#[derive(Debug, FromRow)]
+pub struct AiApiKeyRow {
+    #[sqlx(flatten)]
+    pub key: AiApiKey,
+    pub todo_user_name: Option<String>,
 }
 
 // `key_hash` 是 SHA-256(raw_key)，雖非 raw key 但仍屬敏感（掃描 DB 就能
@@ -46,6 +56,9 @@ pub struct CreateAiApiKeyRequest {
     /// 每分鐘請求上限
     #[serde(default = "default_rate_limit")]
     pub rate_limit_per_minute: i32,
+    /// 桌面儀表要顯示誰的待處理清單（可選）
+    #[serde(default)]
+    pub todo_user_id: Option<Uuid>,
 }
 
 fn default_scopes() -> Vec<String> {
@@ -137,6 +150,8 @@ pub struct AiApiKeyInfo {
     pub usage_count: i64,
     pub rate_limit_per_minute: i32,
     pub created_at: DateTime<Utc>,
+    /// 桌面儀表的待辦對象姓名
+    pub todo_user_name: Option<String>,
 }
 
 /// AI 查詢回應
@@ -200,7 +215,27 @@ pub struct AiDashboardResponse {
     pub active_cases: i64,
     /// 每位計劃負責人（SD）一列，沒有案子的員工也列出；未指派 SD 的案子歸在最後一列
     pub staff: Vec<DashboardStaff>,
+    /// 待辦對象的待處理清單。key 沒有指定對象，或對象已停用時為 None
+    pub todos: Option<DashboardTodos>,
     pub generated_at: DateTime<Utc>,
+}
+
+/// 某位使用者的待處理清單，內容與網站右上角的驚嘆號相同
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DashboardTodos {
+    pub user_name: String,
+    /// 全部件數；`items` 最多只帶前 50 筆
+    pub total: i64,
+    pub items: Vec<DashboardTodo>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DashboardTodo {
+    pub id: Uuid,
+    pub title: String,
+    pub entity_type: Option<String>,
+    pub entity_id: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
 }
 
 /// 在場豬隻。三個分項互斥，相加等於 `total`。
