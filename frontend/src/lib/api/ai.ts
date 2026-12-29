@@ -11,6 +11,7 @@ export interface AiApiKeyInfo {
   usage_count: number
   rate_limit_per_minute: number
   created_at: string
+  todo_user_name: string | null
 }
 
 export interface CreateAiApiKeyRequest {
@@ -18,6 +19,8 @@ export interface CreateAiApiKeyRequest {
   scopes: string[]
   expires_at?: string | null
   rate_limit_per_minute: number
+  /** 桌面儀表要顯示誰的待處理清單；null = 不顯示待辦 */
+  todo_user_id: string | null
 }
 
 export interface CreateAiApiKeyResponse {

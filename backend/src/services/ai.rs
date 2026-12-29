@@ -8,13 +8,17 @@ use crate::middleware::ai_auth::{generate_api_key, hash_api_key};
 use crate::middleware::ActorContext;
 use crate::models::ai::*;
 use crate::models::audit_diff::DataDiff;
+use crate::models::{NotificationQuery, ENTRY_TODO};
 use crate::repositories::AiRepository;
 use crate::services::{
     audit::{ActivityLogEntry, AuditEntity},
-    AuditService,
+    AuditService, NotificationService,
 };
 use crate::time::today_taiwan_naive;
 use crate::{AppError, Result};
+
+/// 儀表一次最多帶幾筆待辦
+const DASHBOARD_TODO_LIMIT: i64 = 50;
 
 pub struct AiService;
 
@@ -45,6 +49,12 @@ impl AiService {
             ));
         }
 
+        if let Some(user_id) = req.todo_user_id {
+            AiRepository::active_user_name(pool, user_id)
+                .await?
+                .ok_or_else(|| AppError::Validation("待辦對象不存在或已停用".to_string()))?;
+        }
+
         let raw_key = generate_api_key();
         let key_hash = hash_api_key(&raw_key);
         let key_prefix = &raw_key[..12.min(raw_key.len())];
@@ -64,6 +74,7 @@ impl AiService {
             &scopes_json,
             req.expires_at,
             req.rate_limit_per_minute,
+            req.todo_user_id,
         )
         .await?;
 
@@ -212,19 +223,51 @@ impl AiService {
     }
 
     /// 桌面工作儀表
-    pub async fn get_dashboard(pool: &PgPool) -> Result<AiDashboardResponse> {
+    pub async fn get_dashboard(pool: &PgPool, api_key_id: Uuid) -> Result<AiDashboardResponse> {
         let today = today_taiwan_naive();
-        let (pigs, rows, staff) = tokio::try_join!(
+        let (pigs, rows, staff, todos) = tokio::try_join!(
             AiRepository::dashboard_pigs(pool, today),
             AiRepository::dashboard_cases(pool),
             AiRepository::dashboard_staff(pool),
+            Self::dashboard_todos(pool, api_key_id),
         )?;
         Ok(AiDashboardResponse {
             pigs,
             active_cases: rows.len() as i64,
             staff: group_cases_by_sd(staff, rows, today),
+            todos,
             generated_at: Utc::now(),
         })
+    }
+
+    /// 待辦對象的待處理清單。沿用網站驚嘆號的查詢，兩邊件數才會一致。
+    async fn dashboard_todos(pool: &PgPool, api_key_id: Uuid) -> Result<Option<DashboardTodos>> {
+        let Some((user_id, user_name)) = AiRepository::todo_user(pool, api_key_id).await? else {
+            return Ok(None);
+        };
+        let query = NotificationQuery {
+            is_read: None,
+            notification_type: None,
+            entry: Some(ENTRY_TODO.to_string()),
+        };
+        let page = NotificationService::new(pool.clone())
+            .list_notifications(user_id, &query, 1, DASHBOARD_TODO_LIMIT)
+            .await?;
+        Ok(Some(DashboardTodos {
+            user_name,
+            total: page.total,
+            items: page
+                .data
+                .into_iter()
+                .map(|n| DashboardTodo {
+                    id: n.id,
+                    title: n.title,
+                    entity_type: n.related_entity_type,
+                    entity_id: n.related_entity_id,
+                    created_at: n.created_at,
+                })
+                .collect(),
+        }))
     }
 
     /// 執行 AI 資料查詢
@@ -379,7 +422,8 @@ impl AiService {
         }
     }
 
-    fn key_to_info(key: crate::models::ai::AiApiKey) -> AiApiKeyInfo {
+    fn key_to_info(row: AiApiKeyRow) -> AiApiKeyInfo {
+        let key = row.key;
         let scopes: Vec<String> = serde_json::from_value(key.scopes).unwrap_or_default();
         AiApiKeyInfo {
             id: key.id,
@@ -392,6 +436,7 @@ impl AiService {
             usage_count: key.usage_count,
             rate_limit_per_minute: key.rate_limit_per_minute,
             created_at: key.created_at,
+            todo_user_name: row.todo_user_name,
         }
     }
 

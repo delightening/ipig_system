@@ -2597,6 +2597,9 @@
           "description": "Query animals, protocols, observations, surgeries, body weights, facilities, inventory, and HR data"
         }
       },
+      "todoUserLabel": "To-do user (desktop dashboard, optional)",
+      "todoUserPlaceholder": "No to-do list",
+      "todoUserHint": "Anyone holding this key can see this user's to-do list.",
       "rateLimitLabel": "Rate Limit (requests/minute)",
       "rateLimitRequired": "Please enter a rate limit",
       "rateLimitMin": "Minimum is 1",
@@ -3203,6 +3206,7 @@
       "colName": "Name",
       "colKeyPrefix": "Key Prefix",
       "colScopes": "Scopes",
+      "colTodoUser": "To-do user",
       "colRate": "Rate",
       "colUsageCount": "Usage Count",
       "colLastUsed": "Last Used",

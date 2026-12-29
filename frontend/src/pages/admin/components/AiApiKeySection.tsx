@@ -166,6 +166,7 @@ function KeyTable({ keys, onToggle, onDelete }: {
             <SortableTableHead sortKey="name" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort}>{t('admin.aiApiKeySection.colName')}</SortableTableHead>
             <TableHead>{t('admin.aiApiKeySection.colKeyPrefix')}</TableHead>
             <TableHead>{t('admin.aiApiKeySection.colScopes')}</TableHead>
+            <TableHead>{t('admin.aiApiKeySection.colTodoUser')}</TableHead>
             <SortableTableHead sortKey="rate_limit_per_minute" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort} className="text-center">{t('admin.aiApiKeySection.colRate')}</SortableTableHead>
             <SortableTableHead sortKey="usage_count" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort} className="text-center">{t('admin.aiApiKeySection.colUsageCount')}</SortableTableHead>
             <SortableTableHead sortKey="last_used_at" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort}>{t('admin.aiApiKeySection.colLastUsed')}</SortableTableHead>
@@ -188,6 +189,7 @@ function KeyTable({ keys, onToggle, onDelete }: {
                   ))}
                 </div>
               </TableCell>
+              <TableCell className="text-sm">{key.todo_user_name ?? '-'}</TableCell>
               <TableCell className="text-center">{t('admin.aiApiKeySection.ratePerMinute', { count: key.rate_limit_per_minute })}</TableCell>
               <TableCell className="text-center">{key.usage_count.toLocaleString()}</TableCell>
               <TableCell className="text-sm">{key.last_used_at ? formatDateTime(key.last_used_at) : '-'}</TableCell>
