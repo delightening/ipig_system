@@ -16,9 +16,10 @@ use crate::{
     repositories::animal::mark_left,
     services::{
         audit::{ActivityLogEntry, AuditEntity},
+        refresh_stage_todos,
         signature::DelegationRef,
         AuditService, Created, IdempotencyService, IdempotentOperation, IdempotentRequest,
-        NotificationService, OutboxService, SignatureService, SignatureType,
+        NotificationService, OutboxService, SignatureService, SignatureType, StageEntity,
     },
 };
 
@@ -334,6 +335,7 @@ impl EuthanasiaService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(order.id)).await;
 
         // 通知 PI 與生效中代理人（commit 後 fire-and-forget）
         let order_id = order.id;
@@ -523,7 +525,7 @@ impl EuthanasiaService {
     /// 再加兩種人：
     /// - 持執行權者：否則核准後的單沒有人看得到，也就沒有人能執行。
     /// - 生效中的 PI 代理人：判準與 [`Self::lock_order_for_pi`]、
-    ///   [`Self::get_pending_orders_for_pi`] 相同，三處必須同步。
+    ///   [`Self::get_pending_orders_for_pi`] 及待辦的 `euthanasia_responders` 相同，四處必須同步。
     pub async fn list_orders_for_animal(
         pool: &PgPool,
         viewer: &CurrentUser,
@@ -701,6 +703,7 @@ impl EuthanasiaService {
 
         Self::record_withdrawal_tx(&mut tx, actor, &before, &after, &req.reason).await?;
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(order_id)).await;
 
         Self::spawn_notify(
             pool,
@@ -853,6 +856,7 @@ impl EuthanasiaService {
         }
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(order_id)).await;
 
         // 通知獸醫（commit 後 fire-and-forget）
         Self::spawn_notify(
@@ -1004,6 +1008,7 @@ impl EuthanasiaService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(order_id)).await;
 
         // 通知裁決者（commit 後 fire-and-forget）。
         // 有主席 → 通知主席；找不到在職主席 → 通知系統管理員：IACUC 不該沒有主席，
@@ -1188,6 +1193,7 @@ impl EuthanasiaService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(appeal_after.order_id)).await;
 
         Ok(appeal_after)
     }
@@ -1330,6 +1336,7 @@ impl EuthanasiaService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(order_id)).await;
 
         Ok(after)
     }
@@ -1463,6 +1470,7 @@ impl EuthanasiaService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(order_id)).await;
         Ok(true)
     }
 
@@ -1547,6 +1555,7 @@ impl EuthanasiaService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EuthanasiaOrder(appeal.order_id)).await;
         Ok(true)
     }
 

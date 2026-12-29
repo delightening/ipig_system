@@ -5855,11 +5855,11 @@
       "todo": {
         "title": "待您處理的安樂死單",
         "description": "共 {{count}} 筆。這類單據有 24 小時期限，逾時系統會自動放行。"
-      },
-      "redirect": {
-        "notFound": "找不到這張安樂死單，或您沒有權限檢視。",
-        "backToDashboard": "回到儀表板"
       }
+    },
+    "recordRedirect": {
+      "notFound": "找不到這筆紀錄，或您沒有權限檢視。",
+      "backToDashboard": "回到儀表板"
     },
     "importExport": {
       "unknownError": "發生未知錯誤",

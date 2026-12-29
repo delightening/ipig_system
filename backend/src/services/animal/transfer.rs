@@ -13,7 +13,7 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService,
+        refresh_stage_todos, AuditService, StageEntity,
     },
     AppError, Result,
 };
@@ -252,6 +252,7 @@ impl AnimalTransferService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::AnimalTransfer(record.id)).await;
         Ok(record)
     }
 
@@ -338,6 +339,7 @@ impl AnimalTransferService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::AnimalTransfer(transfer_id)).await;
         Ok(updated)
     }
 
@@ -422,6 +424,7 @@ impl AnimalTransferService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::AnimalTransfer(transfer_id)).await;
         Ok(updated)
     }
 
@@ -481,6 +484,7 @@ impl AnimalTransferService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::AnimalTransfer(transfer_id)).await;
         Ok(updated)
     }
 
@@ -595,6 +599,7 @@ impl AnimalTransferService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::AnimalTransfer(transfer_id)).await;
         Ok(updated)
     }
 
@@ -657,6 +662,7 @@ impl AnimalTransferService {
         .await?;
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::AnimalTransfer(transfer_id)).await;
         Ok(updated)
     }
 }

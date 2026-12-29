@@ -5855,11 +5855,11 @@
       "todo": {
         "title": "Euthanasia orders awaiting your action",
         "description": "{{count}} in total. These orders have a 24-hour deadline, after which the system proceeds automatically."
-      },
-      "redirect": {
-        "notFound": "This euthanasia order was not found, or you do not have permission to view it.",
-        "backToDashboard": "Back to dashboard"
       }
+    },
+    "recordRedirect": {
+      "notFound": "This record was not found, or you do not have permission to view it.",
+      "backToDashboard": "Back to dashboard"
     },
     "importExport": {
       "unknownError": "An unknown error occurred",

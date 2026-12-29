@@ -131,6 +131,19 @@ describe('notificationTargetPath', () => {
         )
     })
 
+    it('動物轉讓與緊急給藥先到中繼頁查出是哪一隻動物', () => {
+        expect(
+            notificationTargetPath({ related_entity_type: 'animal_transfer', related_entity_id: 't1' }),
+        ).toBe('/animals/transfers/t1')
+        expect(
+            notificationTargetPath({
+                related_entity_type: 'emergency_medication',
+                related_entity_id: 'b1',
+            }),
+        ).toBe('/animals/observations/b1')
+        expect(notificationTargetPath({ related_entity_type: 'animal_transfer' })).toBeNull()
+    })
+
     it('特休與補休到期提醒落在請假頁', () => {
         expect(
             notificationTargetPath({ related_entity_type: 'balance_expiry', related_entity_id: 'x' }),

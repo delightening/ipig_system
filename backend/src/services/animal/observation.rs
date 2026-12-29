@@ -12,8 +12,8 @@ use crate::{
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        AuditService, Created, IdempotencyService, IdempotentOperation, IdempotentRequest,
-        SignatureService,
+        refresh_stage_todos, AuditService, Created, IdempotencyService, IdempotentOperation,
+        IdempotentRequest, SignatureService, StageEntity,
     },
     utils::jsonb_validation::{validate_equipment_used, validate_treatments},
     AppError, Result,
@@ -211,6 +211,9 @@ impl AnimalObservationService {
         .await?;
 
         tx.commit().await?;
+        if observation.is_emergency == Some(true) {
+            refresh_stage_todos(pool, StageEntity::EmergencyMedication(observation.id)).await;
+        }
         Ok(Created::new(observation))
     }
 
@@ -318,6 +321,9 @@ impl AnimalObservationService {
         .await?;
 
         tx.commit().await?;
+        if after.is_emergency == Some(true) {
+            refresh_stage_todos(pool, StageEntity::EmergencyMedication(id)).await;
+        }
         Ok(after)
     }
 
@@ -417,6 +423,9 @@ impl AnimalObservationService {
         .await?;
 
         tx.commit().await?;
+        if before.is_emergency == Some(true) {
+            refresh_stage_todos(pool, StageEntity::EmergencyMedication(id)).await;
+        }
         Ok(())
     }
 
@@ -561,6 +570,7 @@ impl AnimalObservationService {
         }
 
         tx.commit().await?;
+        refresh_stage_todos(pool, StageEntity::EmergencyMedication(id)).await;
         Ok(after)
     }
 

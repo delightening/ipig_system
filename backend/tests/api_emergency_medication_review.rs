@@ -103,6 +103,14 @@ impl Setup {
     }
 }
 
+const OPEN_TODOS: &str = "SELECT COUNT(*) FROM notifications n \
+     JOIN users u ON u.id = n.user_id AND u.display_name = 'test emgvet' \
+     WHERE n.related_entity_id = $1 AND n.kind = 'action' AND n.priority > 0";
+
+const RECORDER_TODOS: &str = "SELECT COUNT(*) FROM notifications n \
+     JOIN animal_observations o ON o.id = n.related_entity_id AND o.created_by = n.user_id \
+     WHERE o.id = $1 AND n.priority > 0";
+
 const RESULT_NOTICES: &str =
     "SELECT COUNT(*) FROM notifications n JOIN animal_observations o ON o.created_by = n.user_id \
      WHERE o.id = $1 AND n.title LIKE '%緊急給藥已%'";
@@ -113,6 +121,8 @@ async fn vet_can_approve_once_and_recorder_is_notified() {
     let s = setup().await;
     let id = s.record(&s.staff, true).await;
     assert_eq!(s.listed(&id).await["emergency_status"], "pending_review");
+    assert!(s.count(OPEN_TODOS, &id).await > 0, "獸醫應有待追認");
+    assert_eq!(s.count(RECORDER_TODOS, &id).await, 0, "登錄人不可追認自己");
 
     assert_eq!(
         s.review(&id, &s.vet, json!({ "approved": true })).await,
@@ -120,6 +130,7 @@ async fn vet_can_approve_once_and_recorder_is_notified() {
     );
     let record = s.listed(&id).await;
     assert_eq!(record["emergency_status"], "approved");
+    assert_eq!(s.count(OPEN_TODOS, &id).await, 0, "追認後不應再等人");
     assert_eq!(record["reviewed_by_name"], "test emgvet");
     assert!(record["reviewed_at"].is_string());
     assert_eq!(s.count(RESULT_NOTICES, &id).await, 1);
