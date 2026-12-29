@@ -1,11 +1,11 @@
-import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Shield } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { useGoBack } from '@/hooks/useGoBack'
 
 export function PrivacyPolicyPage() {
-  const navigate = useNavigate()
+  const goBack = useGoBack('/')
   const { t } = useTranslation()
 
   return (
@@ -13,7 +13,7 @@ export function PrivacyPolicyPage() {
       <div className="mx-auto max-w-3xl">
         <Button
           variant="ghost"
-          onClick={() => navigate(-1)}
+          onClick={goBack}
           className="mb-6 text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="mr-2 h-4 w-4" />

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, Loader2 } from 'lucide-react'
@@ -10,6 +10,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { PageHeader } from '@/components/ui/page-header'
 import { Skeleton } from '@/components/ui/skeleton'
 import { UnsavedChangesDialog } from '@/components/UnsavedChangesDialog'
+import { useGoBack } from '@/hooks/useGoBack'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import api, { ProtocolResponse } from '@/lib/api'
 import { normalizeFormVersion, type ProtocolFormVersion } from '@/lib/constants/protocolVersionManifests'
@@ -55,7 +56,7 @@ interface StaffMember {
 export function ProtocolEditPage() {
   const { t } = useTranslation()
   const { id } = useParams<{ id: string }>()
-  const navigate = useNavigate()
+  const goBack = useGoBack(id ? `/protocols/${id}` : '/protocols')
   const user = useAuthUser()
   const isGuestUser = useAuthIsGuest()
   const isNew = !id
@@ -190,7 +191,7 @@ export function ProtocolEditPage() {
   return (
     <div className="space-y-6">
       <div className="flex items-center gap-4">
-        <Button variant="ghost" size="icon" onClick={() => navigate(-1)} aria-label={t('protocolPages.shared.back')}>
+        <Button variant="ghost" size="icon" onClick={goBack} aria-label={t('protocolPages.shared.back')}>
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <PageHeader
