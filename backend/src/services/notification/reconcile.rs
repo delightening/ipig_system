@@ -44,6 +44,10 @@ const KNOWN_ENTITY_TYPES: &[&str] = &[
     "animal_transfer",
     "emergency_medication",
     "euthanasia_order",
+    "training_record",
+    "pi_account_invite",
+    "controlled_document",
+    "change_request",
 ];
 
 /// 一筆待降級的置頂通知（供 dry-run 列印與 log）。

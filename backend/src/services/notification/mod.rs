@@ -22,6 +22,7 @@ mod resolvers;
 mod routing;
 mod send_window;
 mod stage_rules;
+mod stage_rules_admin;
 mod stage_rules_animal;
 mod stages;
 

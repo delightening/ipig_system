@@ -1,4 +1,4 @@
-//! 單據、加班、計畫審查、動物轉讓與安樂死的關卡待辦：每一關只有該處理的人會在「待處理」看到，換關或結束就消失。
+//! 各種簽核的關卡待辦：每一關只有該處理的人會在「待處理」看到，換關或結束就消失。
 //!
 //! 變更申請走完整流程的驗證在 `api_amendment_signoff.rs`。
 
@@ -8,13 +8,14 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use erp_backend::constants::{
-    ROLE_DIRECTOR, ROLE_EXPERIMENT_STAFF, ROLE_IACUC_CHAIR, ROLE_IACUC_STAFF, ROLE_PI,
-    ROLE_REVIEWER, ROLE_VET, ROLE_WAREHOUSE_MANAGER,
+    ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF, ROLE_DIRECTOR, ROLE_EXPERIMENT_STAFF, ROLE_IACUC_CHAIR,
+    ROLE_IACUC_STAFF, ROLE_PI, ROLE_REVIEWER, ROLE_VET, ROLE_WAREHOUSE_MANAGER,
 };
 use erp_backend::middleware::{ActorContext, CurrentUser};
 use erp_backend::models::CreateOvertimeRequest;
 use erp_backend::services::{
-    refresh_stage_todos, AuditService, DocumentService, HrService, NotificationService, StageEntity,
+    refresh_stage_todos, AuditService, ControlledDocumentService, DocumentService,
+    GlpComplianceService, HrService, NotificationService, StageEntity, TrainingService,
 };
 
 #[path = "common/test_db.rs"]
@@ -468,4 +469,132 @@ async fn euthanasia_todo_follows_each_step() {
 
     set_order_status(&pool, order, "executed").await;
     assert_no_todo(&pool, executor, order, "已執行").await;
+}
+
+/// 訓練紀錄先找部門主管核對；沒有部門主管才找負責人。核對後消失。
+#[tokio::test]
+#[serial]
+async fn training_record_waits_for_the_nearest_supervisor() {
+    let pool = setup().await;
+    let trainee = user_with_role(&pool, ROLE_EXPERIMENT_STAFF).await;
+    let manager = user_with_role(&pool, ROLE_EXPERIMENT_STAFF).await;
+    let director = user_with_role(&pool, ROLE_DIRECTOR).await;
+    let department = Uuid::new_v4();
+    let code = department.simple().to_string()[..12].to_string();
+    sqlx::query("INSERT INTO departments (id, code, name, manager_id) VALUES ($1, $2, $2, $3)")
+        .bind(department)
+        .bind(&code)
+        .bind(manager)
+        .execute(&pool)
+        .await
+        .expect("seed department");
+    let record: Uuid = sqlx::query_scalar(
+        "INSERT INTO training_records (user_id, course_name, completed_at) \
+         VALUES ($1, '動物操作', CURRENT_DATE) RETURNING id",
+    )
+    .bind(trainee)
+    .fetch_one(&pool)
+    .await
+    .expect("seed training record");
+
+    refresh_stage_todos(&pool, StageEntity::TrainingRecord(record)).await;
+    assert_todo(&pool, director, record, "訓練紀錄待核對").await;
+    assert_no_todo(&pool, trainee, record, "不可核對自己").await;
+
+    sqlx::query("UPDATE users SET department_id = $2 WHERE id = $1")
+        .bind(trainee)
+        .bind(department)
+        .execute(&pool)
+        .await
+        .expect("join department");
+    refresh_stage_todos(&pool, StageEntity::TrainingRecord(record)).await;
+    assert_todo(&pool, manager, record, "訓練紀錄待核對").await;
+    assert_no_todo(&pool, director, record, "有部門主管時不必發給負責人").await;
+
+    TrainingService::verify(&pool, record, &actor(manager, ROLE_EXPERIMENT_STAFF))
+        .await
+        .expect("verify");
+    assert_no_todo(&pool, manager, record, "已核對").await;
+}
+
+/// 管制文件、變更管制與 PI 開通信：有核准權的人看得到，送件的人自己看不到，結束後消失。
+#[tokio::test]
+#[serial]
+async fn admin_approvals_wait_for_someone_other_than_the_author() {
+    let pool = setup().await;
+    let author = user_with_role(&pool, ROLE_ADMIN_STAFF).await;
+    let approver = user_with_role(&pool, ROLE_ADMIN_STAFF).await;
+    let admin = user_with_role(&pool, ROLE_ADMIN_LEGACY).await;
+    let pi = user_with_role(&pool, ROLE_PI).await;
+    let tag = Uuid::new_v4().simple().to_string()[..12].to_string();
+
+    let document: Uuid = sqlx::query_scalar(
+        "INSERT INTO controlled_documents (doc_number, title, doc_type, status, owner_id) \
+         VALUES ($1, '測試文件', 'sop', 'draft', $2) RETURNING id",
+    )
+    .bind(format!("SOP-{tag}"))
+    .bind(author)
+    .fetch_one(&pool)
+    .await
+    .expect("seed document");
+    let as_author = actor(author, ROLE_ADMIN_STAFF);
+    for (status, waiting) in [("under_review", true), ("draft", false)] {
+        let request = serde_json::from_value(serde_json::json!({ "status": status }))
+            .expect("update request");
+        ControlledDocumentService::update(&pool, &as_author, document, &request)
+            .await
+            .expect("change document status");
+        if waiting {
+            assert_todo(&pool, approver, document, "管制文件待核准").await;
+        } else {
+            assert_no_todo(&pool, approver, document, "已退回草稿").await;
+        }
+        assert_no_todo(&pool, author, document, "撰寫者不可核准自己的文件").await;
+    }
+
+    let change: Uuid = sqlx::query_scalar(
+        "INSERT INTO change_requests \
+             (change_number, title, change_type, description, requested_by) \
+         VALUES ($1, '測試變更', 'process', '說明', $2) RETURNING id",
+    )
+    .bind(format!("CR-{tag}"))
+    .bind(author)
+    .fetch_one(&pool)
+    .await
+    .expect("seed change request");
+    for (status, waiting) in [("submitted", true), ("rejected", false)] {
+        let request = serde_json::from_value(serde_json::json!({ "status": status }))
+            .expect("update request");
+        GlpComplianceService::update_change_request(&pool, &as_author, change, &request)
+            .await
+            .expect("change request status");
+        if waiting {
+            assert_todo(&pool, approver, change, "變更管制待核准").await;
+        } else {
+            assert_no_todo(&pool, approver, change, "已退件").await;
+        }
+        assert_no_todo(&pool, author, change, "申請人不可核准自己的申請").await;
+    }
+
+    let iacuc = seed_protocol(&pool, pi).await;
+    let invite: Uuid = sqlx::query_scalar(
+        "INSERT INTO pi_account_invites (protocol_id, pi_user_id, email, provisioned_by) \
+         SELECT id, $2, 'pi@test.local', $3 FROM protocols WHERE iacuc_no = $1 RETURNING id",
+    )
+    .bind(&iacuc)
+    .bind(pi)
+    .bind(author)
+    .fetch_one(&pool)
+    .await
+    .expect("seed invite");
+    refresh_stage_todos(&pool, StageEntity::PiInvite(invite)).await;
+    assert_todo(&pool, admin, invite, "開通信待核准").await;
+    assert_no_todo(&pool, approver, invite, "沒有核准寄送權").await;
+    sqlx::query("DELETE FROM pi_account_invites WHERE id = $1")
+        .bind(invite)
+        .execute(&pool)
+        .await
+        .expect("replace invite");
+    refresh_stage_todos(&pool, StageEntity::PiInvite(invite)).await;
+    assert_no_todo(&pool, admin, invite, "已被新的開通信取代").await;
 }

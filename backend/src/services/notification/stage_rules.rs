@@ -25,7 +25,7 @@ pub(super) async fn holders(pool: &PgPool, permission: &str) -> Result<Vec<Uuid>
     Ok(users.into_iter().map(|(id, _)| id).collect())
 }
 
-async fn with_any_role(pool: &PgPool, roles: &[&str]) -> Result<Vec<Uuid>, AppError> {
+pub(super) async fn with_any_role(pool: &PgPool, roles: &[&str]) -> Result<Vec<Uuid>, AppError> {
     let roles: Vec<String> = roles.iter().map(|r| (*r).to_string()).collect();
     let users = candidates::list_users_with_any_role(pool, &roles).await?;
     Ok(users.into_iter().map(|(id, _)| id).collect())
