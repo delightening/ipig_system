@@ -78,6 +78,11 @@ export interface ReverseRevokeButtons {
    * 與 `showRevoke` 互斥：能撤銷就不會有擋下者。
    */
   revokeBlockedBy: RevokeBlockedBy | null
+  /**
+   * 兩顆按鈕都不能用、也沒有草稿／待核准的擋下者時，後端給的擋下原因（含單號）。
+   * 有值時同樣顯示停用的「撤銷」。與 `revokeBlockedBy` 互斥。
+   */
+  revokeBlockedReason: string | null
 }
 
 /**
@@ -87,13 +92,15 @@ export interface ReverseRevokeButtons {
  * - `can_revoke`：與 `POST /documents/{id}/revoke` 同一個判斷函式，已含角色與「有沒有下游單據」。
  * - `has_effective_downstream`：採購單有沒有有效下游單據（已核准且未被沖銷）。
  * - `revoke_blocked_by`：擋住撤銷的草稿／待核准下游單據。
+ * - `revoke_blocked_reason`：撤銷被擋下的原因，與撤銷端點的錯誤訊息相同。
  *
- * 採購單的四種情況（皆為已核准、非沖銷單、尚未被沖銷）：
+ * 採購單的五種情況（皆為已核准、非沖銷單、尚未被沖銷）：
  * 1. 沒有任何下游單據 → 只顯示「撤銷」
  * 2. 有有效下游單據（入庫單）→ 只顯示「沖銷」（撤銷會被後端擋、也不顯示）
  * 3. 只有草稿／待核准的下游單據 → 「撤銷」顯示但停用並點名單號；**不顯示沖銷**
  *    （沖銷在沒有有效入庫單時不適用，後端 `create_reversal` 也會拒絕）
- * 4. 已被沖銷 → 兩顆都不顯示
+ * 4. 下游是已核准的非入庫單（例如採購退貨）→ 「撤銷」顯示但停用並寫出原因；不顯示沖銷
+ * 5. 已被沖銷 → 兩顆都不顯示
  *
  * 其他單據類型沒有「撤銷」，沖銷維持既有條件（已核准、非沖銷單、尚未被沖銷、角色允許）。
  */
@@ -104,13 +111,19 @@ export function resolveReverseRevokeButtons(
     | 'doc_type'
     | 'can_revoke'
     | 'revoke_blocked_by'
+    | 'revoke_blocked_reason'
     | 'has_effective_downstream'
     | 'reverses_doc_id'
     | 'reversed_by_doc_id'
   >,
   canReverseByRole: boolean,
 ): ReverseRevokeButtons {
-  const none: ReverseRevokeButtons = { showRevoke: false, showReverse: false, revokeBlockedBy: null }
+  const none: ReverseRevokeButtons = {
+    showRevoke: false,
+    showReverse: false,
+    revokeBlockedBy: null,
+    revokeBlockedReason: null,
+  }
   const eligible = doc.status === 'approved' && !doc.reverses_doc_id && !doc.reversed_by_doc_id
   if (!eligible) return none
 
@@ -120,5 +133,6 @@ export function resolveReverseRevokeButtons(
   if (doc.doc_type !== 'PO') return { ...none, showReverse: true }
 
   if (doc.has_effective_downstream === true) return { ...none, showReverse: true }
-  return { ...none, revokeBlockedBy: doc.revoke_blocked_by ?? null }
+  if (doc.revoke_blocked_by) return { ...none, revokeBlockedBy: doc.revoke_blocked_by }
+  return { ...none, revokeBlockedReason: doc.revoke_blocked_reason ?? null }
 }

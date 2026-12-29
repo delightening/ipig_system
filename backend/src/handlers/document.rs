@@ -113,6 +113,7 @@ pub async fn get_document(
     let view = DocumentService::revoke_view(&state.db, &current_user, &document.document).await?;
     document.can_revoke = view.can_revoke;
     document.revoke_blocked_by = view.revoke_blocked_by;
+    document.revoke_blocked_reason = view.revoke_blocked_reason;
     document.has_effective_downstream = view.has_effective_downstream;
     Ok(Json(document))
 }

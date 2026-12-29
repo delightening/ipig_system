@@ -302,6 +302,8 @@ export interface Document {
      * 與 `can_revoke` 由後端同一個判斷函式產生；前端只拿來點名單號與狀態，不自行查詢。
      */
     revoke_blocked_by?: RevokeBlockedBy
+    /** 撤銷被擋下的原因（後端訊息，含單號）；沒有撤銷角色、可撤銷或不適用撤銷時省略。 */
+    revoke_blocked_reason?: string
     /**
      * 此採購單是否有有效下游單據（已核准且未被沖銷）。有 → 只能沖銷；沒有 → 沖銷不適用。
      * 只對已核准的採購單有意義，其餘為 false。

@@ -35,6 +35,8 @@
 #   7. 健康檢查（服務清單含 api 時才做）
 #
 # 安全：
+#   - 前後端都有變動時，後端不可晚於前端（見 deploy/README.md「部署順序」）。預設服務已同時包含兩者，
+#     不要只部署 web。
 #   - 不動 DB / Postgres container（migration 由 backend 啟動自動跑）
 #   - 失敗時不自動 rollback（保留錯誤狀態供 debug）
 #   - 更新前先備份，備份失敗就停止，執行中的容器維持原版。db-backup 沒在執行時，

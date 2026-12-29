@@ -807,6 +807,20 @@ async fn approved_non_grn_downstream_blocks_revoke_but_does_not_allow_po_reversa
     );
     assert!(msg.contains(&pr_no), "{}", msg);
 
+    // 詳情回應帶同一段訊息，畫面才說得出為什麼兩顆按鈕都不能用（#189）；沒有撤銷角色的人讀不到
+    let po = DocumentService::get_by_id(&pool, po_id).await.expect("get");
+    let reason_for = |user: CurrentUser| {
+        let (pool, po) = (pool.clone(), po.document.clone());
+        async move {
+            DocumentService::revoke_view(&pool, &user, &po)
+                .await
+                .expect("revoke_view")
+                .revoke_blocked_reason
+        }
+    };
+    assert_eq!(reason_for(wm_user()).await, Some(msg));
+    assert_eq!(reason_for(plain_user()).await, None);
+
     // 但不算有效入庫單：沖銷按鈕不放行，直接呼叫沖銷也被拒
     assert_eq!(
         view_of(&pool, &wm_user(), po_id).await,

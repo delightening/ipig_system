@@ -93,6 +93,7 @@ export function resolveDetailActions(
   // 撤銷／沖銷分流（規則與四種情況見 resolveReverseRevokeButtons，全部讀後端欄位、不自行推導）：
   // - 可撤銷 → 撤銷；有有效入庫單 → 沖銷；
   // - 只有草稿／待核准的下游單據 → 撤銷顯示但停用並點名單號，沖銷不出現；
+  // - 下游是已核准的非入庫單 → 撤銷顯示但停用並寫出後端給的原因；
   // - 已被沖銷的單兩顆都不顯示（改由標題列徽章與 ReversalNotice 說明）。
   const reverseRevoke = resolveReverseRevokeButtons(
     document,

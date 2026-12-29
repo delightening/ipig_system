@@ -1085,6 +1085,7 @@ impl DocumentService {
             reversed_at: reversal.reversed_at,
             can_revoke: false,
             revoke_blocked_by: None,
+            revoke_blocked_reason: None,
             has_effective_downstream: false,
             pending_owner,
         })
