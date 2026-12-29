@@ -1,4 +1,4 @@
-//! 訓練核對、PI 開通信、管制文件與變更管制的關卡待辦：處理人與文案。
+//! 訓練核對、管制文件與變更管制的關卡待辦：處理人與文案。
 //!
 //! 共用規則見 [`super::stages`]；每一關的收件人與對應的授權守衛同源。
 
@@ -80,34 +80,6 @@ async fn training_verifiers(
     Ok(eligible(
         with_any_role(pool, &[ROLE_SYSTEM_ADMIN, ROLE_ADMIN_LEGACY]).await?,
     ))
-}
-
-/// PI 開通信待核准寄出。判準：`aup.pi_invite.approve`、`pending`、PI 帳號仍有效
-/// （`ProtocolService::approve_send_pi_invite`）。
-pub(super) async fn pi_invite_stage(
-    pool: &PgPool,
-    tx: Tx<'_, '_>,
-    id: Uuid,
-) -> Result<Option<StageTodo>, AppError> {
-    let row: Option<(String, String)> = sqlx::query_as(
-        "SELECT COALESCE(p.iacuc_no, p.protocol_no), COALESCE(u.display_name, u.email) \
-         FROM pi_account_invites i \
-         JOIN protocols p ON p.id = i.protocol_id \
-         JOIN users u ON u.id = i.pi_user_id AND u.is_active AND u.deleted_at IS NULL \
-         WHERE i.id = $1 AND i.status = 'pending'",
-    )
-    .bind(id)
-    .fetch_optional(&mut **tx)
-    .await?;
-    let Some((no, pi)) = row else {
-        return Ok(None);
-    };
-    Ok(Some(StageTodo {
-        recipients: holders(pool, "aup.pi_invite.approve").await?,
-        title: format!("[iPig] 主持人帳號開通信待核准 - {no}"),
-        content: Some(format!("計畫 {no} 主持人 {pi} 的帳號開通信待您核准寄出。")),
-        notification_type: NotificationType::SystemAlert,
-    }))
 }
 
 /// 管制文件待核准發行。判準：`dms.document.approve`、`under_review`、

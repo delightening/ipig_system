@@ -202,7 +202,8 @@ async fn resolve_stage(
             stage_rules_animal::euthanasia_stage(pool, tx, id).await
         }
         StageEntity::TrainingRecord(id) => stage_rules_admin::training_stage(pool, tx, id).await,
-        StageEntity::PiInvite(id) => stage_rules_admin::pi_invite_stage(pool, tx, id).await,
+        // 使用者決定（2026-12-29）開通信先不列待辦；保留這一類，已發出的待辦才會被解除
+        StageEntity::PiInvite(_) => Ok(None),
         StageEntity::ControlledDocument(id) => {
             stage_rules_admin::controlled_document_stage(pool, tx, id).await
         }
@@ -595,8 +596,6 @@ impl NotificationService {
                 WHERE status IN ('pending_pi', 'appealed', 'chair_arbitration', 'approved')
             UNION
             SELECT 'training_record', id FROM training_records WHERE verified_at IS NULL
-            UNION
-            SELECT 'pi_account_invite', id FROM pi_account_invites WHERE status = 'pending'
             UNION
             SELECT 'controlled_document', id FROM controlled_documents
                 WHERE status = 'under_review'
