@@ -268,6 +268,8 @@ pub struct DashboardClosedCase {
     pub title: String,
     /// 委託單位
     pub sponsor_name: Option<String>,
+    /// 計畫主持人；同一單位有多件時用來區分
+    pub pi_name: Option<String>,
     pub pigs_used: i64,
     /// 結案日（台灣時間）；沒有結案活動紀錄時為 None
     pub closed_on: Option<NaiveDate>,
@@ -280,6 +282,8 @@ pub struct DashboardCase {
     pub title: String,
     /// 委託單位
     pub sponsor_name: Option<String>,
+    /// 計畫主持人；同一單位有多件時用來區分
+    pub pi_name: Option<String>,
     /// 計畫書核准的豬數；0 = 計畫書沒有填數量
     pub pigs_approved: i64,
     /// 已分配到本案的豬數（含已完成與離場）
@@ -300,6 +304,7 @@ impl DashboardCase {
             iacuc_no: row.iacuc_no,
             title: row.title,
             sponsor_name: row.sponsor_name,
+            pi_name: row.pi_name,
             pigs_approved: row.approved,
             pigs_used: row.used,
             has_surgery: row.has_surgery,
@@ -350,6 +355,7 @@ pub struct DashboardCaseRow {
     pub iacuc_no: Option<String>,
     pub title: String,
     pub sponsor_name: Option<String>,
+    pub pi_name: Option<String>,
     pub sd_id: Option<Uuid>,
     pub sd_name: Option<String>,
     pub end_date: Option<NaiveDate>,

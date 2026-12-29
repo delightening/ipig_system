@@ -527,6 +527,7 @@ fn group_cases_by_sd(
                 iacuc_no: row.iacuc_no,
                 title: row.title,
                 sponsor_name: row.sponsor_name,
+                pi_name: row.pi_name,
                 pigs_used: row.used,
                 closed_on: row.closed_on,
             });

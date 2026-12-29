@@ -74,7 +74,7 @@ async fn seed_protocol(
     .bind(sd)
     .bind(end_in_days)
     .bind(json!({
-        "basic": {"sponsor": {"name": " 範例單位 "}},
+        "basic": {"sponsor": {"name": " 範例單位 "}, "pi": {"name": " 範例主持人 "}},
         "animals": {"animals": [{"number": 4}, {"number": "2"}]},
         "surgery": {"surgery_description": surgery_description}
     }))
@@ -157,6 +157,7 @@ async fn dashboard_reports_pigs_and_cases_per_sd() {
     );
     assert_eq!(a["stage"], "surgery");
     assert_eq!(a["sponsor_name"], "範例單位");
+    assert_eq!(a["pi_name"], "範例主持人");
     assert_eq!(a["overdue_days"], 3);
     let last = staff.last().expect("dashboard shape");
     assert!(last["id"].is_null());

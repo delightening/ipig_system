@@ -426,6 +426,7 @@ impl AiRepository {
         Ok(sqlx::query_as(
             concat!(r#"SELECT p.id, p.iacuc_no, p.title,
                       NULLIF(BTRIM(p.working_content->'basic'->'sponsor'->>'name'), '') AS sponsor_name,
+                      COALESCE(NULLIF(BTRIM(p.working_content->'basic'->'pi'->>'name'), ''), pi.display_name) AS pi_name,
                       p.study_director_user_id AS sd_id, u.display_name AS sd_name, p.end_date,
                       "#, crate::approved_pig_count!("p.working_content"), r#" AS approved,
                       UPPER(BTRIM(COALESCE(p.working_content->'surgery'->>'surgery_description', ''),
@@ -438,6 +439,7 @@ impl AiRepository {
                          AND pa.activity_type = 'CLOSED') AS closed_on
                FROM protocols p
                LEFT JOIN users u ON u.id = p.study_director_user_id
+               LEFT JOIN users pi ON pi.id = p.pi_user_id
                CROSS JOIN LATERAL (
                    SELECT COUNT(*) AS used,
                           COUNT(*) FILTER (WHERE a.status = 'in_experiment') AS active,
