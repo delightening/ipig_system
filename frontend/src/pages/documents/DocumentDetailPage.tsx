@@ -8,6 +8,7 @@ import { useAuthHasRole, useAuthHasPermission, useAuthIsAdmin, useAuthUser } fro
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { PendingOwnerBadge, PendingOwnerInline } from '@/components/PendingOwnerBadge'
+import { useGoBack } from '@/hooks/useGoBack'
 import { useTableSort } from '@/hooks/useTableSort'
 import { formatDate } from '@/lib/utils'
 import { AdjApprovalProgress } from './components/AdjApprovalProgress'
@@ -48,6 +49,7 @@ export function DocumentDetailPage() {
   const { t } = useTranslation()
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const goBack = useGoBack('/documents')
   const hasRole = useAuthHasRole()
   const hasPermission = useAuthHasPermission()
   const isAdmin = useAuthIsAdmin()
@@ -89,7 +91,7 @@ export function DocumentDetailPage() {
     return (
       <div className="text-center py-8">
         <p className="text-muted-foreground">{t('erpDocs.documents.detail.notFound')}</p>
-        <Button variant="outline" className="mt-4" onClick={() => navigate(-1)}>
+        <Button variant="outline" className="mt-4" onClick={goBack}>
           {t('erpDocs.shared.back')}
         </Button>
       </div>
@@ -107,7 +109,7 @@ export function DocumentDetailPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button variant="outline" size="icon" onClick={() => navigate(-1)} aria-label={t('erpDocs.shared.back')}>
+          <Button variant="outline" size="icon" onClick={goBack} aria-label={t('erpDocs.shared.back')}>
             <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>

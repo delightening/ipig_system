@@ -1,8 +1,9 @@
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import type { TFunction } from 'i18next'
 
+import { useGoBack } from '@/hooks/useGoBack'
 import api, { WarehouseReportData, StorageLocationWithInventory } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -17,7 +18,7 @@ const STRUCTURE_TYPES = ['wall', 'door', 'window']
 export function WarehouseReportPage() {
     const { t } = useTranslation()
     const { warehouseId } = useParams<{ warehouseId: string }>()
-    const navigate = useNavigate()
+    const goBack = useGoBack('/warehouses')
 
     const { data: report, isLoading } = useQuery({
         queryKey: ['warehouse-report', warehouseId],
@@ -133,7 +134,7 @@ export function WarehouseReportPage() {
         <div className="max-w-[900px] mx-auto p-6 print:p-2 print:max-w-none">
             {/* 操作列 - 列印時隱藏 */}
             <div className="flex gap-2 mb-6 print:hidden">
-                <Button variant="ghost" size="sm" onClick={() => navigate(-1)}>
+                <Button variant="ghost" size="sm" onClick={goBack}>
                     <ArrowLeft className="mr-2 h-4 w-4" />
                     {t('erpDocs.shared.back')}
                 </Button>

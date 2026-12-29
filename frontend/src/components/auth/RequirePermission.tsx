@@ -5,6 +5,7 @@ import { isAdminRole } from '@/lib/authRoles'
 import { AlertTriangle, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { useGoBack } from '@/hooks/useGoBack'
 
 interface RequirePermissionProps {
     children: React.ReactNode
@@ -36,6 +37,7 @@ export function RequirePermission({
     guestBlock = false,
 }: RequirePermissionProps) {
     const { t } = useTranslation()
+    const goBack = useGoBack('/')
     const hasPermission = useAuthHasPermission()
     const hasRole = useAuthHasRole()
     const isAdmin = useAuthIsAdmin()
@@ -103,7 +105,7 @@ export function RequirePermission({
                     <CardContent className="text-center">
                         <Button
                             variant="outline"
-                            onClick={() => window.history.back()}
+                            onClick={goBack}
                         >
                             {t('notFound.goBack')}
                         </Button>
