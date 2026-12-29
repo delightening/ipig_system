@@ -1358,19 +1358,20 @@ jobs:
   # 成本可接受：base 是 postgres:16-alpine 加 6 個 apk 套件，無編譯步驟，
   # 與 trivy-scan 要 build Rust backend 的量級差一個數量級。
   #
-  # 🔴 **首輪 non-blocking（`exit-code: "0"`），比照 semgrep 的先例**（本檔 R41-5 段）。
-  # 2026-09-20 本機實測現況（`--ignore-unfixed`，即以下全部都有修補版可用）：
+  # **blocking（`exit-code: "1"`）**。這一步有過程，寫在這裡免得後人以為它一直是這樣：
+  #
+  # 本 job 首輪原本設計為 non-blocking（比照本檔 R41-5 semgrep 的先例），因為 2026-09-20
+  # 本機實測時這支映像帶著 59 個可修補的 CRITICAL/HIGH（`--ignore-unfixed` 後）：
   #   alpine 3.24.1 套件層  37 個（HIGH 34 / CRITICAL 3）
   #   usr/local/bin/gosu    22 個（gobinary）
-  # 這 59 個**不是任何一支 PR 帶進來的**，是這支映像長期無人掃描累積的結果。
-  # 首輪就設 `exit-code: "1"` 會讓**每一支 PR** 紅在與它無關的既有債上，
-  # 那只會逼人去關掉這個 job——可見性反而歸零。先讓 SARIF 進 Security tab
-  # 建立 baseline，債清掉之後再收緊為 blocking。
-  # 分工（實測）：`apk upgrade` 可處理 alpine 那 37 個的大宗（會升 17 個套件，
-  # 含 libcrypto3/libssl3、libcurl、rclone、rsync、openssh）；gosu 那 22 個
-  # 是 postgres 官方映像 COPY 進來的 Go 二進位，CVE 在 Go 標準函式庫，
-  # **apk 管不到**，只能等上游重編或個案豁免。
-  # ⚠️ 收緊成 blocking 前要先處理這兩塊，否則等於把紅燈變成常態。
+  # 那 59 個不是任何一支 PR 帶進來的，首輪就 blocking 會讓每支 PR 紅在無關的既有債上。
+  #
+  # 清償寫好時 #111 已先合併，所以 main 上到 2026-12 仍是 non-blocking，當時 main 的掃描為
+  # 33 個（alpine 3、gosu 30）。#112 補上清償並收緊為 blocking：
+  #   * `apk upgrade`（與 apk add 併為同一層）→ 處理 alpine 套件層。
+  #   * 移除 base image 帶入、本映像從未使用的 `gosu` → 整個 gobinary
+  #     target 一起消失。
+  # ⚠️ 之後若再出現 findings，**先修映像，不要改回 `"0"`**——那等於把這個 job 變成裝飾。
   # =========================
   trivy-backup-scan:
     name: "🐳 Security: Trivy backup image"
@@ -1395,20 +1396,19 @@ jobs:
       - name: 備份與還原腳本測試
         run: |
           set -euo pipefail
-          docker run -d --name backup-test -e POSTGRES_HOST_AUTH_METHOD=trust \
+          # --user postgres：映像已移除 gosu（#112），官方 entrypoint 以 root 啟動時會呼叫它
+          docker run -d --name backup-test --user postgres -e POSTGRES_HOST_AUTH_METHOD=trust \
             -v "$PWD/scripts/backup:/t:ro" --entrypoint docker-entrypoint.sh ipig-db-backup:ci postgres
-          docker exec backup-test sh -c 'test -x /usr/local/bin/uploads_backup.sh && test -x /usr/local/bin/uploads_restore.sh && test -x /usr/local/bin/pg_restore.sh'
-          docker exec backup-test bash /t/test_uploads_backup.sh
+          docker exec -u root backup-test sh -c 'test -x /usr/local/bin/uploads_backup.sh && test -x /usr/local/bin/uploads_restore.sh && test -x /usr/local/bin/pg_restore.sh'
+          docker exec -u root backup-test bash /t/test_uploads_backup.sh
           # -h 127.0.0.1：初始化期間的暫時伺服器只聽 socket，等得到 TCP 才是正式就緒
           for _ in $(seq 1 60); do
             docker exec backup-test pg_isready -q -h 127.0.0.1 && break
             sleep 1
           done
-          docker exec -e PGHOST=127.0.0.1 -e PGUSER=postgres backup-test bash /t/test_pg_restore.sh
+          docker exec -u root -e PGHOST=127.0.0.1 -e PGUSER=postgres backup-test bash /t/test_pg_restore.sh
           docker rm -f backup-test
 
-      # exit-code 刻意為 "0"（non-blocking，理由見上方區塊註解）。
-      # ⚠️ 收緊時改的是這一行，不是刪掉整個 job。
       - name: Trivy 掃描備份映像
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
@@ -1416,7 +1416,7 @@ jobs:
           skip-setup-trivy: true
           format: "table"
           severity: "CRITICAL,HIGH"
-          exit-code: "0"
+          exit-code: "1"
           ignore-unfixed: true
           trivyignores: .trivyignore
           vuln-type: "os,library"
