@@ -137,6 +137,7 @@ describe('頁首按鈕', () => {
     ['已核准採購單，未入庫，可撤銷', { status: 'approved', receipt_status: 'pending', can_revoke: true }, KEEPER, ['複製單據', '採購入庫', '撤銷']],
     ['已核准採購單，已有入庫單', { status: 'approved', receipt_status: 'complete', has_effective_downstream: true }, KEEPER, ['複製單據', '發起沖銷']],
     ['已核准採購單，下游是草稿', { status: 'approved', receipt_status: 'partial', revoke_blocked_by: { doc_type: 'GRN', doc_no: 'GRN-9', status: 'draft' } }, KEEPER, ['複製單據', '採購入庫', '撤銷（停用）']],
+    ['已核准採購單，下游是已核准的退貨', { status: 'approved', receipt_status: 'complete', revoke_blocked_reason: '請先沖銷 PR-9' }, KEEPER, ['複製單據', '撤銷（停用）']],
     ['已核准入庫單', { doc_type: 'GRN', status: 'approved' }, KEEPER, ['複製單據', '發起沖銷']],
     ['已沖銷的入庫單', { doc_type: 'GRN', status: 'approved', reversed_by_doc_id: 'r1', reversed_at: '2026-12-02T00:00:00Z' }, KEEPER, ['複製單據']],
     ['已作廢', { status: 'cancelled' }, KEEPER, ['複製單據']],
@@ -205,6 +206,11 @@ describe('按鈕的動作', () => {
       revoke_blocked_by: { doc_type: 'GRN', doc_no: 'GRN-9', status: 'draft' },
     })
     expect(screen.getByText('請先處理採購入庫 GRN-9（草稿）')).toBeInTheDocument()
+  })
+
+  it('被已核准的非入庫單擋住撤銷時，寫出後端給的原因', async () => {
+    await open({ status: 'approved', revoke_blocked_reason: '此採購單已有已核准的單據 PR-9，請先沖銷該單據' })
+    expect(screen.getByText('此採購單已有已核准的單據 PR-9，請先沖銷該單據')).toBeInTheDocument()
   })
 
   it('建立入庫單後開啟它的編輯頁', async () => {

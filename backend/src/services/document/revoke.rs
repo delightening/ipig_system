@@ -9,7 +9,7 @@
 //! 已有有效入庫單的 PO 仍只能走沖銷——入庫單有庫存與會計副作用，撤銷 PO 不會回沖它們。
 //!
 //! 前置條件的判斷集中在 [`evaluate_revoke`]，`POST /documents/{id}/revoke`、詳情回應的
-//! `can_revoke` / `revoke_blocked_by` / `has_effective_downstream`，以及 `create_reversal`
+//! `can_revoke` / `revoke_blocked_by` / `revoke_blocked_reason` / `has_effective_downstream`，以及 `create_reversal`
 //! 對採購單的守衛都出自它（或它底下的 [`load_downstream`]），兩邊不會漂移。
 
 use sqlx::{PgConnection, PgPool};
@@ -176,11 +176,12 @@ fn is_effective_grn(d: &RevokeBlockedBy) -> bool {
     d.doc_type == DocType::GRN && d.status == DocStatus::Approved
 }
 
-/// 詳情回應裡和撤銷／沖銷按鈕分流有關的三個欄位，由 [`DocumentService::revoke_view`] 一次算出。
+/// 詳情回應裡和撤銷／沖銷按鈕分流有關的欄位，由 [`DocumentService::revoke_view`] 一次算出。
 #[derive(Debug, Default)]
 pub struct RevokeView {
     pub can_revoke: bool,
     pub revoke_blocked_by: Option<RevokeBlockedBy>,
+    pub revoke_blocked_reason: Option<String>,
     pub has_effective_downstream: bool,
 }
 
@@ -188,7 +189,7 @@ impl DocumentService {
     /// 詳情回應的 `can_revoke` / `revoke_blocked_by` / `has_effective_downstream` 來源。
     ///
     /// 與 [`DocumentService::revoke_approved_po`] 共用 [`evaluate_revoke`]。單據本身就不符
-    /// （非 PO、非 Approved、沖銷單）時不查 DB，三個欄位維持預設值。
+    /// （非 PO、非 Approved、沖銷單）時不查 DB，各欄位維持預設值。
     pub async fn revoke_view(
         pool: &PgPool,
         user: &CurrentUser,
@@ -209,6 +210,8 @@ impl DocumentService {
             } else {
                 None
             },
+            // 訊息含下游單號，角色過濾同上。
+            revoke_blocked_reason: if privileged { evaluation.blocker } else { None },
             has_effective_downstream: evaluation.has_effective_downstream,
         })
     }

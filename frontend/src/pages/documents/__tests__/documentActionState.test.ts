@@ -14,7 +14,12 @@ import {
  * 不自行推導，所以這裡的測試直接餵這三個欄位，不模擬「有沒有有效入庫單」。
  */
 describe('resolveReverseRevokeButtons', () => {
-  const NONE = { showRevoke: false, showReverse: false, revokeBlockedBy: null }
+  const NONE = {
+    showRevoke: false,
+    showReverse: false,
+    revokeBlockedBy: null,
+    revokeBlockedReason: null,
+  }
 
   /** 已核准、非沖銷單、尚未被沖銷的採購單；各情境在此之上覆寫後端欄位。 */
   const approvedPo = {
@@ -72,7 +77,26 @@ describe('resolveReverseRevokeButtons', () => {
     ).toEqual({ ...NONE, showReverse: true })
   })
 
-  it('沒有擋下者、也沒有有效入庫單，且不可撤銷（例如 PO 有待核准的沖銷單）→ 什麼都不顯示', () => {
+  it('下游是已核准的非入庫單（#189）→ 撤銷停用並帶出後端的原因，沖銷不出現', () => {
+    const reason = '此採購單已有已核准的單據 PR-261028-01，請先沖銷該單據'
+    const doc = { ...approvedPo, revoke_blocked_reason: reason }
+    expect(resolveReverseRevokeButtons(doc, true)).toEqual({ ...NONE, revokeBlockedReason: reason })
+    expect(resolveReverseRevokeButtons(doc, false)).toEqual(NONE)
+  })
+
+  it('有草稿擋下者或有效入庫單時，不使用原因文字', () => {
+    const doc = { ...approvedPo, revoke_blocked_reason: '原因' }
+    expect(resolveReverseRevokeButtons({ ...doc, revoke_blocked_by: draftGrn }, true)).toEqual({
+      ...NONE,
+      revokeBlockedBy: draftGrn,
+    })
+    expect(resolveReverseRevokeButtons({ ...doc, has_effective_downstream: true }, true)).toEqual({
+      ...NONE,
+      showReverse: true,
+    })
+  })
+
+  it('沒有擋下者、也沒有有效入庫單，後端也沒給原因 → 什麼都不顯示', () => {
     expect(resolveReverseRevokeButtons(approvedPo, true)).toEqual(NONE)
   })
 

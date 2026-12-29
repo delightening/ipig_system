@@ -349,6 +349,12 @@ pub struct DocumentWithLines {
     /// 沒有未處理的下游單據（含「有有效入庫單，只能沖銷」）時省略。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub revoke_blocked_by: Option<RevokeBlockedBy>,
+    /// 撤銷被擋下的原因（繁中，含單號），與 `POST /documents/{id}/revoke` 的錯誤訊息相同。
+    ///
+    /// 前端在撤銷、沖銷都不能用、`revoke_blocked_by` 也沒有值時顯示它，例如下游是已核准的
+    /// 採購退貨。只回給有撤銷角色的人；可撤銷或不適用撤銷時省略。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revoke_blocked_reason: Option<String>,
     /// 此採購單是否有「有效」的下游單據（已核准且未被沖銷）。
     ///
     /// 只在已核准、非沖銷單的採購單上有意義，其餘一律 `false`。有 → 只能走沖銷、不能撤銷；

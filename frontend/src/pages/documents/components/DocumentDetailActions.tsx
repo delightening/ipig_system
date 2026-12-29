@@ -94,6 +94,14 @@ export function DocumentDetailActions({ document, actions, mutations, onReject, 
     mutations.approve.mutate()
   }
 
+  const revokeBlockedHint = actions.revokeBlockedBy
+    ? t('erpDocs.documents.detail.revokeBlocked', {
+        type: docTypeLabel(t, actions.revokeBlockedBy.doc_type) ?? actions.revokeBlockedBy.doc_type,
+        docNo: actions.revokeBlockedBy.doc_no,
+        status: DOC_STATUS_NAMES[actions.revokeBlockedBy.status] ?? actions.revokeBlockedBy.status,
+      })
+    : actions.revokeBlockedReason
+
   return (
     <div className="flex gap-2">
       {actions.showCopy && (
@@ -134,20 +142,16 @@ export function DocumentDetailActions({ document, actions, mutations, onReject, 
           {t('erpDocs.documents.detail.revokeDocument')}
         </Button>
       )}
-      {actions.revokeBlockedBy && (
-        // 停用的「撤銷」旁直接寫出擋下的單號與狀態（不靠 hover：停用的按鈕收不到指標事件，
-        // 觸控裝置也沒有 hover）。這裡只讀後端的 revoke_blocked_by，不自己查下游單據。
+      {revokeBlockedHint && (
+        // 停用的「撤銷」旁直接寫出擋下的單號與原因（不靠 hover：停用的按鈕收不到指標事件，
+        // 觸控裝置也沒有 hover）。這裡只讀後端的欄位，不自己查下游單據。
         <div className="flex items-center gap-2">
           <Button variant="outline" disabled aria-describedby="revoke-blocked-hint">
             <Undo2 className="mr-2 h-4 w-4" />
             {t('erpDocs.documents.detail.revokeDocument')}
           </Button>
           <span id="revoke-blocked-hint" className="text-sm text-muted-foreground">
-            {t('erpDocs.documents.detail.revokeBlocked', {
-              type: docTypeLabel(t, actions.revokeBlockedBy.doc_type) ?? actions.revokeBlockedBy.doc_type,
-              docNo: actions.revokeBlockedBy.doc_no,
-              status: DOC_STATUS_NAMES[actions.revokeBlockedBy.status] ?? actions.revokeBlockedBy.status,
-            })}
+            {revokeBlockedHint}
           </span>
         </div>
       )}
