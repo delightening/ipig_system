@@ -30,7 +30,7 @@ pub async fn create_protocol_followups(
     req.validate()?;
     let actor = ActorContext::User(current_user);
     Ok(Json(
-        ProtocolService::create_followups(&state.db, &actor, &req.items).await?,
+        ProtocolService::create_followups(&state.db, &actor, req.due_on, &req.items).await?,
     ))
 }
 

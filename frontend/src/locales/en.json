@@ -5021,6 +5021,9 @@
       "done": "Updated",
       "completed": "Marked as updated",
       "completeFailed": "Could not mark as updated",
+      "dueLabel": "Due date",
+      "due": "Due {{date}}",
+      "overdue": "{{days}} day(s) overdue",
       "inputLabel": "Ask study directors to update records",
       "inputHint": "One protocol per line: number, then what to update. Each item appears in that study director's action list.",
       "placeholder": "115000 The extension is approved; submit an amendment and attach the approval\n115001 Upload the signed closure consent, then close the protocol",
@@ -5029,6 +5032,7 @@
       "createFailed": "Could not send",
       "createdSummary": "{{count}} item(s) added",
       "outcome": {
+        "due_changed": "Already open; due date updated",
         "duplicate": "The same item is already open",
         "not_found": "No protocol with this number",
         "not_active": "The protocol is not active",
@@ -5039,6 +5043,7 @@
         "director": "Study director",
         "content": "To update",
         "createdAt": "Requested",
+        "dueOn": "Due",
         "status": "Status"
       },
       "open": "Open",

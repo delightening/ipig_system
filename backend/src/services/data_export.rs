@@ -162,6 +162,8 @@ pub const EXPORT_TABLE_ORDER: &[&str] = &[
     "review_comments",
     "protocol_attachments",
     "pi_account_invites",
+    // 046 - 計畫更新提醒（FK → protocols + users）
+    "protocol_followups",
     "amendments",
     "amendment_review_assignments",
     "amendment_versions",

@@ -1,3 +1,5 @@
+import { taipeiDayKey } from '@/lib/waitingDays'
+
 import api from './client'
 
 export interface ProtocolFollowup {
@@ -6,12 +8,14 @@ export interface ProtocolFollowup {
   iacuc_no: string | null
   director_name: string | null
   content: string
+  /** 期限（台灣日期 YYYY-MM-DD） */
+  due_on: string
   created_at: string
   completed_at: string | null
   completed_by_name: string | null
 }
 
-export type FollowupOutcome = 'created' | 'duplicate' | 'not_found' | 'not_active' | 'no_director'
+export type FollowupOutcome = 'created' | 'due_changed' | 'duplicate' | 'not_found' | 'not_active' | 'no_director'
 
 export interface FollowupResult {
   iacuc_no: string
@@ -24,12 +28,16 @@ export interface FollowupInput {
   content: string
 }
 
+/** 逾期幾天；沒逾期為 0 以下 */
+export const followupOverdueDays = (dueOn: string) =>
+  Math.round((Date.parse(taipeiDayKey(new Date())) - Date.parse(dueOn)) / 86_400_000)
+
 /** 全部未完成與近 30 天完成的更新提醒（需可推進計畫狀態） */
 export const listProtocolFollowups = async () =>
   (await api.get<ProtocolFollowup[]>('/protocol-followups')).data
 
-export const createProtocolFollowups = async (items: FollowupInput[]) =>
-  (await api.post<FollowupResult[]>('/protocol-followups', { items })).data
+export const createProtocolFollowups = async (req: { due_on: string; items: FollowupInput[] }) =>
+  (await api.post<FollowupResult[]>('/protocol-followups', req)).data
 
 /** 某計畫未完成的更新提醒；不是負責人或行政時為空 */
 export const getOpenProtocolFollowups = async (protocolId: string) =>

@@ -2,9 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Check, ListTodo } from 'lucide-react'
 
-import { completeProtocolFollowup, getOpenProtocolFollowups } from '@/lib/api/protocolFollowups'
+import { completeProtocolFollowup, followupOverdueDays, getOpenProtocolFollowups } from '@/lib/api/protocolFollowups'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
+import { cn, formatDate } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { toast } from '@/components/ui/use-toast'
@@ -50,7 +51,10 @@ export function ProtocolFollowupsCard({ protocolId }: { protocolId: string }) {
         <ul className="divide-y">
           {items.map((item) => (
             <li key={item.id} className="flex items-start justify-between gap-3 py-2">
-              <p className="whitespace-pre-wrap text-sm">{item.content}</p>
+              <div className="text-sm">
+                <p className="whitespace-pre-wrap">{item.content}</p>
+                <DueDate dueOn={item.due_on} />
+              </div>
               <Button
                 size="sm"
                 variant="outline"
@@ -66,5 +70,16 @@ export function ProtocolFollowupsCard({ protocolId }: { protocolId: string }) {
         </ul>
       </CardContent>
     </Card>
+  )
+}
+
+function DueDate({ dueOn }: { dueOn: string }) {
+  const { t } = useTranslation()
+  const days = followupOverdueDays(dueOn)
+  return (
+    <p className={cn('text-xs text-muted-foreground', days > 0 && 'font-medium text-status-error-text')}>
+      {t('protocolPages.followups.due', { date: formatDate(dueOn) })}
+      {days > 0 && ` · ${t('protocolPages.followups.overdue', { days })}`}
+    </p>
   )
 }

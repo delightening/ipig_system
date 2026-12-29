@@ -5021,6 +5021,9 @@
       "done": "已更新",
       "completed": "已標記為更新完成",
       "completeFailed": "無法標記完成",
+      "dueLabel": "完成期限",
+      "due": "期限 {{date}}",
+      "overdue": "逾期 {{days}} 天",
       "inputLabel": "交代負責人要更新的內容",
       "inputHint": "一行一個計畫，先寫編號再寫內容。送出後會出現在該計畫負責人的待處理清單。",
       "placeholder": "115000 結束日已核准延長，請申請修正並附上審查同意書\n115001 請上傳簽回的結案同意書後辦理結案",
@@ -5029,6 +5032,7 @@
       "createFailed": "送出失敗",
       "createdSummary": "已放進 {{count}} 筆",
       "outcome": {
+        "due_changed": "已在待處理中，期限已更新",
         "duplicate": "同樣的內容已在待處理中",
         "not_found": "系統沒有這個編號",
         "not_active": "計畫不是進行中",
@@ -5039,6 +5043,7 @@
         "director": "負責人",
         "content": "要更新的內容",
         "createdAt": "交代日期",
+        "dueOn": "期限",
         "status": "狀態"
       },
       "open": "待更新",

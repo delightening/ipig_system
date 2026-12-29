@@ -6,14 +6,17 @@ import { Inbox, Send } from 'lucide-react'
 
 import {
   createProtocolFollowups,
+  followupOverdueDays,
   listProtocolFollowups,
   parseFollowupLines,
   type FollowupResult,
 } from '@/lib/api/protocolFollowups'
 import { getApiErrorMessage } from '@/lib/apiError'
+import { taipeiDayKey } from '@/lib/waitingDays'
 import { formatDate } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { TableEmptyRow } from '@/components/ui/empty-state'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
@@ -25,6 +28,7 @@ export function ProtocolFollowupsTab() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [text, setText] = useState('')
+  const [dueOn, setDueOn] = useState('')
   const [results, setResults] = useState<FollowupResult[]>([])
   const { items, invalid } = parseFollowupLines(text)
 
@@ -64,6 +68,17 @@ export function ProtocolFollowupsTab() {
           onChange={(e) => setText(e.target.value)}
           placeholder={t('protocolPages.followups.placeholder')}
         />
+        <div className="space-y-2">
+          <Label htmlFor="followup-due">{t('protocolPages.followups.dueLabel')}</Label>
+          <Input
+            id="followup-due"
+            type="date"
+            className="w-44"
+            min={taipeiDayKey(new Date())}
+            value={dueOn}
+            onChange={(e) => setDueOn(e.target.value)}
+          />
+        </div>
         {invalid.length > 0 && (
           <div className="text-sm text-status-error-text">
             <p>{t('protocolPages.followups.invalidLines')}</p>
@@ -73,8 +88,8 @@ export function ProtocolFollowupsTab() {
           </div>
         )}
         <Button
-          disabled={items.length === 0 || invalid.length > 0 || createMutation.isPending}
-          onClick={() => createMutation.mutate(items)}
+          disabled={!dueOn || items.length === 0 || invalid.length > 0 || createMutation.isPending}
+          onClick={() => createMutation.mutate({ due_on: dueOn, items })}
         >
           <Send className="mr-1 h-4 w-4" />
           {t('protocolPages.followups.send', { count: items.length })}
@@ -101,13 +116,14 @@ export function ProtocolFollowupsTab() {
               <TableHead>{t('protocolPages.followups.columns.director')}</TableHead>
               <TableHead>{t('protocolPages.followups.columns.content')}</TableHead>
               <TableHead>{t('protocolPages.followups.columns.createdAt')}</TableHead>
+              <TableHead>{t('protocolPages.followups.columns.dueOn')}</TableHead>
               <TableHead>{t('protocolPages.followups.columns.status')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={5} className="p-0"><TableSkeleton rows={5} cols={5} /></TableCell>
+                <TableCell colSpan={6} className="p-0"><TableSkeleton rows={5} cols={6} /></TableCell>
               </TableRow>
             ) : followups?.length ? (
               followups.map((f) => (
@@ -118,18 +134,21 @@ export function ProtocolFollowupsTab() {
                   <TableCell>{f.director_name ?? '-'}</TableCell>
                   <TableCell className="whitespace-normal break-words">{f.content}</TableCell>
                   <TableCell>{formatDate(f.created_at)}</TableCell>
+                  <TableCell>{formatDate(f.due_on)}</TableCell>
                   <TableCell>
                     {f.completed_at
                       ? t('protocolPages.followups.completedBy', {
                           name: f.completed_by_name ?? '-',
                           date: formatDate(f.completed_at),
                         })
-                      : <span className="text-status-warning-text">{t('protocolPages.followups.open')}</span>}
+                      : followupOverdueDays(f.due_on) > 0
+                        ? <span className="font-medium text-status-error-text">{t('protocolPages.followups.overdue', { days: followupOverdueDays(f.due_on) })}</span>
+                        : <span className="text-status-warning-text">{t('protocolPages.followups.open')}</span>}
                   </TableCell>
                 </TableRow>
               ))
             ) : (
-              <TableEmptyRow colSpan={5} icon={Inbox} title={t('protocolPages.followups.empty')} />
+              <TableEmptyRow colSpan={6} icon={Inbox} title={t('protocolPages.followups.empty')} />
             )}
           </TableBody>
         </Table>

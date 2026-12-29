@@ -670,10 +670,14 @@ async fn followups_reach_the_study_director_until_every_item_is_done() {
         content: content.to_string(),
     };
     let admin = actor(admin, ROLE_ADMIN_LEGACY);
+    let today = erp_backend::time::today_taiwan_naive();
+    let due = today + chrono::Duration::days(20);
+    let later = due + chrono::Duration::days(5);
 
-    let no_sd = ProtocolService::create_followups(&pool, &admin, &[item(&iacuc, "補延期信件")])
-        .await
-        .expect("no sd");
+    let no_sd =
+        ProtocolService::create_followups(&pool, &admin, due, &[item(&iacuc, "補延期信件")])
+            .await
+            .expect("no sd");
     assert_eq!(no_sd[0].outcome, FollowupOutcome::NoDirector);
 
     let id: Uuid = sqlx::query_scalar(
@@ -688,6 +692,7 @@ async fn followups_reach_the_study_director_until_every_item_is_done() {
     let results = ProtocolService::create_followups(
         &pool,
         &admin,
+        due,
         &[
             item(&iacuc, "補延期信件"),
             item(&iacuc.to_lowercase(), " 更新結束日 "),
@@ -707,7 +712,26 @@ async fn followups_reach_the_study_director_until_every_item_is_done() {
             FollowupOutcome::NotFound
         ]
     );
-    assert_todo(&pool, sd, id, "計畫有 2 項資料待更新").await;
+    assert_todo(
+        &pool,
+        sd,
+        id,
+        &format!("計畫有 2 項資料待更新（期限 {due}）"),
+    )
+    .await;
+
+    let past = today - chrono::Duration::days(1);
+    assert!(
+        ProtocolService::create_followups(&pool, &admin, past, &[item(&iacuc, "y")])
+            .await
+            .is_err(),
+        "期限不能早於今天"
+    );
+    let moved =
+        ProtocolService::create_followups(&pool, &admin, later, &[item(&iacuc, "更新結束日")])
+            .await
+            .expect("change due");
+    assert_eq!(moved[0].outcome, FollowupOutcome::DueChanged);
     assert_no_todo(&pool, pi, id, "只給負責人").await;
 
     let sd_actor = actor(sd, ROLE_EXPERIMENT_STAFF);
@@ -732,9 +756,17 @@ async fn followups_reach_the_study_director_until_every_item_is_done() {
         .await
         .expect("complete first");
     assert_todo(&pool, sd, id, "計畫有 1 項資料待更新").await;
+    assert_todo(&pool, sd, id, &format!("（期限 {later}）")).await;
+    // 期限過了，排程對齊時待辦改標逾期
+    sqlx::query("UPDATE protocol_followups SET due_on = $2 WHERE id = $1")
+        .bind(open[1].id)
+        .bind(past)
+        .execute(&pool)
+        .await
+        .expect("age");
     let svc = NotificationService::new(pool.clone());
     svc.sync_open_stage_todos().await.expect("sync");
-    assert_todo(&pool, sd, id, "計畫有 1 項資料待更新").await;
+    assert_todo(&pool, sd, id, &format!("（已逾期，期限 {past}）")).await;
     for _ in 0..2 {
         ProtocolService::complete_followup(&pool, &sd_actor, open[1].id)
             .await

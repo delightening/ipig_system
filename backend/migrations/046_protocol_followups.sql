@@ -6,6 +6,7 @@ CREATE TABLE public.protocol_followups (
     id uuid DEFAULT gen_random_uuid() NOT NULL PRIMARY KEY,
     protocol_id uuid NOT NULL REFERENCES public.protocols(id) ON DELETE CASCADE,
     content text NOT NULL,
+    due_on date NOT NULL,
     created_by uuid NOT NULL REFERENCES public.users(id),
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_by uuid REFERENCES public.users(id),

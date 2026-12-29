@@ -196,7 +196,7 @@ async fn overdue_protocol_todo(
 
 /// 計畫更新提醒：由計畫目前的 SD 處理（判準同 `ProtocolService::complete_followup`）。
 ///
-/// 標題帶項數，完成或新增一項時會換成新的一則，內容才會跟著更新。計畫結案後不再提醒。
+/// 標題帶項數與最近的期限，完成、新增或逾期時會換成新的一則，內容才會跟著更新。計畫結案後不再提醒。
 pub(super) async fn followup_stage(
     tx: Tx<'_, '_>,
     protocol_id: Uuid,
@@ -213,22 +213,29 @@ pub(super) async fn followup_stage(
     let Some((sd, no)) = row else {
         return Ok(None);
     };
-    let items: Vec<String> = sqlx::query_scalar(
-        "SELECT content FROM protocol_followups \
-         WHERE protocol_id = $1 AND completed_at IS NULL ORDER BY created_at, id",
+    let items: Vec<(String, chrono::NaiveDate)> = sqlx::query_as(
+        "SELECT content, due_on FROM protocol_followups \
+         WHERE protocol_id = $1 AND completed_at IS NULL ORDER BY due_on, created_at, id",
     )
     .bind(protocol_id)
     .fetch_all(&mut **tx)
     .await?;
-    if items.is_empty() {
+    let Some((_, first_due)) = items.first() else {
         return Ok(None);
-    }
+    };
+    let due = if *first_due < crate::time::today_taiwan_naive() {
+        format!("已逾期，期限 {first_due}")
+    } else {
+        format!("期限 {first_due}")
+    };
+    // 各項的期限看計畫頁：標題沒變時內文不會更新，寫在這裡會過時
+    let lines: Vec<&str> = items.iter().map(|(content, _)| content.as_str()).collect();
     Ok(Some(StageTodo {
         recipients: vec![sd],
-        title: format!("[iPig] 計畫有 {} 項資料待更新 - {no}", items.len()),
+        title: format!("[iPig] 計畫有 {} 項資料待更新（{due}） - {no}", items.len()),
         content: Some(format!(
             "{}\n處理完請到計畫頁按「已更新」。",
-            items.join("\n")
+            lines.join("\n")
         )),
         notification_type: NotificationType::ProtocolStatus,
     }))
