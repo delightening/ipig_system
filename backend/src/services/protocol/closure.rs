@@ -24,7 +24,9 @@ use super::ProtocolService;
 use crate::{
     middleware::ActorContext,
     models::{ChangeStatusRequest, Protocol, ProtocolStatus},
-    services::{signature::DelegationRef, SignatureService, SignatureType},
+    services::{
+        refresh_stage_todos, signature::DelegationRef, SignatureService, SignatureType, StageEntity,
+    },
     AppError, Result,
 };
 
@@ -481,5 +483,7 @@ pub async fn sign_closure(
     };
 
     tx.commit().await?;
+    // 結案後不再逾期，負責人的待辦要消失
+    refresh_stage_todos(pool, StageEntity::Protocol(result.id)).await;
     Ok(result)
 }

@@ -4,6 +4,7 @@
 // - closure: 結案雙簽 gate（設計 A）
 // - core: 計畫 CRUD、列表
 // - comment: 審查評論
+// - followup: 交給負責人（SD）的更新提醒
 // - history: 活動紀錄與狀態歷程
 // - my_protocols: 使用者相關計畫查詢
 // - numbering: 計畫與 IACUC 編號生成
@@ -16,6 +17,7 @@ pub mod ai_review;
 pub mod closure;
 mod comment;
 mod core;
+pub mod followup;
 mod history;
 mod import_review;
 mod my_protocols;

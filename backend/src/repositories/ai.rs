@@ -419,7 +419,10 @@ impl AiRepository {
     /// 儀表：進行中（已核准、未結案）與已結案的案子，不含飼養計畫。
     /// 結案日取最後一次轉為 `CLOSED` 的活動紀錄。
     /// 有沒有手術看計畫書的手術內容：不動手術的計畫，表單會自動填 `N/A`。
-    pub async fn dashboard_cases(pool: &PgPool) -> Result<Vec<DashboardCaseRow>, AppError> {
+    pub async fn dashboard_cases(
+        pool: &PgPool,
+        sd: Option<Uuid>,
+    ) -> Result<Vec<DashboardCaseRow>, AppError> {
         Ok(sqlx::query_as(
             concat!(r#"SELECT p.id, p.iacuc_no, p.title,
                       NULLIF(BTRIM(p.working_content->'basic'->'sponsor'->>'name'), '') AS sponsor_name,
@@ -446,9 +449,11 @@ impl AiRepository {
                    WHERE a.iacuc_no = p.iacuc_no AND a.deleted_at IS NULL
                ) n
                WHERE p.status IN ('APPROVED', 'APPROVED_WITH_CONDITIONS', 'CLOSED') AND p.protocol_no <> $1
+                 AND ($2::uuid IS NULL OR p.study_director_user_id = $2)
                ORDER BY closed_on DESC NULLS LAST, p.end_date ASC NULLS LAST, p.iacuc_no"#),
         )
         .bind(BREEDING_PROTOCOL_NO)
+        .bind(sd)
         .fetch_all(pool)
         .await?)
     }

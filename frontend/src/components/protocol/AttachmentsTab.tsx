@@ -26,10 +26,12 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 
 interface AttachmentsTabProps {
   protocolId: string
+  /** 可刪除附件 */
   canManageAttachments: boolean
+  canUploadAttachments: boolean
 }
 
-export function AttachmentsTab({ protocolId, canManageAttachments }: AttachmentsTabProps) {
+export function AttachmentsTab({ protocolId, canManageAttachments, canUploadAttachments }: AttachmentsTabProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const { dialogState, confirm } = useConfirmDialog()
@@ -112,7 +114,7 @@ export function AttachmentsTab({ protocolId, canManageAttachments }: Attachments
             <CardTitle>{t('protocols.detail.sections.attachmentsTitle')}</CardTitle>
             <CardDescription>{t('protocols.detail.sections.attachmentsDesc')}</CardDescription>
           </div>
-          {canManageAttachments && (
+          {canUploadAttachments && (
             <>
               <input
                 type="file"

@@ -330,3 +330,41 @@ async fn dashboard_without_todo_user_has_no_todos() {
     let key = seed_key(&app, owner, json!(["read"])).await;
     assert!(dashboard(&app, &key).await["todos"].is_null());
 }
+
+/// 網站儀表板：負責人只看得到自己的進行中案子，逾期的在前。
+#[tokio::test]
+#[serial]
+async fn my_case_progress_lists_only_own_open_cases() {
+    let app = TestApp::spawn().await;
+    let label = format!("prog{}", &Uuid::new_v4().simple().to_string()[..8]);
+    let token = app
+        .login_new_user_with_role(&label, "EXPERIMENT_STAFF")
+        .await;
+    let me: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email LIKE '%' || $1 || '%'")
+        .bind(&label)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("current user");
+    let other = seed_user(&app, "prog other", true).await;
+    let (later, _) = seed_protocol(&app, Some(me), other, 10, "N/A").await;
+    let (overdue, no) = seed_protocol(&app, Some(me), other, -3, "切開皮膚").await;
+    let (closed, _) = seed_protocol(&app, Some(me), other, -9, "N/A").await;
+    seed_protocol(&app, Some(other), me, -3, "N/A").await;
+    sqlx::query("UPDATE protocols SET status = 'CLOSED' WHERE id = $1")
+        .bind(closed)
+        .execute(&app.db_pool)
+        .await
+        .expect("close");
+    seed_pig(&app, "in_experiment", Some(&no), 60).await;
+
+    let res = app.auth_get("/api/v1/my-projects/progress", &token).await;
+    assert_eq!(res.status(), 200);
+    let cases: Vec<Value> = TestApp::json(res).await;
+    let ids: Vec<&str> = cases.iter().filter_map(|c| c["id"].as_str()).collect();
+    assert_eq!(ids, [overdue.to_string(), later.to_string()]);
+    assert_eq!(cases[0]["stage"], "surgery");
+    assert_eq!(cases[0]["overdue_days"], 3);
+    assert_eq!(cases[0]["pigs_used"], 1);
+    assert_eq!(cases[0]["pigs_approved"], 6);
+    assert_eq!(cases[1]["overdue_days"], 0);
+}

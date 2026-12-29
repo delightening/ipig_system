@@ -144,6 +144,11 @@ use utoipa::OpenApi;
         crate::handlers::protocol::crud::get_protocol_versions,
         crate::handlers::protocol::crud::get_protocol_activities,
         crate::handlers::protocol::crud::get_my_protocols,
+        crate::handlers::protocol::crud::get_my_case_progress,
+        crate::handlers::protocol::followup::create_protocol_followups,
+        crate::handlers::protocol::followup::list_protocol_followups,
+        crate::handlers::protocol::followup::get_open_protocol_followups,
+        crate::handlers::protocol::followup::complete_protocol_followup,
         crate::handlers::protocol::crud::get_protocol_animal_stats,
         crate::handlers::protocol::crud::save_vet_review_form,
         // R32-A8d: legacy v1 export_protocol_pdf 已刪除（前端走 v2 / v3）

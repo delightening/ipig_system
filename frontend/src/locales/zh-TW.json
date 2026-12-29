@@ -506,7 +506,21 @@
         "total": "全部計畫",
         "reviewing": "審查中",
         "active": "執行中",
-        "noProjects": "尚無參與的計畫"
+        "noProjects": "尚無參與的計畫",
+        "myCases": "我負責的案子",
+        "pigs": "{{used}}/{{approved}} 隻",
+        "pigsUsed": "已用 {{used}} 隻",
+        "overdue": "逾期 {{days}} 天",
+        "daysLeft": "剩 {{days}} 天",
+        "noEndDate": "未填結束日",
+        "addEvidence": "補延期信件",
+        "stage": {
+          "surgery": "手術",
+          "follow_up": "術後追蹤",
+          "running": "試驗",
+          "preparing": "準備",
+          "reporting": "報告"
+        }
       }
     },
     "projectStats": {
@@ -4776,6 +4790,7 @@
       "tabs": {
         "templates": "計畫書範本版本",
         "appNotices": "申請須知版本",
+        "followups": "交代更新",
         "piInvites": "PI 帳號開通"
       },
       "deleteTitle": "刪除計畫書",
@@ -4999,6 +5014,41 @@
         "hint": "於匯入時填寫；匯入後此段將鎖定，如需更正請刪除整筆重新匯入。"
       },
       "submit": "匯入計劃"
+    },
+    "followups": {
+      "cardTitle": "待更新的資料（{{count}}）",
+      "cardDescription": "處理完按「已更新」，待處理清單就會跟著減少。",
+      "done": "已更新",
+      "completed": "已標記為更新完成",
+      "completeFailed": "無法標記完成",
+      "dueLabel": "完成期限",
+      "due": "期限 {{date}}",
+      "overdue": "逾期 {{days}} 天",
+      "inputLabel": "交代負責人要更新的內容",
+      "inputHint": "一行一個計畫，先寫編號再寫內容。送出後會出現在該計畫負責人的待處理清單。",
+      "placeholder": "115000 結束日已核准延長，請申請修正並附上審查同意書\n115001 請上傳簽回的結案同意書後辦理結案",
+      "invalidLines": "以下幾行讀不到計畫編號，請修正後再送出：",
+      "send": "送出 {{count}} 筆",
+      "createFailed": "送出失敗",
+      "createdSummary": "已放進 {{count}} 筆",
+      "outcome": {
+        "due_changed": "已在待處理中，期限已更新",
+        "duplicate": "同樣的內容已在待處理中",
+        "not_found": "系統沒有這個編號",
+        "not_active": "計畫不是進行中",
+        "no_director": "計畫沒有負責人，或負責人帳號已停用"
+      },
+      "columns": {
+        "protocol": "計畫",
+        "director": "負責人",
+        "content": "要更新的內容",
+        "createdAt": "交代日期",
+        "dueOn": "期限",
+        "status": "狀態"
+      },
+      "open": "待更新",
+      "completedBy": "{{name}} 於 {{date}} 完成",
+      "empty": "沒有待更新的項目"
     },
     "piInvites": {
       "approved": "已核准",

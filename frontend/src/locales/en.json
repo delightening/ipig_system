@@ -506,7 +506,21 @@
         "total": "Total",
         "reviewing": "Reviewing",
         "active": "Active",
-        "noProjects": "No participation records"
+        "noProjects": "No participation records",
+        "myCases": "Cases I direct",
+        "pigs": "{{used}}/{{approved}} pigs",
+        "pigsUsed": "{{used}} pigs used",
+        "overdue": "{{days}} days overdue",
+        "daysLeft": "{{days}} days left",
+        "noEndDate": "No end date",
+        "addEvidence": "Add extension emails",
+        "stage": {
+          "surgery": "Surgery",
+          "follow_up": "Follow-up",
+          "running": "In trial",
+          "preparing": "Preparing",
+          "reporting": "Reporting"
+        }
       }
     },
     "projectStats": {
@@ -4776,6 +4790,7 @@
       "tabs": {
         "templates": "Protocol Template Versions",
         "appNotices": "Application Notice Versions",
+        "followups": "Update Requests",
         "piInvites": "PI Account Activation"
       },
       "deleteTitle": "Delete Protocol",
@@ -4999,6 +5014,41 @@
         "hint": "Fill this in at import time. It is locked after import; to correct it, delete the whole record and re-import."
       },
       "submit": "Import Protocol"
+    },
+    "followups": {
+      "cardTitle": "Records to update ({{count}})",
+      "cardDescription": "Mark each item as updated and it leaves your action list.",
+      "done": "Updated",
+      "completed": "Marked as updated",
+      "completeFailed": "Could not mark as updated",
+      "dueLabel": "Due date",
+      "due": "Due {{date}}",
+      "overdue": "{{days}} day(s) overdue",
+      "inputLabel": "Ask study directors to update records",
+      "inputHint": "One protocol per line: number, then what to update. Each item appears in that study director's action list.",
+      "placeholder": "115000 The extension is approved; submit an amendment and attach the approval\n115001 Upload the signed closure consent, then close the protocol",
+      "invalidLines": "No protocol number found in these lines. Fix them before sending:",
+      "send": "Send {{count}} item(s)",
+      "createFailed": "Could not send",
+      "createdSummary": "{{count}} item(s) added",
+      "outcome": {
+        "due_changed": "Already open; due date updated",
+        "duplicate": "The same item is already open",
+        "not_found": "No protocol with this number",
+        "not_active": "The protocol is not active",
+        "no_director": "No study director, or the account is disabled"
+      },
+      "columns": {
+        "protocol": "Protocol",
+        "director": "Study director",
+        "content": "To update",
+        "createdAt": "Requested",
+        "dueOn": "Due",
+        "status": "Status"
+      },
+      "open": "Open",
+      "completedBy": "Updated by {{name}} on {{date}}",
+      "empty": "Nothing to update"
     },
     "piInvites": {
       "approved": "Approved",

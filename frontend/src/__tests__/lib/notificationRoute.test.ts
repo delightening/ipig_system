@@ -152,6 +152,12 @@ describe('notificationTargetPath', () => {
         expect(path('change_request')).toBe('/admin/change-control')
     })
 
+    it('計畫更新提醒落在該計畫的頁面', () => {
+        expect(
+            notificationTargetPath({ related_entity_type: 'protocol_followup', related_entity_id: 'p1' }),
+        ).toBe('/protocols/p1')
+    })
+
     it('特休與補休到期提醒落在請假頁', () => {
         expect(
             notificationTargetPath({ related_entity_type: 'balance_expiry', related_entity_id: 'x' }),

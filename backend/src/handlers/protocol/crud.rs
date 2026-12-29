@@ -11,14 +11,14 @@ use validator::Validate;
 use crate::{
     middleware::{ActorContext, CurrentUser},
     models::{
-        AcknowledgeNoticeRequest, AssignableUser, ChangeStatusRequest, CreateProtocolRequest,
-        FinalizeImportRequest, ImportApprovedProtocolRequest, ImportReviewsRequest,
-        NoticeAcknowledgementStatus, Protocol, ProtocolActivityResponse, ProtocolListItem,
-        ProtocolNoticeAcknowledgement, ProtocolQuery, ProtocolResponse, ProtocolVersion,
-        SaveVetReviewFormRequest, UpdateProtocolRequest,
+        ai::DashboardCase, AcknowledgeNoticeRequest, AssignableUser, ChangeStatusRequest,
+        CreateProtocolRequest, FinalizeImportRequest, ImportApprovedProtocolRequest,
+        ImportReviewsRequest, NoticeAcknowledgementStatus, Protocol, ProtocolActivityResponse,
+        ProtocolListItem, ProtocolNoticeAcknowledgement, ProtocolQuery, ProtocolResponse,
+        ProtocolVersion, SaveVetReviewFormRequest, UpdateProtocolRequest,
     },
     require_permission,
-    services::{access, NotificationService, ProtocolService, UserService},
+    services::{access, AiService, NotificationService, ProtocolService, UserService},
     AppError, AppState, Result,
 };
 
@@ -577,6 +577,18 @@ pub async fn get_my_protocols(
     )
     .await?;
     Ok(Json(protocols))
+}
+
+/// 我負責（SD）的進行中案子進度（儀表板用）
+///
+/// 只回傳登入者自己擔任 SD 的計畫，因此不另設權限。
+#[utoipa::path(get, path = "/api/v1/my-projects/progress", responses((status = 200, description = "我負責的案子進度", body = Vec<DashboardCase>)), tag = "計畫書管理", security(("bearer" = [])))]
+pub async fn get_my_case_progress(
+    State(state): State<AppState>,
+    Extension(current_user): Extension<CurrentUser>,
+) -> Result<Json<Vec<DashboardCase>>> {
+    let cases = AiService::case_progress_for_sd(&state.db, current_user.id).await?;
+    Ok(Json(cases))
 }
 
 /// 取得專案的動物統計（儀表板用）

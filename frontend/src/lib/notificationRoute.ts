@@ -22,6 +22,8 @@ export function notificationTargetPath(notification: {
         // 以下四種都要 id 才有落點。`related_entity_id` 是選填，少了它直接內插
         // 會產出 `/protocols/undefined` —— 呼叫端只看 `if (path)`，於是會顯示外連
         // 圖示、點下去導到不存在的頁面。缺 id 一律回 null，與下面 euthanasia 一致。
+        // 更新提醒的 id 就是計畫的 id，要更新的項目列在計畫頁最上面
+        case 'protocol_followup':
         case 'protocol':
             return id ? `/protocols/${id}` : null
         case 'document':

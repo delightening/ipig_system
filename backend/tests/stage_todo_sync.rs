@@ -13,9 +13,11 @@ use erp_backend::constants::{
 };
 use erp_backend::middleware::{ActorContext, CurrentUser};
 use erp_backend::models::CreateOvertimeRequest;
+use erp_backend::services::protocol::followup::{FollowupInput, FollowupOutcome};
 use erp_backend::services::{
     refresh_stage_todos, AuditService, ControlledDocumentService, DocumentService,
-    GlpComplianceService, HrService, NotificationService, StageEntity, TrainingService,
+    GlpComplianceService, HrService, NotificationService, ProtocolService, StageEntity,
+    TrainingService,
 };
 
 #[path = "common/test_db.rs"]
@@ -606,4 +608,169 @@ async fn admin_approvals_wait_for_someone_other_than_the_author() {
         .await
         .expect("sync");
     assert_no_todo(&pool, admin, invite, "開通信先不列待辦").await;
+}
+
+/// 已核准的計畫過了結束日：負責人（SD）收到待辦；延期或結案後消失。
+#[tokio::test]
+#[serial]
+async fn overdue_protocol_reminds_the_study_director_until_extended_or_closed() {
+    let pool = setup().await;
+    let pi = user_with_role(&pool, ROLE_PI).await;
+    let sd = user_with_role(&pool, ROLE_EXPERIMENT_STAFF).await;
+    let iacuc = seed_protocol(&pool, pi).await;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM protocols WHERE iacuc_no = $1")
+        .bind(&iacuc)
+        .fetch_one(&pool)
+        .await
+        .expect("protocol id");
+    let end_in = |days: i32| {
+        sqlx::query(
+            "UPDATE protocols SET study_director_user_id = $2, \
+                 end_date = (now() AT TIME ZONE 'Asia/Taipei')::date + $3 WHERE id = $1",
+        )
+        .bind(id)
+        .bind(sd)
+        .bind(days)
+        .execute(&pool)
+    };
+
+    end_in(0).await.expect("ends today");
+    refresh_stage_todos(&pool, StageEntity::Protocol(id)).await;
+    assert_no_todo(&pool, sd, id, "結束日當天還沒逾期").await;
+
+    // 沒有人動作，只是日子過了：由定期對齊補上
+    end_in(-1).await.expect("ended yesterday");
+    let svc = NotificationService::new(pool.clone());
+    svc.sync_open_stage_todos().await.expect("sync");
+    svc.sync_open_stage_todos().await.expect("sync again");
+    assert_todo(&pool, sd, id, "已到期，請結案或補延期資料").await;
+    assert_no_todo(&pool, pi, id, "只提醒負責人").await;
+
+    end_in(30).await.expect("extended");
+    svc.sync_open_stage_todos().await.expect("sync");
+    assert_no_todo(&pool, sd, id, "延期後不再逾期").await;
+
+    end_in(-1).await.expect("overdue again");
+    refresh_stage_todos(&pool, StageEntity::Protocol(id)).await;
+    assert_todo(&pool, sd, id, "已到期").await;
+    set_protocol_status(&pool, id, "CLOSED").await;
+    assert_no_todo(&pool, sd, id, "結案後不再逾期").await;
+}
+
+#[tokio::test]
+#[serial]
+async fn followups_reach_the_study_director_until_every_item_is_done() {
+    let pool = setup().await;
+    let pi = user_with_role(&pool, ROLE_PI).await;
+    let sd = user_with_role(&pool, ROLE_EXPERIMENT_STAFF).await;
+    let admin = user_with_role(&pool, ROLE_ADMIN_LEGACY).await;
+    let iacuc = seed_protocol(&pool, pi).await;
+    let item = |no: &str, content: &str| FollowupInput {
+        iacuc_no: no.to_string(),
+        content: content.to_string(),
+    };
+    let admin = actor(admin, ROLE_ADMIN_LEGACY);
+    let today = erp_backend::time::today_taiwan_naive();
+    let due = today + chrono::Duration::days(20);
+    let later = due + chrono::Duration::days(5);
+
+    let no_sd =
+        ProtocolService::create_followups(&pool, &admin, due, &[item(&iacuc, "補延期信件")])
+            .await
+            .expect("no sd");
+    assert_eq!(no_sd[0].outcome, FollowupOutcome::NoDirector);
+
+    let id: Uuid = sqlx::query_scalar(
+        "UPDATE protocols SET study_director_user_id = $2 WHERE iacuc_no = $1 RETURNING id",
+    )
+    .bind(&iacuc)
+    .bind(sd)
+    .fetch_one(&pool)
+    .await
+    .expect("assign sd");
+
+    let results = ProtocolService::create_followups(
+        &pool,
+        &admin,
+        due,
+        &[
+            item(&iacuc, "補延期信件"),
+            item(&iacuc.to_lowercase(), " 更新結束日 "),
+            item(&iacuc, "補延期信件"),
+            item("PIG-NOPE", "x"),
+        ],
+    )
+    .await
+    .expect("create");
+    let outcomes: Vec<_> = results.iter().map(|r| r.outcome).collect();
+    assert_eq!(
+        outcomes,
+        [
+            FollowupOutcome::Created,
+            FollowupOutcome::Created,
+            FollowupOutcome::Duplicate,
+            FollowupOutcome::NotFound
+        ]
+    );
+    assert_todo(
+        &pool,
+        sd,
+        id,
+        &format!("計畫有 2 項資料待更新（期限 {due}）"),
+    )
+    .await;
+
+    let past = today - chrono::Duration::days(1);
+    assert!(
+        ProtocolService::create_followups(&pool, &admin, past, &[item(&iacuc, "y")])
+            .await
+            .is_err(),
+        "期限不能早於今天"
+    );
+    let moved =
+        ProtocolService::create_followups(&pool, &admin, later, &[item(&iacuc, "更新結束日")])
+            .await
+            .expect("change due");
+    assert_eq!(moved[0].outcome, FollowupOutcome::DueChanged);
+    assert_no_todo(&pool, pi, id, "只給負責人").await;
+
+    let sd_actor = actor(sd, ROLE_EXPERIMENT_STAFF);
+    let pi_actor = actor(pi, ROLE_PI);
+    let sd_user = sd_actor.require_user().expect("sd").clone();
+    let pi_user = pi_actor.require_user().expect("pi").clone();
+    let open = ProtocolService::open_followups(&pool, &sd_user, id)
+        .await
+        .expect("open");
+    assert_eq!(open.len(), 2);
+    assert!(ProtocolService::open_followups(&pool, &pi_user, id)
+        .await
+        .expect("pi sees none")
+        .is_empty());
+    assert!(
+        ProtocolService::complete_followup(&pool, &pi_actor, open[0].id)
+            .await
+            .is_err()
+    );
+
+    ProtocolService::complete_followup(&pool, &sd_actor, open[0].id)
+        .await
+        .expect("complete first");
+    assert_todo(&pool, sd, id, "計畫有 1 項資料待更新").await;
+    assert_todo(&pool, sd, id, &format!("（期限 {later}）")).await;
+    // 期限過了，排程對齊時待辦改標逾期
+    sqlx::query("UPDATE protocol_followups SET due_on = $2 WHERE id = $1")
+        .bind(open[1].id)
+        .bind(past)
+        .execute(&pool)
+        .await
+        .expect("age");
+    let svc = NotificationService::new(pool.clone());
+    svc.sync_open_stage_todos().await.expect("sync");
+    assert_todo(&pool, sd, id, &format!("（已逾期，期限 {past}）")).await;
+    for _ in 0..2 {
+        ProtocolService::complete_followup(&pool, &sd_actor, open[1].id)
+            .await
+            .expect("complete twice is fine");
+    }
+    assert_no_todo(&pool, sd, id, "全部完成").await;
 }
