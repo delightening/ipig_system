@@ -255,7 +255,22 @@ pub struct DashboardStaff {
     /// None = 未指派 SD
     pub id: Option<Uuid>,
     pub name: String,
+    /// 進行中的案子
     pub cases: Vec<DashboardCase>,
+    /// 已結案的案子，結案日新的在前
+    pub closed_cases: Vec<DashboardClosedCase>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DashboardClosedCase {
+    pub id: Uuid,
+    pub iacuc_no: Option<String>,
+    pub title: String,
+    /// 委託單位
+    pub sponsor_name: Option<String>,
+    pub pigs_used: i64,
+    /// 結案日（台灣時間）；沒有結案活動紀錄時為 None
+    pub closed_on: Option<NaiveDate>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -263,6 +278,8 @@ pub struct DashboardCase {
     pub id: Uuid,
     pub iacuc_no: Option<String>,
     pub title: String,
+    /// 委託單位
+    pub sponsor_name: Option<String>,
     /// 計畫書核准的豬數；0 = 計畫書沒有填數量
     pub pigs_approved: i64,
     /// 已分配到本案的豬數（含已完成與離場）
@@ -315,6 +332,7 @@ pub struct DashboardCaseRow {
     pub id: Uuid,
     pub iacuc_no: Option<String>,
     pub title: String,
+    pub sponsor_name: Option<String>,
     pub sd_id: Option<Uuid>,
     pub sd_name: Option<String>,
     pub end_date: Option<NaiveDate>,
@@ -323,6 +341,8 @@ pub struct DashboardCaseRow {
     pub used: i64,
     pub active: i64,
     pub active_with_surgery: i64,
+    pub closed: bool,
+    pub closed_on: Option<NaiveDate>,
 }
 
 #[cfg(test)]

@@ -233,7 +233,7 @@ impl AiService {
         )?;
         Ok(AiDashboardResponse {
             pigs,
-            active_cases: rows.len() as i64,
+            active_cases: rows.iter().filter(|r| !r.closed).count() as i64,
             staff: group_cases_by_sd(staff, rows, today),
             todos,
             generated_at: Utc::now(),
@@ -486,47 +486,56 @@ fn group_cases_by_sd(
     rows: Vec<DashboardCaseRow>,
     today: NaiveDate,
 ) -> Vec<DashboardStaff> {
+    let new_group = |id: Option<Uuid>, name: String| DashboardStaff {
+        id,
+        name,
+        cases: Vec::new(),
+        closed_cases: Vec::new(),
+    };
     let mut groups: Vec<DashboardStaff> = staff
         .into_iter()
-        .map(|(id, name)| DashboardStaff {
-            id: Some(id),
-            name,
-            cases: Vec::new(),
-        })
+        .map(|(id, name)| new_group(Some(id), name))
         .collect();
-    let mut unassigned = Vec::new();
+    let mut unassigned = new_group(None, "未指派".to_string());
     for row in rows {
-        let stage = DashboardStage::infer(&row);
-        let case = DashboardCase {
-            id: row.id,
-            iacuc_no: row.iacuc_no,
-            title: row.title,
-            pigs_approved: row.approved,
-            pigs_used: row.used,
-            has_surgery: row.has_surgery,
-            stage,
-            end_date: row.end_date,
-            overdue_days: row.end_date.map_or(0, |d| (today - d).num_days().max(0)),
+        let group = match row.sd_id {
+            None => &mut unassigned,
+            Some(sd_id) => {
+                let index = groups.iter().position(|g| g.id == Some(sd_id));
+                let index = index.unwrap_or_else(|| {
+                    let name = row.sd_name.clone().unwrap_or_default();
+                    groups.push(new_group(Some(sd_id), name));
+                    groups.len() - 1
+                });
+                &mut groups[index]
+            }
         };
-        let Some(sd_id) = row.sd_id else {
-            unassigned.push(case);
-            continue;
-        };
-        match groups.iter_mut().find(|g| g.id == Some(sd_id)) {
-            Some(group) => group.cases.push(case),
-            None => groups.push(DashboardStaff {
-                id: Some(sd_id),
-                name: row.sd_name.unwrap_or_default(),
-                cases: vec![case],
-            }),
+        if row.closed {
+            group.closed_cases.push(DashboardClosedCase {
+                id: row.id,
+                iacuc_no: row.iacuc_no,
+                title: row.title,
+                sponsor_name: row.sponsor_name,
+                pigs_used: row.used,
+                closed_on: row.closed_on,
+            });
+        } else {
+            group.cases.push(DashboardCase {
+                stage: DashboardStage::infer(&row),
+                id: row.id,
+                iacuc_no: row.iacuc_no,
+                title: row.title,
+                sponsor_name: row.sponsor_name,
+                pigs_approved: row.approved,
+                pigs_used: row.used,
+                has_surgery: row.has_surgery,
+                end_date: row.end_date,
+                overdue_days: row.end_date.map_or(0, |d| (today - d).num_days().max(0)),
+            });
         }
     }
-    if !unassigned.is_empty() {
-        groups.push(DashboardStaff {
-            id: None,
-            name: "未指派".to_string(),
-            cases: unassigned,
-        });
+    if !unassigned.cases.is_empty() || !unassigned.closed_cases.is_empty() {
+        groups.push(unassigned);
     }
     groups
 }

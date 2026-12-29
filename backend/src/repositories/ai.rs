@@ -416,16 +416,23 @@ impl AiRepository {
             .await?)
     }
 
-    /// 儀表：進行中的案子（已核准、未結案，不含飼養計畫）。
+    /// 儀表：進行中（已核准、未結案）與已結案的案子，不含飼養計畫。
+    /// 結案日取最後一次轉為 `CLOSED` 的活動紀錄。
     /// 有沒有手術看計畫書的手術內容：不動手術的計畫，表單會自動填 `N/A`。
     pub async fn dashboard_cases(pool: &PgPool) -> Result<Vec<DashboardCaseRow>, AppError> {
         Ok(sqlx::query_as(
             concat!(r#"SELECT p.id, p.iacuc_no, p.title,
+                      NULLIF(BTRIM(p.working_content->'basic'->'sponsor'->>'name'), '') AS sponsor_name,
                       p.study_director_user_id AS sd_id, u.display_name AS sd_name, p.end_date,
                       "#, crate::approved_pig_count!("p.working_content"), r#" AS approved,
                       UPPER(BTRIM(COALESCE(p.working_content->'surgery'->>'surgery_description', ''),
                                   E' \t\r\n')) NOT IN ('', 'N/A', '略') AS has_surgery,
-                      n.used, n.active, n.active_with_surgery
+                      n.used, n.active, n.active_with_surgery,
+                      p.status = 'CLOSED' AS closed,
+                      (SELECT (MAX(pa.created_at) AT TIME ZONE 'Asia/Taipei')::date
+                       FROM protocol_activities pa
+                       WHERE p.status = 'CLOSED' AND pa.protocol_id = p.id
+                         AND pa.activity_type = 'CLOSED') AS closed_on
                FROM protocols p
                LEFT JOIN users u ON u.id = p.study_director_user_id
                CROSS JOIN LATERAL (
@@ -438,8 +445,8 @@ impl AiRepository {
                    FROM animals a
                    WHERE a.iacuc_no = p.iacuc_no AND a.deleted_at IS NULL
                ) n
-               WHERE p.status IN ('APPROVED', 'APPROVED_WITH_CONDITIONS') AND p.protocol_no <> $1
-               ORDER BY p.end_date ASC NULLS LAST, p.iacuc_no"#),
+               WHERE p.status IN ('APPROVED', 'APPROVED_WITH_CONDITIONS', 'CLOSED') AND p.protocol_no <> $1
+               ORDER BY closed_on DESC NULLS LAST, p.end_date ASC NULLS LAST, p.iacuc_no"#),
         )
         .bind(BREEDING_PROTOCOL_NO)
         .fetch_all(pool)
