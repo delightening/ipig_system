@@ -16,7 +16,7 @@ use crate::{
     services::{
         audit::{ActivityLogEntry, AuditEntity},
         protocol::glp_flag_in_content,
-        AuditService, ProtocolService,
+        refresh_stage_todos, AuditService, ProtocolService, StageEntity,
     },
     AppError, Result,
 };
@@ -72,6 +72,8 @@ impl AmendmentService {
         .await?;
 
         tx.commit().await?;
+        // 結束日可能改了，逾期待辦要跟著更新
+        refresh_stage_todos(pool, StageEntity::Protocol(before.id)).await;
         Ok(version)
     }
 }

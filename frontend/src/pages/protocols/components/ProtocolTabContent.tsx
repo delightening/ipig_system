@@ -33,6 +33,7 @@ interface ProtocolTabContentProps {
   isPiDelegate: boolean
   canAssignReviewer: boolean
   canManageAttachments: boolean
+  canUploadAttachments: boolean
   shouldAnonymizeReviewers: boolean
   canShowPanel: boolean
   showCommentPanel: boolean
@@ -55,6 +56,7 @@ export function ProtocolTabContent({
   isPiDelegate,
   canAssignReviewer,
   canManageAttachments,
+  canUploadAttachments,
   shouldAnonymizeReviewers,
   canShowPanel,
   showCommentPanel,
@@ -140,7 +142,11 @@ export function ProtocolTabContent({
       </PageTabContent>
 
       <PageTabContent value="attachments">
-        <AttachmentsTab protocolId={protocolId} canManageAttachments={canManageAttachments} />
+        <AttachmentsTab
+          protocolId={protocolId}
+          canManageAttachments={canManageAttachments}
+          canUploadAttachments={canUploadAttachments}
+        />
       </PageTabContent>
 
       <PageTabContent value="amendments">

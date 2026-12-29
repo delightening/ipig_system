@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { FolderOpen, Loader2, FileSearch, PlayCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import api, { ProtocolListItem } from '@/lib/api'
+import { MyCasesProgress } from './MyCasesProgress'
 
 // 狀態類別
 const REVIEW_STATUSES = ['SUBMITTED', 'PRE_REVIEW', 'UNDER_REVIEW', 'REVISION_REQUIRED']
@@ -97,6 +98,8 @@ export function MyProjectsWidget() {
                         <div className="text-xs text-muted-foreground">{t('dashboard.widgets.projects.active')}</div>
                     </div>
                 </div>
+
+                <MyCasesProgress />
 
                 {/* 審查中的計畫 */}
                 {reviewingProjects.length > 0 && (

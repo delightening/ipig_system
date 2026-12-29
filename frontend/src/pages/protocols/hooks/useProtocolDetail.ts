@@ -175,6 +175,9 @@ export function useProtocolDetail() {
     || protocol?.status === 'VET_REVISION_REQUIRED'
   // 附件即計畫內容：唯讀檢視者（canEditProtocol=false）不得管理附件，與內容編輯同權。
   const canManageAttachments = canEditProtocol && (protocol?.status === 'DRAFT' || isRevisionStatus)
+  // 核准後仍可補上傳（延期往來信件等佐證），但不可刪除既有附件。
+  const canUploadAttachments = canManageAttachments || (canEditProtocol
+    && (protocol?.status === 'APPROVED' || protocol?.status === 'APPROVED_WITH_CONDITIONS'))
   // 與後端 list_review_comments 的 aup.review.identity_view 權限判斷對齊
   // （原本比對 ['IACUC_STAFF','IACUC_CHAIR','REVIEWER','VET','SYSTEM_ADMIN','admin']
   //  六個 role 字串：等價替換，不改變任何人看得到什麼）。
@@ -376,6 +379,7 @@ export function useProtocolDetail() {
     canChangeStatus,
     isRevisionStatus,
     canManageAttachments: !!canManageAttachments,
+    canUploadAttachments: !!canUploadAttachments,
     shouldAnonymizeReviewers,
     canShowPanel,
     sectionOptions,

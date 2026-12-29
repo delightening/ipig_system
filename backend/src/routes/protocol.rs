@@ -97,6 +97,19 @@ pub fn routes() -> Router<AppState> {
             "/protocols/{id}/pi-delegate",
             post(handlers::authorize_pi_delegate).delete(handlers::revoke_pi_delegate),
         )
+        // 交給負責人（SD）的更新提醒
+        .route(
+            "/protocol-followups",
+            get(handlers::list_protocol_followups).post(handlers::create_protocol_followups),
+        )
+        .route(
+            "/protocol-followups/{id}/complete",
+            post(handlers::complete_protocol_followup),
+        )
+        .route(
+            "/protocols/{id}/followups",
+            get(handlers::get_open_protocol_followups),
+        )
         // PI 開通信 admin 核准寄送
         .route(
             "/pi-account-invites",
@@ -202,6 +215,7 @@ pub fn routes() -> Router<AppState> {
         )
         // My Projects
         .route("/my-projects", get(handlers::get_my_protocols))
+        .route("/my-projects/progress", get(handlers::get_my_case_progress))
         // Animal Sources
         .route(
             "/animal-sources",

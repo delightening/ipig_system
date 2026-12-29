@@ -48,6 +48,7 @@ const KNOWN_ENTITY_TYPES: &[&str] = &[
     "pi_account_invite",
     "controlled_document",
     "change_request",
+    "protocol_followup",
 ];
 
 /// 一筆待降級的置頂通知（供 dry-run 列印與 log）。

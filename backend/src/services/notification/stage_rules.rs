@@ -3,15 +3,17 @@
 //! 共用規則見 [`super::stages`]。本檔每一條「誰要處理」都註明對應的授權守衛，
 //! 改守衛時要一起改，否則會有人收到點下去卻被拒絕的待辦。
 
+use chrono::NaiveDate;
 use sqlx::{PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::constants::{ROLE_ADMIN_LEGACY, ROLE_ADMIN_STAFF, ROLE_IACUC_CHAIR, ROLE_SYSTEM_ADMIN};
 use crate::error::AppError;
-use crate::models::{DocType, NotificationType};
+use crate::models::{DocType, NotificationType, BREEDING_PROTOCOL_NO};
 use crate::repositories::pending_owner as candidates;
 use crate::services::pending_owner::document as document_rules;
 use crate::services::HrService;
+use crate::time::today_taiwan_naive;
 
 use super::stages::StageTodo;
 
@@ -110,7 +112,7 @@ pub(super) async fn overtime_stage(
 }
 
 /// 計畫審查。行政關、所有指派的人都已處理完，以及找不到可處理的指派對象時，
-/// 都由可推進狀態的人（執行秘書等）處理。
+/// 都由可推進狀態的人（執行秘書等）處理。核准後過了結束日還沒結案，由負責人（SD）處理。
 pub(super) async fn protocol_stage(
     pool: &PgPool,
     tx: Tx<'_, '_>,
@@ -146,6 +148,9 @@ pub(super) async fn protocol_stage(
                 &title,
             )));
         }
+        "APPROVED" | "APPROVED_WITH_CONDITIONS" => {
+            return overdue_protocol_todo(tx, id, &no, &title).await;
+        }
         _ => return Ok(None),
     };
     let recipients = if assignees.is_empty() {
@@ -154,6 +159,79 @@ pub(super) async fn protocol_stage(
         assignees
     };
     Ok(Some(review_todo(recipients, "計畫", action, &no, &title)))
+}
+
+/// 已核准的計畫過了結束日：請 SD 結案，或補延期資料。飼養計畫不會結案，不列。
+///
+/// 標題帶結束日，延期後又過期時會換成新的一則。
+async fn overdue_protocol_todo(
+    tx: Tx<'_, '_>,
+    id: Uuid,
+    no: &str,
+    title: &str,
+) -> Result<Option<StageTodo>, AppError> {
+    let row: Option<(Uuid, NaiveDate)> = sqlx::query_as(
+        "SELECT u.id, p.end_date FROM protocols p \
+         JOIN users u ON u.id = p.study_director_user_id \
+         WHERE p.id = $1 AND p.end_date < $2 AND p.protocol_no <> $3 \
+           AND u.is_active AND u.deleted_at IS NULL",
+    )
+    .bind(id)
+    .bind(today_taiwan_naive())
+    .bind(BREEDING_PROTOCOL_NO)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(row.map(|(sd, end_date)| StageTodo {
+        recipients: vec![sd],
+        title: format!("[iPig] 計畫 {end_date} 已到期，請結案或補延期資料 - {no}"),
+        content: Some(format!(
+            "計畫 {no}「{title}」已於 {end_date} 到期。\
+             試驗已完成：請補齊動物與試驗紀錄，再辦理結案。\
+             需要延期：請把與委託人的往來信件存成 PDF，上傳到計畫的「附件」，\
+             並請計畫主持人或代理人送出變更申請。結案或結束日更新後，這則待辦會自動消失。"
+        )),
+        notification_type: NotificationType::ProtocolStatus,
+    }))
+}
+
+/// 計畫更新提醒：由計畫目前的 SD 處理（判準同 `ProtocolService::complete_followup`）。
+///
+/// 標題帶項數，完成或新增一項時會換成新的一則，內容才會跟著更新。計畫結案後不再提醒。
+pub(super) async fn followup_stage(
+    tx: Tx<'_, '_>,
+    protocol_id: Uuid,
+) -> Result<Option<StageTodo>, AppError> {
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT u.id, COALESCE(p.iacuc_no, p.protocol_no) FROM protocols p \
+         JOIN users u ON u.id = p.study_director_user_id \
+         WHERE p.id = $1 AND p.status::text IN ('APPROVED', 'APPROVED_WITH_CONDITIONS') \
+           AND u.is_active AND u.deleted_at IS NULL",
+    )
+    .bind(protocol_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some((sd, no)) = row else {
+        return Ok(None);
+    };
+    let items: Vec<String> = sqlx::query_scalar(
+        "SELECT content FROM protocol_followups \
+         WHERE protocol_id = $1 AND completed_at IS NULL ORDER BY created_at, id",
+    )
+    .bind(protocol_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    if items.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(StageTodo {
+        recipients: vec![sd],
+        title: format!("[iPig] 計畫有 {} 項資料待更新 - {no}", items.len()),
+        content: Some(format!(
+            "{}\n處理完請到計畫頁按「已更新」。",
+            items.join("\n")
+        )),
+        notification_type: NotificationType::ProtocolStatus,
+    }))
 }
 
 fn review_todo(

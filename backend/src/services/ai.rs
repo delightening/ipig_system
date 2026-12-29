@@ -227,7 +227,7 @@ impl AiService {
         let today = today_taiwan_naive();
         let (pigs, rows, staff, todos) = tokio::try_join!(
             AiRepository::dashboard_pigs(pool, today),
-            AiRepository::dashboard_cases(pool),
+            AiRepository::dashboard_cases(pool, None),
             AiRepository::dashboard_staff(pool),
             Self::dashboard_todos(pool, api_key_id),
         )?;
@@ -238,6 +238,17 @@ impl AiService {
             todos,
             generated_at: Utc::now(),
         })
+    }
+
+    /// 某位 SD 名下進行中案子的進度，逾期最久的在前。階段算法與桌面儀表相同
+    pub async fn case_progress_for_sd(pool: &PgPool, sd: Uuid) -> Result<Vec<DashboardCase>> {
+        let today = today_taiwan_naive();
+        let rows = AiRepository::dashboard_cases(pool, Some(sd)).await?;
+        Ok(rows
+            .into_iter()
+            .filter(|r| !r.closed)
+            .map(|r| DashboardCase::from_row(r, today))
+            .collect())
     }
 
     /// 待辦對象的待處理清單。沿用網站驚嘆號的查詢，兩邊件數才會一致。
@@ -520,18 +531,7 @@ fn group_cases_by_sd(
                 closed_on: row.closed_on,
             });
         } else {
-            group.cases.push(DashboardCase {
-                stage: DashboardStage::infer(&row),
-                id: row.id,
-                iacuc_no: row.iacuc_no,
-                title: row.title,
-                sponsor_name: row.sponsor_name,
-                pigs_approved: row.approved,
-                pigs_used: row.used,
-                has_surgery: row.has_surgery,
-                end_date: row.end_date,
-                overdue_days: row.end_date.map_or(0, |d| (today - d).num_days().max(0)),
-            });
+            group.cases.push(DashboardCase::from_row(row, today));
         }
     }
     if !unassigned.cases.is_empty() || !unassigned.closed_cases.is_empty() {

@@ -13,6 +13,7 @@ import { ProtocolTabContent } from './components/ProtocolTabContent'
 import { StatusChangeDialog } from './components/StatusChangeDialog'
 import { NoticeAcknowledgementCard } from './components/application-notices/NoticeAcknowledgementCard'
 import { PiDelegateCard } from './components/PiDelegateCard'
+import { ProtocolFollowupsCard } from './components/ProtocolFollowupsCard'
 import { AssignStudyDirectorCard } from './components/AssignStudyDirectorCard'
 import { ProtocolClosureCard } from './components/ProtocolClosureCard'
 import { StaffReviewAssistPanel } from '@/components/protocol/StaffReviewAssistPanel'
@@ -62,6 +63,7 @@ export function ProtocolDetailPage() {
     canChangeStatus,
     isRevisionStatus,
     canManageAttachments,
+    canUploadAttachments,
     shouldAnonymizeReviewers,
     canShowPanel,
     sectionOptions,
@@ -143,6 +145,8 @@ export function ProtocolDetailPage() {
 
         {protocol.status === 'DRAFT' && <NoticeAcknowledgementCard protocolId={id} />}
 
+        <ProtocolFollowupsCard protocolId={id} />
+
         <PiDelegateCard protocolId={id} />
 
         <AssignStudyDirectorCard protocol={protocol} />
@@ -175,6 +179,7 @@ export function ProtocolDetailPage() {
             isPiDelegate={isPiDelegate}
             canAssignReviewer={canAssignReviewer}
             canManageAttachments={canManageAttachments}
+            canUploadAttachments={canUploadAttachments}
             shouldAnonymizeReviewers={shouldAnonymizeReviewers}
             canShowPanel={canShowPanel}
             showCommentPanel={showCommentPanel}

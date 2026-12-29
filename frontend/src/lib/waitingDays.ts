@@ -2,7 +2,7 @@ import { logger } from '@/lib/logger'
 import { TAIWAN_TIMEZONE } from '@/lib/utils'
 
 /** 以台灣時區的「日」為單位取日期鍵（YYYY-MM-DD），避免跨時區差一天 */
-const taipeiDayKey = (date: Date): string =>
+export const taipeiDayKey = (date: Date): string =>
     new Intl.DateTimeFormat('en-CA', {
         timeZone: TAIWAN_TIMEZONE,
         year: 'numeric',

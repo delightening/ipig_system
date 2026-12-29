@@ -85,6 +85,8 @@ pub enum StageEntity {
     ControlledDocument(Uuid),
     /// 變更管制申請：待核准。
     ChangeRequest(Uuid),
+    /// 計畫更新提醒：待負責人（SD）補資料。**id 是計畫的 id**，同一計畫的多項合成一則待辦。
+    ProtocolFollowup(Uuid),
 }
 
 impl StageEntity {
@@ -106,6 +108,7 @@ impl StageEntity {
             Self::PiInvite(_) => "pi_account_invite",
             Self::ControlledDocument(_) => "controlled_document",
             Self::ChangeRequest(_) => "change_request",
+            Self::ProtocolFollowup(_) => "protocol_followup",
         }
     }
 
@@ -125,7 +128,8 @@ impl StageEntity {
             | Self::TrainingRecord(id)
             | Self::PiInvite(id)
             | Self::ControlledDocument(id)
-            | Self::ChangeRequest(id) => id,
+            | Self::ChangeRequest(id)
+            | Self::ProtocolFollowup(id) => id,
         }
     }
 
@@ -149,7 +153,8 @@ impl StageEntity {
             | Self::TrainingRecord(_)
             | Self::PiInvite(_)
             | Self::ControlledDocument(_)
-            | Self::ChangeRequest(_) => None,
+            | Self::ChangeRequest(_)
+            | Self::ProtocolFollowup(_) => None,
         }
     }
 }
@@ -210,6 +215,7 @@ async fn resolve_stage(
         StageEntity::ChangeRequest(id) => {
             stage_rules_admin::change_request_stage(pool, tx, id).await
         }
+        StageEntity::ProtocolFollowup(id) => stage_rules::followup_stage(tx, id).await,
     }
 }
 
@@ -580,6 +586,8 @@ impl NotificationService {
                 WHERE status::text IN ('SUBMITTED', 'PRE_REVIEW', 'RESUBMITTED', 'VET_REVIEW',
                     'UNDER_REVIEW', 'REVISION_REQUIRED', 'PRE_REVIEW_REVISION_REQUIRED',
                     'VET_REVISION_REQUIRED')
+                   OR (status::text IN ('APPROVED', 'APPROVED_WITH_CONDITIONS')
+                       AND end_date < $2 AND study_director_user_id IS NOT NULL)
             UNION
             SELECT 'amendment', id FROM amendments
                 WHERE NOT is_historical AND status::text IN ('SUBMITTED', 'RESUBMITTED',
@@ -603,15 +611,20 @@ impl NotificationService {
             SELECT 'change_request', id FROM change_requests
                 WHERE status IN ('submitted', 'under_review')
             UNION
+            SELECT 'protocol_followup', protocol_id FROM protocol_followups
+                WHERE completed_at IS NULL
+            UNION
             SELECT related_entity_type, related_entity_id FROM notifications
                 WHERE priority > 0 AND recipient_role = $1 AND related_entity_id IS NOT NULL
                   AND related_entity_type IN ('animal_field_correction', 'document',
                       'overtime_record', 'protocol', 'amendment', 'animal_transfer',
                       'emergency_medication', 'euthanasia_order', 'training_record',
-                      'pi_account_invite', 'controlled_document', 'change_request')
+                      'pi_account_invite', 'controlled_document', 'change_request',
+                      'protocol_followup')
             "#,
         )
         .bind(RECIPIENT_ROLE_APPROVER)
+        .bind(crate::time::today_taiwan_naive())
         .fetch_all(&self.db)
         .await?;
 
@@ -630,6 +643,7 @@ impl NotificationService {
                 "pi_account_invite" => StageEntity::PiInvite(id),
                 "controlled_document" => StageEntity::ControlledDocument(id),
                 "change_request" => StageEntity::ChangeRequest(id),
+                "protocol_followup" => StageEntity::ProtocolFollowup(id),
                 _ => continue,
             };
             match self.sync_stage_todos(entity).await {

@@ -292,6 +292,23 @@ pub struct DashboardCase {
     pub overdue_days: i64,
 }
 
+impl DashboardCase {
+    pub fn from_row(row: DashboardCaseRow, today: NaiveDate) -> Self {
+        Self {
+            stage: DashboardStage::infer(&row),
+            id: row.id,
+            iacuc_no: row.iacuc_no,
+            title: row.title,
+            sponsor_name: row.sponsor_name,
+            pigs_approved: row.approved,
+            pigs_used: row.used,
+            has_surgery: row.has_surgery,
+            end_date: row.end_date,
+            overdue_days: row.end_date.map_or(0, |d| (today - d).num_days().max(0)),
+        }
+    }
+}
+
 /// 案子階段。由現有紀錄推算，不另存。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
