@@ -397,7 +397,7 @@ impl AiRepository {
                             SELECT 1 FROM protocols p
                             WHERE p.iacuc_no = a.iacuc_no AND p.protocol_no = $3
                        )) AS busy,
-                       COALESCE(a.quarantine_end_date, a.entry_date + $2::int) > $1 AS quarantined
+                       GREATEST(a.quarantine_end_date, a.entry_date + $2::int) > $1 AS quarantined
                 FROM animals a
                 WHERE a.deleted_at IS NULL AND "#,
             crate::animal_on_site!("a.status"),

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { addDays, format, parseISO } from 'date-fns'
 import { Loader2 } from 'lucide-react'
 
 import api, { Animal } from '@/lib/api'
@@ -22,7 +23,10 @@ import { Input, Textarea } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from '@/components/ui/use-toast'
 
-/** 新進豬隻隔離期（TU-03-07 §6.3）。未分配的動物一律顯示；獸醫師可調整結束日。 */
+/** 與後端 `QUARANTINE_DAYS` 一致 */
+const QUARANTINE_DAYS = 14
+
+/** 新進豬隻隔離期（TU-03-07 §6.3）。未分配的動物一律顯示；獸醫師只能延後結束日。 */
 export function QuarantineField({ animal }: { animal: Animal }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -56,6 +60,7 @@ function QuarantineDialog({ animal, until, onClose }: { animal: Animal; until: s
   const queryClient = useQueryClient()
   const [endDate, setEndDate] = useState(until)
   const [reason, setReason] = useState('')
+  const earliest = format(addDays(parseISO(animal.entry_date), QUARANTINE_DAYS), 'yyyy-MM-dd')
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -88,7 +93,7 @@ function QuarantineDialog({ animal, until, onClose }: { animal: Animal; until: s
             <Input
               id="quarantine-end"
               type="date"
-              min={animal.entry_date}
+              min={earliest}
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
             />
@@ -107,7 +112,7 @@ function QuarantineDialog({ animal, until, onClose }: { animal: Animal; until: s
           <Button variant="outline" onClick={onClose}>{t('common.cancel')}</Button>
           <Button
             onClick={() => mutation.mutate()}
-            disabled={mutation.isPending || !endDate || !reason.trim()}
+            disabled={mutation.isPending || !endDate || endDate < earliest || !reason.trim()}
           >
             {mutation.isPending && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
             {t('common.save')}

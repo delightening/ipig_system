@@ -37,19 +37,22 @@ describe('QuarantineField', () => {
     canAdjust.mockReturnValue(true)
   })
 
-  it('獸醫師填原因後才能調整隔離結束日', async () => {
+  it('獸醫師填原因後才能延後，且不能早於進場後 14 天', async () => {
     renderField(base)
     expect(screen.getByText(i18n.t('animalPages.quarantine.active', { date: '2999-01-03' }))).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: i18n.t('animalPages.quarantine.adjust') }))
     const save = screen.getByRole('button', { name: i18n.t('common.save') })
     expect(save).toBeDisabled()
 
-    fireEvent.change(document.getElementById('quarantine-end')!, { target: { value: '2026-12-24' } })
-    fireEvent.change(document.getElementById('quarantine-reason')!, { target: { value: ' 檢查正常 ' } })
+    fireEvent.change(document.getElementById('quarantine-end')!, { target: { value: '2027-01-02' } })
+    fireEvent.change(document.getElementById('quarantine-reason')!, { target: { value: ' 下痢，延長觀察 ' } })
+    expect(save).toBeDisabled()
+
+    fireEvent.change(document.getElementById('quarantine-end')!, { target: { value: '2027-01-05' } })
     fireEvent.click(save)
     await waitFor(() => expect(apiPut).toHaveBeenCalledWith('/animals/a1/quarantine-end', {
-      end_date: '2026-12-24',
-      reason: '檢查正常',
+      end_date: '2027-01-05',
+      reason: '下痢，延長觀察',
     }))
   })
 

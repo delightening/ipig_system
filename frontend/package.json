@@ -104,7 +104,7 @@
   },
   "pnpm": {
     "overrides": {
-      "minimatch": ">=11.0.1",
+      "minimatch": ">=11.0.25",
       "esbuild": ">=0.28.1",
       "nodemailer": ">=9.0.1",
       "brace-expansion": ">=5.0.12",

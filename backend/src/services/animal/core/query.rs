@@ -480,7 +480,7 @@ impl AnimalService {
             SELECT p.*,
                 (SELECT u.display_name FROM users u WHERE u.id = p.experiment_assigned_by) AS experiment_assigned_by_name,
                 (SELECT s.name FROM species s WHERE s.id = p.species_id) AS species_name,
-                COALESCE(p.quarantine_end_date, p.entry_date + $2::int) AS quarantine_until
+                GREATEST(p.quarantine_end_date, p.entry_date + $2::int) AS quarantine_until
             FROM animals p
             WHERE p.id = $1 AND p.deleted_at IS NULL
             "#,

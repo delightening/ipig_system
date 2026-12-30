@@ -5659,7 +5659,7 @@
     "quarantine": {
       "active": "隔離中，{{date}} 起可分配",
       "adjust": "調整",
-      "description": "預設為進場後 14 天。獸醫師可提前或延後，調整原因會留下紀錄。",
+      "description": "至少隔離到進場後 14 天，不能提前。獸醫師可以延後，調整原因會留下紀錄。",
       "dialogTitle": "調整隔離結束日（耳號 {{earTag}}）",
       "done": "已於 {{date}} 結束",
       "endDate": "隔離結束日（當天起可分配）",
