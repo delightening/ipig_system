@@ -5659,7 +5659,7 @@
     "quarantine": {
       "active": "In quarantine, assignable from {{date}}",
       "adjust": "Adjust",
-      "description": "Defaults to 14 days after entry. A veterinarian can move it earlier or later; the reason is recorded.",
+      "description": "At least 14 days after entry; it cannot end earlier. A veterinarian can extend it; the reason is recorded.",
       "dialogTitle": "Adjust quarantine end date (ear tag {{earTag}})",
       "done": "Ended on {{date}}",
       "endDate": "Quarantine end date (assignable from this day)",

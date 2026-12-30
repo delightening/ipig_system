@@ -441,7 +441,7 @@ pub async fn batch_assign_animals(
     Ok(Json(animals))
 }
 
-/// 獸醫師調整隔離結束日（提前或延後，需填原因）
+/// 獸醫師調整隔離結束日（只能延後，不得早於進場後 14 天，需填原因）
 #[utoipa::path(
     put,
     path = "/api/v1/animals/{id}/quarantine-end",

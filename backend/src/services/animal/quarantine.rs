@@ -1,8 +1,10 @@
 //! 新進豬隻隔離期（SOP TU-03-07 §6.3：於隔離舍適應 14 天，期間未經許可不得進行試驗）。
 //!
 //! - 隔離結束日預設為「進場日 + 14 天」，當天起可分配。
-//! - 獸醫師可提前或延後；調整後的日期存在 `animals.quarantine_end_date`（NULL＝用預設值），
-//!   原因寫入稽核。
+//! - 獸醫師只能延後，不能早於進場後 14 天（2026-12-30 使用者裁定：動物規則不開例外）。
+//!   調整後的日期存在 `animals.quarantine_end_date`（NULL＝用預設值），原因寫入稽核。
+//! - 查詢一律用 `GREATEST(quarantine_end_date, entry_date + 14)`：過去已提前的日期、
+//!   或事後更正進場日，都不會讓隔離短於 14 天（`GREATEST` 會略過 NULL）。
 //! - 所有進場豬隻、所有計畫都適用，包含飼養計畫（`protocol_no = '000'`）：先隔離，
 //!   再進入飼養或試驗計畫（2026-12-24 使用者裁定）。
 
@@ -66,10 +68,10 @@ impl AnimalService {
     ) -> Result<()> {
         let blocked: Vec<(String, NaiveDate)> = sqlx::query_as(
             r#"
-            SELECT a.ear_tag, COALESCE(a.quarantine_end_date, a.entry_date + $3::int)
+            SELECT a.ear_tag, GREATEST(a.quarantine_end_date, a.entry_date + $3::int)
             FROM animals a
             WHERE a.id = ANY($1)
-              AND COALESCE(a.quarantine_end_date, a.entry_date + $3::int) > $2
+              AND GREATEST(a.quarantine_end_date, a.entry_date + $3::int) > $2
             ORDER BY a.ear_tag
             "#,
         )
@@ -88,11 +90,11 @@ impl AnimalService {
             .collect::<Vec<_>>()
             .join("、");
         Err(AppError::BadRequest(format!(
-            "以下動物在 {on} 仍在隔離期內，不可分配到計畫：{list}。如需提前，請獸醫師調整隔離結束日"
+            "以下動物在 {on} 仍在隔離期內，不可分配到計畫：{list}"
         )))
     }
 
-    /// 獸醫師提前或延後隔離結束日 — Service-driven audit
+    /// 獸醫師延後隔離結束日 — Service-driven audit
     pub async fn set_quarantine_end(
         pool: &PgPool,
         actor: &ActorContext,
@@ -112,7 +114,7 @@ impl AnimalService {
         let (ear_tag, status, entry_date, before): (String, AnimalStatus, NaiveDate, NaiveDate) =
             sqlx::query_as(
                 r#"
-                SELECT ear_tag, status, entry_date, COALESCE(quarantine_end_date, entry_date + $2::int)
+                SELECT ear_tag, status, entry_date, GREATEST(quarantine_end_date, entry_date + $2::int)
                 FROM animals WHERE id = $1 AND deleted_at IS NULL FOR UPDATE
                 "#,
             )
@@ -168,10 +170,11 @@ impl AnimalService {
 }
 
 fn ensure_end_date_plausible(end: NaiveDate, entry: NaiveDate, today: NaiveDate) -> Result<()> {
+    let earliest = entry + Duration::days(i64::from(QUARANTINE_DAYS));
     let latest = today + Duration::days(MAX_EXTENSION_DAYS);
-    if end < entry || end > latest {
+    if end < earliest || end > latest {
         return Err(AppError::Validation(format!(
-            "隔離結束日須介於進場日（{entry}）與 {latest} 之間"
+            "隔離至少 {QUARANTINE_DAYS} 天，結束日須介於 {earliest} 與 {latest} 之間"
         )));
     }
     Ok(())
@@ -182,11 +185,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn end_date_is_bounded_by_entry_date_and_ninety_days_from_today() {
+    fn end_date_is_bounded_by_day_fourteen_and_ninety_days_from_today() {
         let d = |s: &str| s.parse::<NaiveDate>().expect("date");
         let (entry, today) = (d("2026-12-20"), d("2026-12-24"));
-        assert!(ensure_end_date_plausible(entry, entry, today).is_ok());
-        assert!(ensure_end_date_plausible(d("2026-12-19"), entry, today).is_err());
+        assert!(ensure_end_date_plausible(d("2027-01-03"), entry, today).is_ok());
+        assert!(ensure_end_date_plausible(d("2027-01-02"), entry, today).is_err());
         assert!(ensure_end_date_plausible(d("2027-03-24"), entry, today).is_ok());
         assert!(ensure_end_date_plausible(d("2027-03-25"), entry, today).is_err());
     }
