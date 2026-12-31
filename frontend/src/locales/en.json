@@ -538,6 +538,9 @@
     }
   },
   "myProjects": {
+    "contact": {
+      "title": "Contact details"
+    },
     "welcome": {
       "title": "Welcome to Project Management",
       "description": "You don't have any protocols yet. Create your first Animal Use Protocol to get started.",
