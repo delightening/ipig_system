@@ -464,7 +464,29 @@ impl ReportService {
         Ok(results)
     }
 
-    /// 月報的銷貨彙總：期間內已核准銷貨單的明細筆數與金額。
+    /// 月報的採購彙總：期間內已核准採購單的張數與金額（一張單有幾行明細都算一張）。
+    pub async fn purchase_summary(
+        pool: &PgPool,
+        first_day: NaiveDate,
+        last_day: NaiveDate,
+    ) -> Result<(i64, Option<Decimal>)> {
+        let row = sqlx::query_as(
+            r#"
+            SELECT COUNT(DISTINCT d.id), SUM(dl.qty * COALESCE(dl.unit_price, 0))
+            FROM documents d
+            JOIN document_lines dl ON d.id = dl.document_id
+            WHERE d.doc_type = 'PO' AND d.status = 'approved'
+              AND d.doc_date BETWEEN $1 AND $2
+            "#,
+        )
+        .bind(first_day)
+        .bind(last_day)
+        .fetch_one(pool)
+        .await?;
+        Ok(row)
+    }
+
+    /// 月報的銷貨彙總：期間內已核准銷貨單的張數與金額（一張單有幾行明細都算一張）。
     ///
     /// 沒有單價的明細以加權平均成本計，並換算單位，與 [`Self::sales_lines`] 相同。
     pub async fn sales_summary(
@@ -476,7 +498,7 @@ impl ReportService {
         // SQL-SAFE: cost_join 只由編譯期常數組成，日期走 bind
         let row = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             r#"
-            SELECT COUNT(*), SUM(ROUND(dl.qty * COALESCE(cost.per_uom, 0), 4))
+            SELECT COUNT(DISTINCT d.id), SUM(ROUND(dl.qty * COALESCE(cost.per_uom, 0), 4))
             FROM documents d
             LEFT JOIN documents od ON od.id = d.reverses_doc_id
             INNER JOIN document_lines dl ON d.id = dl.document_id

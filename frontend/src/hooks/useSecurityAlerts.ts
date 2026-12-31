@@ -71,9 +71,10 @@ export function useSecurityAlerts() {
   })
 
   useEffect(() => {
-    if (!alerts || alerts.length === 0) return
+    if (!alerts) return
 
-    // 首次載入：記錄現有警報 ID，不彈 toast
+    // 首次載入：記錄現有警報 ID，不彈 toast。
+    // 首次是空清單也算載入過，否則之後的第一則新警報會被當成「現有警報」而不通知。
     if (isFirstFetchRef.current) {
       isFirstFetchRef.current = false
       for (const alert of alerts) {
