@@ -135,7 +135,6 @@ export function useProtocolDetail() {
     return cleanedContent
   }, [protocol?.working_content])
 
-  const isVet = user?.roles?.includes('VET')
   const isIACUCOrAdmin = isAdmin || (user?.roles?.some(r =>
     ['IACUC_CHAIR', 'IACUC_STAFF'].includes(r)
   ) ?? false)
@@ -369,7 +368,6 @@ export function useProtocolDetail() {
     availableReviewers,
     hasProtocolSignature,
     isVetReviewer,
-    isVet,
     canAddComment: !!canAddComment,
     canReply: !!canReply,
     canEditProtocol: !!canEditProtocol,

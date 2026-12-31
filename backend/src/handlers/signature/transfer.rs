@@ -7,7 +7,7 @@ use axum::{
 use uuid::Uuid;
 
 use crate::{
-    middleware::CurrentUser,
+    middleware::{ActorContext, CurrentUser},
     services::{SignatureService, SignatureType},
     AppState, Result,
 };
@@ -38,10 +38,11 @@ pub async fn sign_transfer_record(
     Path(transfer_id): Path<Uuid>,
     Json(req): Json<SignRecordRequest>,
 ) -> Result<Json<SignRecordResponse>> {
-    // CSO #2：轉讓簽章限轉出 / 轉入計劃 PI，非僅計畫成員。不另加權限碼閘的理由見
+    // CSO #2：轉讓簽章限轉出 / 轉入計劃 PI 或其代理人，非僅計畫成員。不另加權限碼閘的理由見
     // `handlers/animal/transfer.rs::approve_transfer`。
-    SignatureService::check_transfer_signing_authority(&state.db, transfer_id, &current_user)
-        .await?;
+    let parties =
+        SignatureService::check_transfer_signing_authority(&state.db, transfer_id, &current_user)
+            .await?;
 
     let content = SignatureService::fetch_transfer_content(&state.db, transfer_id).await?;
     let sig_type = SignatureService::parse_signature_type(
@@ -49,18 +50,46 @@ pub async fn sign_transfer_record(
         SignatureType::Confirm,
     );
 
-    let signature = SignatureService::sign_record(
-        &state.db,
-        "transfer",
-        &transfer_id.to_string(),
-        current_user.id,
-        sig_type,
-        &content,
-        req.password.as_deref(),
-        req.handwriting_svg.as_deref(),
-        req.stroke_data.as_ref(),
-    )
-    .await?;
+    // 代理人代簽：簽章綁上授權紀錄。PI 本人（即使同時代理另一方）以自己的身分簽。
+    let delegation = parties
+        .iter()
+        .map(|party| party.delegation)
+        .collect::<Option<Vec<_>>>()
+        .and_then(|all| all.first().copied());
+    let signature = if let Some(delegation) = delegation {
+        let actor = ActorContext::User(current_user.clone());
+        let mut tx = state.db.begin().await?;
+        let signature = SignatureService::sign_record_delegated_tx(
+            &mut tx,
+            &state.db,
+            &actor,
+            "transfer",
+            &transfer_id.to_string(),
+            current_user.id,
+            delegation,
+            sig_type,
+            &content,
+            req.password.as_deref(),
+            req.handwriting_svg.as_deref(),
+            req.stroke_data.as_ref(),
+        )
+        .await?;
+        tx.commit().await?;
+        signature
+    } else {
+        SignatureService::sign_record(
+            &state.db,
+            "transfer",
+            &transfer_id.to_string(),
+            current_user.id,
+            sig_type,
+            &content,
+            req.password.as_deref(),
+            req.handwriting_svg.as_deref(),
+            req.stroke_data.as_ref(),
+        )
+        .await?
+    };
 
     Ok(Json(sign_response(&signature, false)))
 }

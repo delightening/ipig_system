@@ -10,6 +10,10 @@ use tokio::net::TcpListener;
 
 pub mod test_db;
 
+/// `login_new_user_with_role` 建立的使用者的密碼（簽章時要再輸入一次）。
+#[allow(dead_code)]
+pub const NEW_USER_PASSWORD: &str = "NewUser$Pw1";
+
 /// Reusable test application that spawns a real Axum server on a random port.
 pub struct TestApp {
     pub address: String,
@@ -461,7 +465,7 @@ C/edCMRM78P8eQTBCDUTK1ywSYaszvQZvneiW6gNtWEJndSreEcyyUdVvg==\n\
     ///
     /// 給「申請人與審核人必須是不同人」這類職責分離的測試用：`login_as_admin` 永遠是同一個帳號。
     pub async fn login_new_user_with_role(&self, label: &str, role_code: &str) -> String {
-        const PASSWORD: &str = "NewUser$Pw1";
+        const PASSWORD: &str = NEW_USER_PASSWORD;
         let id = uuid::Uuid::new_v4();
         let email = format!("t-{label}-{}@test.local", &id.simple().to_string()[..8]);
         let hash = erp_backend::services::AuthService::hash_password(PASSWORD)

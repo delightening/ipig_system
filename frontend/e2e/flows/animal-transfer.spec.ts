@@ -3,7 +3,7 @@ import { expect, test, type Person } from './people'
 import { button, choose, confirmAlert, signWithPassword } from './screen'
 import { animalInExperiment, approvedProtocol } from './setup'
 
-test('動物轉讓：發起 → 獸醫評估 → 指定新計畫 → 主持人同意 → 完成', async ({ people }) => {
+test('動物轉讓：發起 → 獸醫評估 → 指定新計畫 → 雙方主持人同意 → 完成', async ({ people }) => {
     test.setTimeout(180_000)
     const secretary = await people.get('secretary')
     const vet = await people.get('vet')
@@ -59,11 +59,25 @@ test('動物轉讓：發起 → 獸醫評估 → 指定新計畫 → 主持人�
         await expectStage(secretary, 'plan_assigned')
     })
 
-    await test.step('轉出計畫的主持人簽名同意', async () => {
-        await openTransfer(pi)
-        await button(pi.page, `${tab}.approve.button`).click()
-        await signWithPassword(pi.page)
-        await expectStage(pi, 'pi_approved')
+    const agree = async (person: Person) => {
+        await openTransfer(person)
+        await button(person.page, `${tab}.approve.button`).click()
+        await signWithPassword(person.page)
+        await expect(person.page.getByText(txt(`${tab}.approve.approved`)).first()).toBeVisible()
+        await expect(button(person.page, `${tab}.approve.button`)).toBeHidden()
+    }
+
+    await test.step('轉出計畫的主持人簽名同意，還要等另一方', async () => {
+        await agree(pi)
+        await expectStage(pi, 'plan_assigned')
+        await openTransfer(secretary)
+        await expectStage(secretary, 'plan_assigned')
+        await expect(button(secretary.page, `${tab}.complete.button`)).toBeHidden()
+    })
+
+    await test.step('轉入計畫的主持人打開動物頁，簽名同意', async () => {
+        await agree(otherPi)
+        await expectStage(otherPi, 'pi_approved')
     })
 
     await test.step('執行秘書完成轉讓，動物改掛在新計畫', async () => {

@@ -71,14 +71,8 @@ test('計畫：送審 → 三關審查 → 核准 → 雙方簽署結案', async
         await expectProtocolStatus(secretary, id, 'PRE_REVIEW')
     })
 
-    await test.step('執行秘書轉給獸醫師，獸醫師審查', async () => {
-        const dialog = await pickNextStatus(secretary, 'VET_REVIEW')
-        await button(dialog, confirmStatus).click()
-        await expectProtocolStatus(secretary, id, 'VET_REVIEW')
-        await noObjection(vet)
-    })
-
-    await test.step('執行秘書指派三位委員', async () => {
+    /** 執行秘書選三位委員送出 */
+    const sendToReviewers = async () => {
         const dialog = await pickNextStatus(secretary, 'UNDER_REVIEW')
         const confirm = button(dialog, confirmStatus)
         for (const reviewer of reviewers) {
@@ -86,6 +80,27 @@ test('計畫：送審 → 三關審查 → 核准 → 雙方簽署結案', async
             await dialog.getByLabel(reviewer.name).check()
         }
         await confirm.click()
+    }
+
+    await test.step('執行秘書轉給獸醫師；獸醫師表示意見前，不能送委員', async () => {
+        const dialog = await pickNextStatus(secretary, 'VET_REVIEW')
+        await button(dialog, confirmStatus).click()
+        await expectProtocolStatus(secretary, id, 'VET_REVIEW')
+
+        await sendToReviewers()
+        await expect(secretary.page.getByText('獸醫師尚未送出審查意見').first()).toBeVisible()
+        await expectProtocolStatus(secretary, id, 'VET_REVIEW')
+    })
+
+    await test.step('獸醫師送出意見，但不能自己變更計畫狀態', async () => {
+        await openProtocol(vet, id)
+        await expectProtocolStatus(vet, id, 'VET_REVIEW')
+        await expect(button(vet.page, 'protocols.detail.changeStatus')).toBeHidden()
+        await noObjection(vet)
+    })
+
+    await test.step('執行秘書指派三位委員', async () => {
+        await sendToReviewers()
         await expectProtocolStatus(secretary, id, 'UNDER_REVIEW')
     })
 

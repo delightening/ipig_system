@@ -173,7 +173,7 @@ pub use security_notifier::{SecurityNotification, SecurityNotifier};
 pub use session_manager::SessionManager;
 pub use signature::{
     AnnotationService, AnnotationType, ElectronicSignature, SignatureInfoDto, SignatureService,
-    SignatureType,
+    SignatureType, TransferParty,
 };
 pub use signature_bridge::SignatureBridgeService;
 pub use sku::SkuService;
