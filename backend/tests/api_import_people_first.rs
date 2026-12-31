@@ -8,6 +8,7 @@ use uuid::Uuid;
 
 use erp_backend::middleware::{ActorContext, CurrentUser};
 use erp_backend::models::ImportApprovedProtocolRequest;
+use erp_backend::services::protocol::contact_accounts::{ContactEntry, ContactOutcome};
 use erp_backend::services::{AuthService, ProtocolService};
 
 const SYSTEM_TEST: ActorContext = ActorContext::System {
@@ -228,4 +229,77 @@ async fn staff_email_blocks_pi_but_only_skips_contact() {
     .await
     .expect("member");
     assert!(!staff_is_member, "員工不因聯絡人身分取得額外權限");
+}
+
+#[tokio::test]
+#[serial]
+async fn contacts_can_be_added_to_already_imported_plans() {
+    let app = TestApp::spawn().await;
+    let (importer, sd) = (seed_staff(&app).await, seed_staff(&app).await);
+    let mut plans = Vec::new();
+    for _ in 0..2 {
+        let pi_email = format!("pi-{}@ext.example", unique());
+        let req = request(sd, &pi_email, "");
+        ProtocolService::import_approved(&app.db_pool, &SYSTEM_TEST, &req, importer)
+            .await
+            .expect("import");
+        plans.push(req.iacuc_no);
+    }
+    let email = format!("contact-{}@ext.example", unique());
+    let entries = |plans: &[String]| -> Vec<ContactEntry> {
+        plans
+            .iter()
+            .map(|no| {
+                serde_json::from_value(serde_json::json!({
+                    "iacuc_no": no, "name": "補建聯絡人", "email": email, "phone": "0933"
+                }))
+                .expect("entry")
+            })
+            .collect()
+    };
+    let expected = vec![ContactOutcome::Created, ContactOutcome::Linked];
+
+    // 有一列找不到計畫：整份不寫
+    let mut bad = plans.clone();
+    bad.push("PIG-不存在".into());
+    ProtocolService::add_contact_accounts(&app.db_pool, &SYSTEM_TEST, entries(&bad))
+        .await
+        .expect_err("找不到計畫");
+
+    // 預覽不寫入，且結果與寫入時一致
+    let preview = ProtocolService::preview_contact_accounts(&app.db_pool, entries(&plans))
+        .await
+        .expect("preview");
+    assert_eq!(preview, expected);
+    let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE email = $1")
+        .bind(&email)
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("count");
+    assert_eq!(before, 0, "失敗的名單與預覽都不留下帳號");
+
+    let applied =
+        ProtocolService::add_contact_accounts(&app.db_pool, &SYSTEM_TEST, entries(&plans))
+            .await
+            .expect("apply");
+    assert_eq!(applied, expected);
+    let (id, pending, name, _) = account(&app, &email).await;
+    assert!(pending, "啟用前不能登入");
+    assert_eq!(name, "補建聯絡人");
+    let (links, invites, mails): (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM user_protocols WHERE user_id = $1 AND role_in_protocol = 'CLIENT'), \
+                (SELECT COUNT(*) FROM pi_account_invites WHERE pi_user_id = $1 AND status = 'pending'), \
+                (SELECT COUNT(*) FROM event_outbox WHERE payload->>'to' = $2)",
+    )
+    .bind(id)
+    .bind(&email)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("counts");
+    assert_eq!((links, invites, mails), (2, 2, 0));
+
+    let again = ProtocolService::add_contact_accounts(&app.db_pool, &SYSTEM_TEST, entries(&plans))
+        .await
+        .expect("rerun");
+    assert_eq!(again, vec![ContactOutcome::AlreadyMember; 2], "可重跑");
 }

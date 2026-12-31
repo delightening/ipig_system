@@ -9833,6 +9833,7 @@
         "protocolDeleted": "刪除計畫書",
         "protocolSoftDeleted": "停用計畫書",
         "protocolPiProvisioned": "開通計畫主持人",
+        "protocolContactLinked": "聯絡人掛上計畫",
         "piInviteSend": "寄送主持人邀請",
         "amendmentClassifyMinor": "判定為次要變更",
         "amendmentClassifyMajor": "判定為主要變更",
