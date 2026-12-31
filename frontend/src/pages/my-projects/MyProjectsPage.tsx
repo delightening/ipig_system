@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import api, { ProtocolListItem, ProtocolStatus } from '@/lib/api'
@@ -29,6 +30,7 @@ import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { RoleWelcomeGuide } from '@/components/dashboard'
 import { GuestHide } from '@/components/ui/guest-hide'
+import { ProtocolContactDialog } from './ProtocolContactDialog'
 
 const statusColors: Record<ProtocolStatus, 'default' | 'secondary' | 'success' | 'warning' | 'destructive' | 'outline'> = {
   DRAFT: 'secondary',
@@ -55,6 +57,7 @@ export function MyProjectsPage() {
   const { toast } = useToast()
   const { dialogState, confirm } = useConfirmDialog()
   const hasPermission = useAuthHasPermission()
+  const [contactProject, setContactProject] = useState<ProtocolListItem | null>(null)
   // 結案需 PI 與計劃負責人雙簽，在計畫頁的結案卡片進行；這裡只負責帶本人過去
   // （can_edit 與後端 my_protocols.rs 同一份擁有人定義），實際能不能簽由後端判定。
   const canCloseProject = (project: ProtocolListItem) =>
@@ -209,6 +212,17 @@ export function MyProjectsPage() {
         </CardHeader>
         <CardContent>
           {(() => {
+            const renderContact = (project: ProtocolListItem) => project.pi_name ? (
+              <button
+                type="button"
+                className="text-left text-primary hover:underline"
+                title={t('myProjects.contact.title')}
+                onClick={() => setContactProject(project)}
+              >
+                {project.pi_name}
+              </button>
+            ) : '-'
+
             const renderActions = (project: ProtocolListItem) => (
               <>
                 <Button variant="outline" size="sm" asChild>
@@ -286,7 +300,7 @@ export function MyProjectsPage() {
                                   {projectStatus.label}
                                 </Badge>
                               </TableCell>
-                              <TableCell className="hidden @[800px]:table-cell">{project.pi_name}</TableCell>
+                              <TableCell className="hidden @[800px]:table-cell">{renderContact(project)}</TableCell>
                               <TableCell className="hidden @[1100px]:table-cell">{project.pi_organization || '-'}</TableCell>
                               <TableCell className="hidden @[950px]:table-cell">{getStatusBadge(project)}</TableCell>
                               <TableCell className="min-w-[220px] whitespace-normal">
@@ -359,7 +373,7 @@ export function MyProjectsPage() {
                             <Badge variant={projectStatus.color} className="shrink-0">{projectStatus.label}</Badge>
                           </div>
                           <div className="text-xs text-muted-foreground space-y-0.5">
-                            <div>{project.pi_name}{project.pi_organization && ` · ${project.pi_organization}`}</div>
+                            <div>{renderContact(project)}{project.pi_organization && ` · ${project.pi_organization}`}</div>
                             <div className="flex items-center gap-1">
                               {t('protocols.columns.reviewStatus')}：{getStatusBadge(project)}
                             </div>
@@ -392,6 +406,7 @@ export function MyProjectsPage() {
         </CardContent>
       </Card>
 
+      <ProtocolContactDialog project={contactProject} onClose={() => setContactProject(null)} />
       <ConfirmDialog state={dialogState} />
     </div>
   )

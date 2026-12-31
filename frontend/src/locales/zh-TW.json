@@ -538,6 +538,9 @@
     }
   },
   "myProjects": {
+    "contact": {
+      "title": "聯絡人基本資料"
+    },
     "welcome": {
       "title": "歡迎使用計畫管理",
       "description": "您目前尚無任何計畫書，建立第一個動物使用計畫書以開始使用。",
