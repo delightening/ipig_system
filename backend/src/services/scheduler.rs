@@ -1549,10 +1549,16 @@ impl SchedulerService {
         let (first_day, last_day, month_str) = Self::compute_previous_month_range()?;
         info!("[Monthly Report] 統計期間：{} ~ {}", first_day, last_day);
 
-        let (po_count, po_amount) = Self::query_purchase_summary(db, first_day, last_day).await?;
+        let (po_count, po_amount) =
+            crate::services::report::ReportService::purchase_summary(db, first_day, last_day)
+                .await?;
         let (so_count, so_amount) =
             crate::services::report::ReportService::sales_summary(db, first_day, last_day).await?;
-        let blood_test_stats = Self::query_blood_test_stats(db, first_day, last_day).await?;
+        // 血檢統計失敗時照樣寄出進銷貨數字，但在報表內寫明，不可當成「本月沒有血檢」。
+        let blood_test_stats = Self::query_blood_test_stats(db, first_day, last_day)
+            .await
+            .inspect_err(|e| tracing::error!("[Monthly Report] 血檢統計讀取失敗: {e}"))
+            .ok();
 
         let content = Self::build_report_content(
             &month_str,
@@ -1560,7 +1566,7 @@ impl SchedulerService {
             &po_amount,
             so_count,
             &so_amount,
-            &blood_test_stats,
+            blood_test_stats.as_deref(),
         );
 
         let count = Self::send_report_notifications(db, &month_str, &content).await?;
@@ -1571,7 +1577,7 @@ impl SchedulerService {
             count,
             po_count,
             so_count,
-            blood_test_stats.len()
+            blood_test_stats.map_or_else(|| "讀取失敗".to_string(), |s| s.len().to_string())
         );
         Ok(())
     }
@@ -1617,30 +1623,6 @@ impl SchedulerService {
         Ok((first_day, last_day, month_str))
     }
 
-    /// 查詢採購彙總
-    async fn query_purchase_summary(
-        db: &PgPool,
-        first_day: chrono::NaiveDate,
-        last_day: chrono::NaiveDate,
-    ) -> Result<(i64, Option<rust_decimal::Decimal>), Box<dyn std::error::Error + Send + Sync>>
-    {
-        let row: Option<(i64, Option<rust_decimal::Decimal>)> = sqlx::query_as(
-            r#"
-            SELECT COUNT(*) as cnt,
-                   SUM(dl.qty * COALESCE(dl.unit_price, 0)) as total_amount
-            FROM documents d
-            JOIN document_lines dl ON d.id = dl.document_id
-            WHERE d.doc_type = 'PO' AND d.status = 'approved'
-              AND d.doc_date BETWEEN $1 AND $2
-            "#,
-        )
-        .bind(first_day)
-        .bind(last_day)
-        .fetch_optional(db)
-        .await?;
-        Ok(row.unwrap_or((0, None)))
-    }
-
     /// 查詢血液檢查統計
     async fn query_blood_test_stats(
         db: &PgPool,
@@ -1662,18 +1644,17 @@ impl SchedulerService {
         .bind(first_day)
         .bind(last_day)
         .fetch_all(db)
-        .await
-        .unwrap_or_default())
+        .await?)
     }
 
-    /// 構建報表內容文字
+    /// 構建報表內容文字。`blood_test_stats` 為 `None` 表示讀取失敗，與「沒有血檢」不同。
     fn build_report_content(
         month_str: &str,
         po_count: i64,
         po_amount: &Option<rust_decimal::Decimal>,
         so_count: i64,
         so_amount: &Option<rust_decimal::Decimal>,
-        blood_test_stats: &[(Option<String>, String, i64)],
+        blood_test_stats: Option<&[(Option<String>, String, i64)]>,
     ) -> String {
         let mut content = format!(
             "{}月度報表\n\n=== 進銷貨彙總 ===\n\
@@ -1686,6 +1667,12 @@ impl SchedulerService {
             so_amount.map(|a| a.to_string()).unwrap_or("0".to_string()),
         );
 
+        let Some(blood_test_stats) = blood_test_stats else {
+            content.push_str(
+                "\n=== 血液檢查統計 ===\n讀取失敗，本次報表不含血檢數字，請聯絡系統管理員。\n",
+            );
+            return content;
+        };
         if !blood_test_stats.is_empty() {
             content.push_str("\n=== 血液檢查統計 ===\n");
             for (iacuc_no, item_name, cnt) in blood_test_stats {
@@ -1937,5 +1924,26 @@ impl SchedulerService {
         info!("[Scheduler] ✓ Job 'session_cleanup' registered (every 5 min)");
         *count += 1;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(stats: Option<&[(Option<String>, String, i64)]>) -> String {
+        SchedulerService::build_report_content("2026年12月", 1, &None, 0, &None, stats)
+    }
+
+    #[test]
+    fn monthly_report_says_so_when_blood_test_stats_could_not_be_read() {
+        assert!(report(None).contains("讀取失敗"));
+    }
+
+    #[test]
+    fn monthly_report_omits_blood_tests_only_when_there_were_none() {
+        assert!(!report(Some(&[])).contains("血液檢查統計"));
+        let stats = [(Some("PIG-1".to_string()), "CBC".to_string(), 3)];
+        assert!(report(Some(&stats)).contains("計畫 PIG-1：CBC × 3 次"));
     }
 }

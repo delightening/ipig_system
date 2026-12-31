@@ -49,6 +49,16 @@ impl SyncStats {
             error_messages: Vec::new(),
         }
     }
+
+    /// 待同步清單讀不出來：計為錯誤並回空清單，讓其餘種類照常同步。
+    /// 不計錯的話，同步紀錄會顯示「完成」，實際上什麼都沒做。
+    fn pending_read_failed<T>(&mut self, action: &str, cause: &sqlx::Error) -> Vec<T> {
+        tracing::error!("行事曆同步：讀取待{action}清單失敗: {cause}");
+        self.errors += 1;
+        self.error_messages
+            .push(format!("讀取待{action}清單失敗，這次沒有{action}任何事件"));
+        Vec::new()
+    }
 }
 
 /// 假別代碼轉換為中文顯示名稱（委派至 constants 共用實作）
@@ -316,7 +326,7 @@ impl CalendarService {
         )
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| stats.pending_read_failed("建立", &e));
 
         for item in pending {
             let summary = build_event_summary(
@@ -397,7 +407,7 @@ impl CalendarService {
         )
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| stats.pending_read_failed("更新", &e));
 
         for item in pending {
             if let Some(ref google_event_id) = item.google_event_id {
@@ -464,7 +474,7 @@ impl CalendarService {
         )
         .fetch_all(pool)
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|e| stats.pending_read_failed("刪除", &e));
 
         for (sync_id, google_event_id) in pending {
             if let Some(ref event_id) = google_event_id {
@@ -743,5 +753,19 @@ mod tests {
     fn test_build_event_summary_unknown_leave_type() {
         let result = build_event_summary("王五", None, "CUSTOM");
         assert_eq!(result, "[請假] 王五");
+    }
+
+    #[tokio::test]
+    async fn unreadable_pending_list_is_counted_as_a_sync_error() {
+        let pool = PgPool::connect_lazy("postgres://localhost/unused").expect("lazy pool");
+        pool.close().await;
+        let client = crate::services::google_calendar::GoogleCalendarClient::new("unused");
+        let mut stats = SyncStats::new();
+
+        CalendarService::process_pending_deletes(&pool, &client, &mut stats).await;
+
+        assert_eq!(stats.errors, 1);
+        assert_eq!(stats.error_messages.len(), 1);
+        assert_eq!(stats.deleted, 0);
     }
 }

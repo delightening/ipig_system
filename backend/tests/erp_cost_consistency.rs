@@ -114,6 +114,19 @@ async fn setup() -> Fixture {
 
 impl Fixture {
     async fn submitted(&self, doc_type: DocType, qty: i64, uom: &str, price: Option<i64>) -> Uuid {
+        self.submitted_with_lines(doc_type, qty, uom, price, 1)
+            .await
+    }
+
+    /// 同一張單開 `line_count` 行相同的明細。
+    async fn submitted_with_lines(
+        &self,
+        doc_type: DocType,
+        qty: i64,
+        uom: &str,
+        price: Option<i64>,
+        line_count: usize,
+    ) -> Uuid {
         let is_issue = doc_type == DocType::SO;
         let req = CreateDocumentRequest {
             doc_type,
@@ -127,7 +140,7 @@ impl Fixture {
             stocktake_scope: None,
             iacuc_no: None,
             protocol_id: is_issue.then_some(self.protocol),
-            lines: vec![DocumentLineInput {
+            lines: std::iter::repeat_with(|| DocumentLineInput {
                 product_id: self.product,
                 qty: Decimal::from(qty),
                 uom: uom.into(),
@@ -138,7 +151,9 @@ impl Fixture {
                 storage_location_id: Some(self.shelf),
                 storage_location_from_id: None,
                 storage_location_to_id: None,
-            }],
+            })
+            .take(line_count)
+            .collect(),
         };
         // 掛計畫的領用單只有該計畫的 SD 或管理員能開
         let maker = if is_issue { &self.admin } else { &self.maker };
@@ -297,6 +312,33 @@ async fn monthly_sales_amount_uses_the_weighted_cost_of_the_issued_unit() {
     assert_eq!(count_after - count, 1);
     assert_eq!(amount_after - amount, Decimal::from(545));
     assert_eq!(f.issue_lines().await[0].1, Some(Decimal::from(545)));
+}
+
+#[tokio::test]
+#[serial]
+async fn monthly_report_counts_documents_not_lines() {
+    let f = setup().await;
+    let today = chrono::Utc::now().date_naive();
+    f.approved(DocType::GRN, 10, "盒", Some(100)).await;
+    let (po_before, _) = ReportService::purchase_summary(&f.pool, today, today)
+        .await
+        .expect("purchase_summary");
+    let (so_before, _) = f.monthly_sales().await;
+
+    for doc_type in [DocType::PO, DocType::SO] {
+        let price = (doc_type == DocType::PO).then_some(100);
+        let id = f.submitted_with_lines(doc_type, 1, "盒", price, 3).await;
+        DocumentService::approve(&f.pool, &f.approver, id)
+            .await
+            .expect("approve");
+    }
+
+    let (po_after, _) = ReportService::purchase_summary(&f.pool, today, today)
+        .await
+        .expect("purchase_summary");
+    let (so_after, _) = f.monthly_sales().await;
+    assert_eq!(po_after - po_before, 1, "三行明細的採購單是一張");
+    assert_eq!(so_after - so_before, 1, "三行明細的銷貨單是一張");
 }
 
 #[tokio::test]

@@ -5917,6 +5917,9 @@
       "todo": {
         "title": "Euthanasia orders awaiting your action",
         "description": "{{count}} in total. These orders have a 24-hour deadline, after which the system proceeds automatically."
+      },
+      "loadError": {
+        "message": "Euthanasia orders could not be loaded, and some may be waiting. Orders proceed automatically after their deadline, so retry or check directly."
       }
     },
     "recordRedirect": {

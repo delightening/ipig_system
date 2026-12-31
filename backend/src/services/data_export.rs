@@ -360,10 +360,11 @@ async fn export_as_single_json(pool: &PgPool, params: &ExportParams) -> Result<V
         if !params.include_audit && AUDIT_HEAVY_TABLES.contains(&table) {
             continue;
         }
-        match export_table(&mut tx, table).await {
-            Ok(t) => tables.push(t),
-            Err(e) => tracing::warn!("Skip table {}: {}", table, e),
-        }
+        tables.push(
+            export_table(&mut tx, table)
+                .await
+                .map_err(|e| incomplete_export(table, &e))?,
+        );
     }
     tx.commit()
         .await
@@ -404,13 +405,9 @@ async fn export_as_zip(pool: &PgPool, params: &ExportParams) -> Result<Vec<u8>> 
         if !params.include_audit && AUDIT_HEAVY_TABLES.contains(&table) {
             continue;
         }
-        let t = match export_table(&mut tx, table).await {
-            Ok(t) => t,
-            Err(e) => {
-                tracing::warn!("Skip table {}: {}", table, e);
-                continue;
-            }
-        };
+        let t = export_table(&mut tx, table)
+            .await
+            .map_err(|e| incomplete_export(table, &e))?;
         let rows_arr = t.rows.as_array().map(|a| a.len()).unwrap_or(0);
         let use_ndjson = rows_arr > LARGE_TABLE_THRESHOLD;
         let ext = if use_ndjson { "jsonl" } else { "json" };
@@ -419,8 +416,9 @@ async fn export_as_zip(pool: &PgPool, params: &ExportParams) -> Result<Vec<u8>> 
         let content = if use_ndjson {
             let arr = t.rows.as_array().map(|a| a.as_slice()).unwrap_or(&[]);
             arr.iter()
-                .map(|r| serde_json::to_string(r).unwrap_or_default())
-                .collect::<Vec<_>>()
+                .map(serde_json::to_string)
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(|e| incomplete_export(table, &e))?
                 .join("\n")
         } else {
             serde_json::to_string(&t.rows).map_err(|e| AppError::Internal(e.to_string()))?
@@ -477,6 +475,17 @@ struct TableExport {
     name: String,
     columns: Vec<String>,
     rows: Value,
+}
+
+/// 任一張表讀取失敗就中止整個匯出，不略過。
+///
+/// 所有表在同一個交易內讀取：PostgreSQL 遇到第一個錯誤後，同交易的後續查詢會全部失敗。
+/// 若只略過失敗的表，後面的表也會一起消失，而使用者仍會拿到一個看似完整的檔案。
+fn incomplete_export(table: &str, cause: &dyn std::fmt::Display) -> AppError {
+    tracing::error!("全庫匯出中止，資料表 {table} 讀取失敗: {cause}");
+    AppError::ExportIncomplete(format!(
+        "資料表 {table} 讀取失敗，匯出已中止，沒有產生檔案。請稍後再試；若持續發生，請聯絡系統管理員。"
+    ))
 }
 
 async fn export_table(conn: &mut sqlx::PgConnection, table: &str) -> Result<TableExport> {
