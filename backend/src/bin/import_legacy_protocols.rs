@@ -1,8 +1,11 @@
 //! 一次性：批次匯入 legacy 已核准計劃。讀 payloads JSON（由整理工具產出）→ 逐筆呼叫
 //! `ProtocolService::import_approved`。每筆建 APPROVED + import_pending 計劃（imported_at 標記）。
 //!
-//! 外部 PI（payload `pi_user_id=null`）→ DB `pi_user_id` 記為匯入者本人（`--created-by`），
-//! 真名存於 `working_content.basic.pi.name`；之後由 `provision_legacy_pi_accounts` relink。
+//! 順序（使用者 2026-12-31 裁定）：第一步先建好整批的主持人與聯絡人，全部成功才開始匯入計畫。
+//! 帳號不寄啟用信、也不能登入；開通信停在待核准，由管理員在系統內核准才寄出。
+//!
+//! 外部 PI（payload `pi_user_id=null`）沒有可用信箱時無法建帳號，計畫暫掛在匯入者名下，
+//! 真名存於 `working_content.basic.pi.name`；補上信箱後由 `provision_legacy_pi_accounts` 轉掛。
 //!
 //! ## Usage
 //! ```bash
@@ -21,6 +24,8 @@ use uuid::Uuid;
 
 use erp_backend::config::{read_audit_hmac_key_strict, read_secret_strict};
 use erp_backend::models::ImportApprovedProtocolRequest;
+use erp_backend::models::ProtocolRole;
+use erp_backend::services::protocol::import_people::{import_people, PersonAccount};
 use erp_backend::services::{AuditService, ProtocolService};
 use erp_backend::ActorContext;
 
@@ -40,6 +45,62 @@ fn arg_value(flag: &str) -> Option<String> {
     args.iter()
         .position(|a| a == flag)
         .and_then(|i| args.get(i + 1).cloned())
+}
+
+fn role_label(role: ProtocolRole) -> &'static str {
+    match role {
+        ProtocolRole::Pi => "主持人",
+        ProtocolRole::Client => "聯絡人",
+    }
+}
+
+/// 列出這批要先建好的人；回傳無法建立的主持人數。
+async fn print_people_preview(
+    pool: &sqlx::PgPool,
+    payloads: &[PayloadEntry],
+    skip_reason: &impl Fn(&ImportApprovedProtocolRequest) -> Option<String>,
+) -> Result<u32> {
+    let mut blocked = 0;
+    println!("\n主持人與聯絡人：");
+    for e in payloads {
+        if skip_reason(&e.payload).is_some() {
+            continue;
+        }
+        let has_pi = e.payload.pi_user_id.is_some()
+            || import_people(&e.payload)
+                .iter()
+                .any(|p| p.role == ProtocolRole::Pi);
+        if !has_pi {
+            println!(
+                "注意 {} | 主持人沒有可用的信箱，計畫會暫掛在匯入者名下",
+                e.no
+            );
+        }
+        for (person, account) in ProtocolService::preview_import_people(pool, &e.payload).await? {
+            let is_pi = person.role == ProtocolRole::Pi;
+            let state = match account {
+                PersonAccount::Missing => "新建帳號",
+                PersonAccount::External(_) => "沿用既有帳號",
+                PersonAccount::Staff if is_pi => {
+                    "無法建立：信箱屬於內部帳號，請在 payload 指定 pi_user_id"
+                }
+                PersonAccount::Inactive if is_pi => "無法建立：帳號已停用",
+                PersonAccount::Staff => "略過：內部帳號",
+                PersonAccount::Inactive => "略過：帳號已停用",
+            };
+            if is_pi && matches!(account, PersonAccount::Staff | PersonAccount::Inactive) {
+                blocked += 1;
+            }
+            println!(
+                "{} | {} {} | {}",
+                e.no,
+                role_label(person.role),
+                person.name,
+                state
+            );
+        }
+    }
+    Ok(blocked)
 }
 
 #[tokio::main]
@@ -87,6 +148,8 @@ async fn main() -> Result<()> {
         }
     };
 
+    let blocked = print_people_preview(&pool, &file.payloads, &skip_reason).await?;
+
     if dry_run {
         let (mut new_n, mut skip_n) = (0u32, 0u32);
         for e in &file.payloads {
@@ -122,10 +185,36 @@ async fn main() -> Result<()> {
         return Ok(());
     }
 
+    if blocked > 0 {
+        anyhow::bail!("有 {blocked} 位主持人無法建立帳號（見上方），已中止、未寫入任何資料");
+    }
+
     AuditService::init_hmac_key(read_audit_hmac_key_strict()?);
     let actor = ActorContext::System {
         reason: "legacy_protocol_batch_import",
     };
+
+    println!("\n第一步：建立主持人與聯絡人（不寄信、不能登入）");
+    for e in &file.payloads {
+        if skip_reason(&e.payload).is_some() {
+            continue;
+        }
+        let people = ProtocolService::prepare_import_people(&pool, &actor, &e.payload)
+            .await
+            .with_context(|| format!("{} 的人員建立失敗，已中止，計畫都還沒匯入", e.no))?;
+        for (person, _, created) in people {
+            let result = if created { "新帳號" } else { "沿用" };
+            println!(
+                "OK {} | {} {} {}",
+                e.no,
+                role_label(person.role),
+                person.name,
+                result
+            );
+        }
+    }
+
+    println!("\n第二步：匯入計畫");
     let (mut ok, mut skip, mut err) = (0u32, 0u32, 0u32);
     for e in &file.payloads {
         if let Some(r) = skip_reason(&e.payload) {

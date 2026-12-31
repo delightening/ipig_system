@@ -972,7 +972,7 @@
     },
     "piDelegate": {
       "title": "PI 代理授權",
-      "description": "此計畫的 PI 為外部人員，尚未開通系統帳號。由計劃負責人（SD）核准一位代理人，代替 PI 簽署結案、安樂死核准、修正案等動作，並留有核可證據。",
+      "description": "此計畫的 PI 還不能登入系統（沒有帳號，或帳號尚未啟用）。由計劃負責人（SD）核准一位代理人，代替 PI 簽署結案、安樂死核准、修正案等動作，並留有核可證據。",
       "currentLabel": "目前代理人：",
       "actingBadge": "以代理人身分操作中",
       "authorizedBy": "（由 {{name}} 於 {{date}} 核准）",
@@ -4791,7 +4791,7 @@
         "templates": "計畫書範本版本",
         "appNotices": "申請須知版本",
         "followups": "交代更新",
-        "piInvites": "PI 帳號開通"
+        "piInvites": "帳號開通"
       },
       "deleteTitle": "刪除計畫書",
       "copySuccessTitle": "已複製計畫書",
@@ -4993,7 +4993,7 @@
       },
       "backToList": "回到計畫列表",
       "title": "匯入已核准計劃",
-      "description": "補登場內既有、已通過審查的計劃（直接核准、不再經審查流程）。匯入後即可關聯 PI / 豬隻並進行會計與管理。",
+      "description": "補登場內既有、已通過審查的計劃（直接核准、不再經審查流程）。系統會先替主持人與聯絡人建好帳號（不寄信、還不能登入），再建立計畫。",
       "fields": {
         "title": "計畫名稱 *",
         "titlePlaceholder": "例：異種移植豬腎臟灌流研究",
@@ -5052,19 +5052,24 @@
     },
     "piInvites": {
       "approved": "已核准",
-      "approvedDescription": "已寄送 PI 設定密碼開通信",
+      "approvedDescription": "已寄送設定密碼開通信，對方可以開始登入",
       "sendFailed": "寄送失敗",
       "confirmTitle": "核准並寄送開通信",
       "confirmDescription": "將寄送「設定密碼」連結至 {{email}}，確認核准寄送？",
       "approveSend": "核准寄送",
-      "description": "補登匯入計畫為外部 PI 開通的帳號，其「設定密碼」開通信須由系統管理員於此核准後才寄出。",
+      "description": "匯入計畫時會先替主持人與聯絡人建好帳號，計畫可以先進行，但他們還不能登入。系統管理員在此核准後，才會寄出「設定密碼」開通信。",
       "columns": {
         "protocolNo": "計畫編號",
         "protocolTitle": "計畫名稱",
+        "name": "姓名",
         "provisionedBy": "開通者",
         "provisionedAt": "開通時間"
       },
-      "empty": "目前無待核准的 PI 開通信"
+      "roles": {
+        "PI": "主持人",
+        "CLIENT": "聯絡人"
+      },
+      "empty": "目前無待核准的開通信"
     },
     "applicationNotices": {
       "created": "已新增須知版本",

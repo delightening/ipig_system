@@ -614,7 +614,8 @@ impl AuthService {
         // users.email 的唯一約束分大小寫，而 Google 回的 email 大小寫不一定與建帳時相同，
         // 所以比對用 lower()。代價是理論上可能對到多筆，那種情況交給管理員，不猜。
         let mut candidates = sqlx::query_as::<_, User>(
-            "SELECT * FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL",
+            "SELECT * FROM users WHERE lower(email) = lower($1) AND deleted_at IS NULL \
+             AND NOT activation_pending",
         )
         .bind(email)
         .fetch_all(&mut **tx)

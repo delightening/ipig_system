@@ -78,7 +78,7 @@ vi.mock('@/components/ui/select', () => ({
 // 於 vi.mock 之後 import，確保元件拿到的是 mock 版本
 const { PiDelegateCard } = await import('../PiDelegateCard')
 
-type ProtocolResponseFixture = Pick<ProtocolResponse, 'protocol' | 'pi_delegate' | 'is_pi_delegate'>
+type ProtocolResponseFixture = Pick<ProtocolResponse, 'protocol' | 'pi_delegate' | 'is_pi_delegate' | 'pi_activation_pending'>
 
 const DELEGATE_INFO = {
   id: 'delegation-1',
@@ -160,6 +160,11 @@ describe('PI 代理授權卡片', () => {
     const { container } = renderCard(protocolResponse({ pi_is_external: false }))
     await waitFor(() => expect(apiGet).toHaveBeenCalled())
     expect(container).toBeEmptyDOMElement()
+  })
+
+  it('PI 帳號已建好但尚未啟用時仍顯示，SD 可核准代理人', async () => {
+    renderCard(protocolResponse({ pi_is_external: false }, { pi_activation_pending: true }))
+    expect(await screen.findByText('尚未核准代理人。')).toBeInTheDocument()
   })
 
   it('外部 PI 且尚無授權時，SD 看得到說明與核准按鈕（未選人前不可按）', async () => {

@@ -173,7 +173,9 @@ impl NotificationService {
         user_id: Uuid,
     ) -> Result<Option<(String, String)>, AppError> {
         let row: Option<(String, String)> = sqlx::query_as(
-            "SELECT email, display_name FROM users WHERE id = $1 AND is_active = true AND deleted_at IS NULL",
+            // 尚未核准啟用的帳號不寄信：信裡都是請他登入處理，而他還不能登入
+            "SELECT email, display_name FROM users WHERE id = $1 AND is_active = true AND deleted_at IS NULL \
+             AND NOT activation_pending",
         )
         .bind(user_id)
         .fetch_optional(&self.db)

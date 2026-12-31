@@ -42,7 +42,8 @@ function localCalendarToday(): string {
  * 一位代理人，代替 PI 簽署結案 / 安樂死核准 / 修正案等動作，並留有核可證據
  * （見 backend/src/services/protocol/pi_delegate.rs）。
  *
- * 只有 pi_is_external=true 時才有意義（PI 已有真帳號的計畫不顯示，父層已控管）。
+ * 只有 PI 沒有帳號（pi_is_external）或帳號尚未啟用（pi_activation_pending）時才顯示；
+ * PI 能自己登入就由本人處理。
  * 核准/撤銷的實際授權判斷在後端；這裡的顯示 gating 只是方便使用者，不是安全邊界。
  */
 export function PiDelegateCard({ protocolId }: Props) {
@@ -106,7 +107,7 @@ export function PiDelegateCard({ protocolId }: Props) {
     }),
   })
 
-  if (!protocolResponse?.protocol.pi_is_external) return null
+  if (!protocolResponse?.protocol.pi_is_external && !protocolResponse?.pi_activation_pending) return null
 
   const delegate = protocolResponse.pi_delegate
 

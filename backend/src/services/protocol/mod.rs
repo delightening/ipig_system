@@ -19,6 +19,7 @@ mod comment;
 mod core;
 pub mod followup;
 mod history;
+pub mod import_people;
 mod import_review;
 mod my_protocols;
 mod notice;

@@ -7,11 +7,16 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::ProtocolService;
+use super::{
+    import_people::{
+        ensure_external_account_tx, pi_from_content, random_password_hash, ImportPerson,
+    },
+    ProtocolService,
+};
 use crate::{
     config::Config,
     middleware::{ActorContext, SYSTEM_USER_ID},
-    models::{audit_diff::DataDiff, Protocol, User},
+    models::{audit_diff::DataDiff, Protocol},
     services::{
         audit::{ActivityLogEntry, AuditEntity},
         refresh_stage_todos, AuditService, AuthService, EmailService, StageEntity,
@@ -37,7 +42,7 @@ impl ProtocolService {
 
         // tx 外：取 email + 驗 pending；產 reset token（None 視為失敗 —— 不可寄信卻標 sent）
         let email = Self::fetch_pending_pi_invite_email(pool, invite_id).await?;
-        let (_uid, token) = AuthService::forgot_password(pool, &email)
+        let (_uid, token) = AuthService::issue_activation_token(pool, &email)
             .await?
             .ok_or_else(|| AppError::Internal("PI 帳號無法產生重設憑證，請稍後再試".into()))?;
 
@@ -110,6 +115,23 @@ impl ProtocolService {
         .execute(&mut **tx)
         .await?;
 
+        // 核准啟用：帳號從此可以登入。同一人在其他計畫的待核准開通信一併結案，不重複寄。
+        let user_id: Uuid = sqlx::query_scalar(
+            "UPDATE users SET activation_pending = false, updated_at = NOW() \
+             WHERE id = (SELECT pi_user_id FROM pi_account_invites WHERE id = $1) RETURNING id",
+        )
+        .bind(invite_id)
+        .fetch_one(&mut **tx)
+        .await?;
+        sqlx::query(
+            "UPDATE pi_account_invites SET status = 'sent', approved_by = $1, sent_at = NOW(), updated_at = NOW() \
+             WHERE pi_user_id = $2 AND status = 'pending'",
+        )
+        .bind(reviewer_id)
+        .bind(user_id)
+        .execute(&mut **tx)
+        .await?;
+
         AuditService::log_activity_tx(
             tx,
             actor,
@@ -145,7 +167,7 @@ impl ProtocolService {
         // 隨機密碼 Argon2 雜湊放在 tx / FOR UPDATE 鎖之前計算（CPU 密集 ~數百 ms），
         // 避免在持有 protocol 行鎖期間執行而拉長鎖持有時間（gemini review）。
         // relink 路徑用不到此值，屬可接受的小額浪費。
-        let random_pw = AuthService::hash_password(&Uuid::new_v4().to_string())?;
+        let random_pw = random_password_hash()?;
 
         let mut tx = pool.begin().await?;
 
@@ -180,85 +202,15 @@ impl ProtocolService {
             (email, display_name)
         };
 
-        // email 已存在使用者 → relink 既有；否則建新帳號（隨機密碼、待設密碼、外部）。
-        // 排除軟刪除帳號；同時帶出 is_internal 與「是否具非 PI 高權角色」以做 relink 守衛。
-        let existing: Option<(Uuid, bool, bool)> = sqlx::query_as(
-            r#"
-            SELECT u.id, u.is_internal,
-                   EXISTS(
-                       SELECT 1 FROM user_roles ur
-                       JOIN roles r ON ur.role_id = r.id
-                       WHERE ur.user_id = u.id AND r.code <> 'PI'
-                   ) AS has_privileged_role
-            FROM users u
-            WHERE LOWER(u.email) = LOWER($1) AND u.deleted_at IS NULL
-            "#,
-        )
-        .bind(&email)
-        .fetch_optional(&mut *tx)
-        .await?;
-
-        let (pi_user_id, created_new_account) = match existing {
-            Some((uid, is_internal, has_privileged_role)) => {
-                // H3：不可把外部 PI 掛到內部或具管理權限的既有帳號
-                // （否則 admin 核准後會對該帳號寄「設定密碼」連結，且計畫 PI 被誤掛高權帳號）。
-                if is_internal || has_privileged_role {
-                    return Err(AppError::BusinessRule(
-                        "此 Email 已對應內部或具管理權限的帳號，不可作為外部 PI 開通；\
-                         請改用其他 Email 或聯絡系統管理員"
-                            .into(),
-                    ));
-                }
-                (uid, false)
-            }
-            None => {
-                // RETURNING * 直接取回 User，供下方 USER_CREATE 稽核使用
-                let new_user: User = sqlx::query_as::<_, User>(
-                    r#"INSERT INTO users (id, email, password_hash, display_name,
-                            is_internal, is_active, must_change_password, created_at, updated_at)
-                       VALUES ($1, $2, $3, $4, false, true, true, NOW(), NOW())
-                       RETURNING *"#,
-                )
-                .bind(Uuid::new_v4())
-                .bind(&email)
-                .bind(&random_pw)
-                .bind(&display_name)
-                .fetch_one(&mut *tx)
-                .await?;
-
-                // H2：補 USER_CREATE 稽核。此路徑未走 UserService::create，
-                // 否則新建的可登入帳號在 user 稽核軸上會完全隱形。
-                AuditService::log_activity_tx(
-                    &mut tx,
-                    actor,
-                    ActivityLogEntry {
-                        event_category: "ADMIN",
-                        event_type: "USER_CREATE",
-                        entity: Some(AuditEntity::new("user", new_user.id, &display_name)),
-                        data_diff: Some(DataDiff::create_only(&new_user)),
-                        request_context: None,
-                    },
-                )
-                .await?;
-
-                (new_user.id, true)
-            }
+        // email 已存在 → 沿用既有外部帳號；否則新建（尚未啟用、不能登入）。
+        // 內部或具管理權限的帳號一律拒絕，否則核准後會對該帳號寄「設定密碼」連結。
+        let person = ImportPerson {
+            name: display_name,
+            email: email.clone(),
+            ..pi_from_content(before.working_content.as_ref()).unwrap_or_default()
         };
-
-        // 確保 PI 角色
-        let pi_role_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT id FROM roles WHERE code = 'PI' AND is_active = true")
-                .fetch_optional(&mut *tx)
-                .await?;
-        if let Some(role) = pi_role_id {
-            sqlx::query(
-                "INSERT INTO user_roles (user_id, role_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            )
-            .bind(pi_user_id)
-            .bind(role)
-            .execute(&mut *tx)
-            .await?;
-        }
+        let (pi_user_id, created_new_account) =
+            ensure_external_account_tx(&mut tx, actor, &person, &random_pw).await?;
 
         // relink pi_user_id（若與現值不同）；不論 id 是否變更，本函式成功執行到這裡
         // 就代表這份計畫已經有真正的 PI 帳號了，一併把 `pi_is_external` 撥成
@@ -295,7 +247,7 @@ impl ProtocolService {
 
         // 待核准開通信（覆蓋同計畫舊 pending）
         let replaced: Vec<Uuid> = sqlx::query_scalar(
-            "DELETE FROM pi_account_invites WHERE protocol_id = $1 AND status = 'pending' RETURNING id",
+            "DELETE FROM pi_account_invites WHERE protocol_id = $1 AND status = 'pending' AND role_in_protocol = 'PI' RETURNING id",
         )
         .bind(protocol_id)
         .fetch_all(&mut *tx)

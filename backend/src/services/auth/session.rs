@@ -655,7 +655,7 @@ impl AuthService {
         must_change_password: bool,
     ) -> Result<()> {
         sqlx::query(
-            "UPDATE users SET password_hash = $1, must_change_password = $2, updated_at = NOW() WHERE id = $3"
+            "UPDATE users SET password_hash = $1, must_change_password = $2, activation_pending = false, updated_at = NOW() WHERE id = $3"
         )
         .bind(password_hash)
         .bind(must_change_password)

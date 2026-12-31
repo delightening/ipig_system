@@ -155,10 +155,12 @@ export interface ProtocolResponse {
     /** 後端權威：當前使用者是否可建立/更新/提交此計畫的變更申請（admin / PI，不含 SD） */
     can_write_amendment?: boolean
     /** 目前生效中的 PI 代理授權（外部 PI 尚未開通帳號前，由 SD 核准的代簽人）；
-     *  `pi_is_external=false` 或尚無生效授權時為 null。 */
+     *  尚無生效授權時為 null。 */
     pi_delegate?: PiDelegateInfo | null
     /** 當前使用者是否就是 `pi_delegate` 本人；供顯示「以代理人身分操作」徽章。 */
     is_pi_delegate?: boolean
+    /** 主持人帳號已建立但尚未核准啟用（不能登入）；此時可由 SD 核准代理人代簽 */
+    pi_activation_pending?: boolean
 }
 
 /** PI 代理授權（`protocol_pi_delegates`）唯讀顯示用投影。 */

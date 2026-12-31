@@ -77,7 +77,7 @@ export function PiAccountInvitesTab() {
                 {t('protocolPages.piInvites.columns.protocolTitle')}
               </SortableTableHead>
               <SortableTableHead sortKey="pi_name" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort}>
-                PI
+                {t('protocolPages.piInvites.columns.name')}
               </SortableTableHead>
               <SortableTableHead sortKey="email" currentSort={sort.column} currentDirection={sort.direction} onSort={toggleSort}>
                 Email
@@ -103,7 +103,10 @@ export function PiAccountInvitesTab() {
                 <TableRow key={inv.id}>
                   <TableCell className="font-mono">{inv.iacuc_no || '-'}</TableCell>
                   <TableCell className="max-w-[200px] whitespace-normal break-words">{inv.protocol_title}</TableCell>
-                  <TableCell>{inv.pi_name}</TableCell>
+                  <TableCell>
+                    {inv.pi_name}
+                    <span className="ml-2 text-xs text-muted-foreground">{t(`protocolPages.piInvites.roles.${inv.role_in_protocol}`)}</span>
+                  </TableCell>
                   <TableCell>{inv.email}</TableCell>
                   <TableCell>{inv.provisioned_by_name || '-'}</TableCell>
                   <TableCell>{formatDate(inv.provisioned_at)}</TableCell>

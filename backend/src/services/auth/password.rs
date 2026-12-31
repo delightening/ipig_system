@@ -411,24 +411,42 @@ impl AuthService {
 
     /// 忘記密碼 - 產生重設 token
     pub async fn forgot_password(pool: &PgPool, email: &str) -> Result<Option<(Uuid, String)>> {
-        // 查詢用戶
-        let user =
-            sqlx::query_as::<_, User>("SELECT * FROM users WHERE email = $1 AND is_active = true")
+        // 尚未核准啟用的帳號不可自行開通，對外與「信箱不存在」相同
+        let user_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM users WHERE email = $1 AND is_active AND NOT activation_pending",
+        )
+        .bind(email)
+        .fetch_optional(pool)
+        .await?;
+        // 即使用戶不存在也回傳成功（防止帳號枚舉攻擊）
+        match user_id {
+            Some(id) => Ok(Some((id, Self::issue_reset_token(pool, id).await?))),
+            None => Ok(None),
+        }
+    }
+
+    /// 核准啟用帳號時的設定密碼 token；只給核准寄送開通信的流程用。
+    pub(crate) async fn issue_activation_token(
+        pool: &PgPool,
+        email: &str,
+    ) -> Result<Option<(Uuid, String)>> {
+        let user_id: Option<Uuid> =
+            sqlx::query_scalar("SELECT id FROM users WHERE email = $1 AND is_active")
                 .bind(email)
                 .fetch_optional(pool)
                 .await?;
+        match user_id {
+            Some(id) => Ok(Some((id, Self::issue_reset_token(pool, id).await?))),
+            None => Ok(None),
+        }
+    }
 
-        // 即使用戶不存在也回傳成功（防止帳號枚舉攻擊）
-        let user = match user {
-            Some(u) => u,
-            None => return Ok(None),
-        };
-
+    async fn issue_reset_token(pool: &PgPool, user_id: Uuid) -> Result<String> {
         // 作廢該用戶的舊重設 tokens
         sqlx::query(
             "UPDATE password_reset_tokens SET used_at = NOW() WHERE user_id = $1 AND used_at IS NULL"
         )
-        .bind(user.id)
+        .bind(user_id)
         .execute(pool)
         .await?;
 
@@ -450,13 +468,13 @@ impl AuthService {
             "#,
         )
         .bind(Uuid::new_v4())
-        .bind(user.id)
+        .bind(user_id)
         .bind(&token_hash)
         .bind(expires_at)
         .execute(pool)
         .await?;
 
-        Ok(Some((user.id, token)))
+        Ok(token)
     }
 
     /// 透過 token 重設密碼
