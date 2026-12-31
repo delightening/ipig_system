@@ -836,6 +836,9 @@ pub struct ProtocolResponse {
     /// 身分操作」徽章，避免讓人誤以為是 PI 本人做的；service 預設 false。
     #[serde(default)]
     pub is_pi_delegate: bool,
+    /// 主持人帳號已建立但尚未核准啟用（不能登入）；此時可由 SD 核准代理人代簽。
+    #[serde(default)]
+    pub pi_activation_pending: bool,
 }
 
 /// PI 代理授權（`protocol_pi_delegates`）唯讀顯示用投影。

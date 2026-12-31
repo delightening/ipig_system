@@ -115,6 +115,8 @@ export interface PiAccountInviteItem {
   pi_name: string
   email: string
   status: string
+  /** 收件人在計畫中的身分：主持人或聯絡人 */
+  role_in_protocol: 'PI' | 'CLIENT'
   provisioned_by_name?: string | null
   provisioned_at: string
 }

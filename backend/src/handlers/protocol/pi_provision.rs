@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     error::AppError,
     middleware::{ActorContext, CurrentUser},
+    models::ProtocolRole,
     require_permission,
     services::{access, ProtocolService},
     AppState, Result,
@@ -62,6 +63,8 @@ pub struct PiAccountInviteItem {
     pub pi_name: String,
     pub email: String,
     pub status: String,
+    /// 主持人（PI）或聯絡人（CLIENT）
+    pub role_in_protocol: ProtocolRole,
     pub provisioned_by_name: Option<String>,
     pub provisioned_at: chrono::DateTime<chrono::Utc>,
 }
@@ -83,7 +86,7 @@ pub async fn list_pi_account_invites(
     let status = q.status.unwrap_or_else(|| "pending".to_string());
     let items: Vec<PiAccountInviteItem> = sqlx::query_as(
         r#"SELECT i.id, i.protocol_id, p.protocol_no, p.iacuc_no, p.title as protocol_title,
-                  i.pi_user_id, u.display_name as pi_name, i.email, i.status,
+                  i.pi_user_id, u.display_name as pi_name, i.email, i.status, i.role_in_protocol,
                   pb.display_name as provisioned_by_name, i.provisioned_at
            FROM pi_account_invites i
            JOIN protocols p ON i.protocol_id = p.id

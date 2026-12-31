@@ -90,9 +90,11 @@ impl ProtocolService {
                 .await?
                 .ok_or_else(|| AppError::NotFound("找不到計劃書".into()))?;
 
-        if !protocol.pi_is_external {
+        // 主持人帳號已建好但還沒啟用時，本人無法登入簽署，同樣需要代理人
+        let pi_inactive = Self::pi_activation_pending(&mut *tx, protocol.pi_user_id).await?;
+        if !protocol.pi_is_external && !pi_inactive {
             return Err(AppError::BusinessRule(
-                "此計畫的 PI 已有系統帳號（非借位佔位），不適用代理人機制。".into(),
+                "此計畫的 PI 帳號已可登入，不適用代理人機制。".into(),
             ));
         }
 
@@ -227,6 +229,20 @@ impl ProtocolService {
 
         tx.commit().await?;
         Ok(delegate)
+    }
+
+    /// 主持人的帳號是否已建立但尚未核准啟用（不能登入）。
+    pub async fn pi_activation_pending(
+        executor: impl sqlx::PgExecutor<'_>,
+        pi_user_id: Uuid,
+    ) -> Result<bool> {
+        Ok(
+            sqlx::query_scalar("SELECT activation_pending FROM users WHERE id = $1")
+                .bind(pi_user_id)
+                .fetch_optional(executor)
+                .await?
+                .unwrap_or(false),
+        )
     }
 
     /// 撤銷此計畫目前生效中的代理人（若有）。授權：現任 SD，或 `IACUC_STAFF`/admin。

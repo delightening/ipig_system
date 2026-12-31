@@ -85,7 +85,7 @@ async fn seed_import_protocol(app: &TestApp, pi_email: &str) -> Uuid {
         iacuc_no: format!("PIG-{unique}"),
         application_no: Some(format!("APIG-{unique}")),
         working_content: Some(serde_json::json!({
-            "basic": { "pi": { "name": "外部李教授", "email": pi_email } }
+            "basic": { "pi": { "name": "外部李教授" } }
         })),
         start_date: None,
         end_date: None,
@@ -105,6 +105,15 @@ async fn seed_import_protocol(app: &TestApp, pi_email: &str) -> Uuid {
     let p = ProtocolService::import_approved(&app.db_pool, &SYSTEM_TEST, &req, importer)
         .await
         .expect("外部 PI 匯入應成功");
+    // 有信箱時匯入當下就會建好帳號；這裡重現「匯入後才補上信箱」，由人手動開通的情形
+    sqlx::query(
+        "UPDATE protocols SET working_content = jsonb_set(working_content, '{basic,pi,email}', to_jsonb($2::text)) WHERE id = $1",
+    )
+    .bind(p.id)
+    .bind(pi_email)
+    .execute(&app.db_pool)
+    .await
+    .expect("補上 PI 信箱");
     p.id
 }
 

@@ -841,7 +841,7 @@
     },
     "piDelegate": {
       "title": "PI Delegate Authorization",
-      "description": "The PI of this protocol is an external person without a system account. The Study Director (SD) approves one delegate to sign closure, euthanasia approvals and amendments on the PI’s behalf, leaving a record of the approval.",
+      "description": "The PI of this protocol cannot sign in yet (no account, or the account is not activated). The Study Director (SD) approves one delegate to sign closure, euthanasia approvals and amendments on the PI’s behalf, leaving a record of the approval.",
       "currentLabel": "Current delegate: ",
       "actingBadge": "Acting as delegate",
       "authorizedBy": "(approved by {{name}} on {{date}})",
@@ -4794,7 +4794,7 @@
         "templates": "Protocol Template Versions",
         "appNotices": "Application Notice Versions",
         "followups": "Update Requests",
-        "piInvites": "PI Account Activation"
+        "piInvites": "Account Activation"
       },
       "deleteTitle": "Delete Protocol",
       "copySuccessTitle": "Protocol copied",
@@ -4996,7 +4996,7 @@
       },
       "backToList": "Back to Protocol List",
       "title": "Import Approved Protocol",
-      "description": "Backfill an existing protocol that has already passed review at this facility (approved directly, skipping the review workflow). After import, you can link PIs and animals and manage accounting.",
+      "description": "Backfill an existing protocol that has already passed review at this facility (approved directly, skipping the review workflow). Accounts for the PI and contacts are created first (no email, no sign-in yet), then the protocol.",
       "fields": {
         "title": "Protocol Title *",
         "titlePlaceholder": "e.g. Xenotransplantation porcine kidney perfusion study",
@@ -5055,19 +5055,24 @@
     },
     "piInvites": {
       "approved": "Approved",
-      "approvedDescription": "The PI activation email (set password) has been sent",
+      "approvedDescription": "The activation email (set password) has been sent; they can now sign in",
       "sendFailed": "Failed to send",
       "confirmTitle": "Approve and Send Activation Email",
       "confirmDescription": "A \"set password\" link will be sent to {{email}}. Confirm approval and send?",
       "approveSend": "Approve & Send",
-      "description": "For accounts activated for external PIs of backfilled imported protocols, the \"set password\" activation email is sent only after a system administrator approves it here.",
+      "description": "Importing a protocol first creates accounts for the PI and contacts so work can proceed, but they cannot sign in yet. The \"set password\" activation email is sent only after a system administrator approves it here.",
       "columns": {
         "protocolNo": "Protocol No.",
         "protocolTitle": "Protocol Title",
+        "name": "Name",
         "provisionedBy": "Activated By",
         "provisionedAt": "Activated At"
       },
-      "empty": "No PI activation emails pending approval"
+      "roles": {
+        "PI": "PI",
+        "CLIENT": "Contact"
+      },
+      "empty": "No activation emails pending approval"
     },
     "applicationNotices": {
       "created": "Notice version added",

@@ -299,6 +299,8 @@ pub async fn get_protocol(
         .pi_delegate
         .as_ref()
         .is_some_and(|d| d.delegate_user_id == current_user.id);
+    response.pi_activation_pending =
+        ProtocolService::pi_activation_pending(&state.db, response.protocol.pi_user_id).await?;
     Ok(Json(response))
 }
 

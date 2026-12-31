@@ -3,6 +3,10 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::history::event_type_for;
+use super::import_people::{
+    import_people, prepare_people_tx, queue_invite_if_inactive_tx, with_password_hashes,
+    ImportPerson,
+};
 use super::ProtocolService;
 use crate::{
     middleware::ActorContext,
@@ -433,6 +437,9 @@ impl ProtocolService {
         validate_import_milestone_order(req, effective_approved_at)?;
         let protocol_no = Self::generate_protocol_no(pool).await?;
 
+        // 隨機密碼的雜湊很慢，先在交易外算好
+        let people = with_password_hashes(import_people(req))?;
+
         let mut tx = pool.begin().await?;
 
         // iacuc_no 唯一性：避免與既有計劃撞號
@@ -448,7 +455,7 @@ impl ProtocolService {
 
         // PI 解析：選系統內 PI 時用其 id（並收緊驗證）；外部 PI（None）記為匯入者本人，
         // 真實 PI 身分存於 working_content.basic.pi / sponsor（比照 /protocols/new）。
-        let effective_pi_user_id = req.pi_user_id.unwrap_or(created_by);
+        // 外部 PI 有信箱時，下方會先替他建好帳號，計畫直接掛在本人名下。
 
         // 外部 PI（無系統帳號）必須於 working_content.basic.pi.name 提供姓名，
         // 否則計畫無可識別的主持人（前端已擋，後端再守一層 API contract）。
@@ -495,18 +502,28 @@ impl ProtocolService {
             }
         }
 
+        // 第一步：先建好主持人與聯絡人的帳號（不寄信、不能登入），再建計畫。
+        let people = prepare_people_tx(&mut tx, actor, people).await?;
+        let pi_user_id = req.pi_user_id.or_else(|| {
+            people
+                .iter()
+                .find(|(p, _, _)| p.role == ProtocolRole::Pi)
+                .map(|(_, id, _)| *id)
+        });
+        let effective_pi_user_id = pi_user_id.unwrap_or(created_by);
+
         // 計劃負責人（SD）驗證 + 授權（共用 helper；外部協作者即使誤掛 EXPERIMENT_STAFF 也不得任 SD）
         //
         // 同 create：傳 `req.pi_user_id` 而非 `effective_pi_user_id`。
         // 補登匯入的計畫多半是外部 PI，那時 effective 值等於匯入者本人（佔位）。
-        Self::validate_and_authorize_sd(&mut tx, actor, req.study_director_user_id, req.pi_user_id)
+        Self::validate_and_authorize_sd(&mut tx, actor, req.study_director_user_id, pi_user_id)
             .await?;
         // 註：&mut tx 經 DerefMut 轉為 &mut PgConnection
 
         // 把「PI 是不是外部人員的佔位值」寫死進去（migration 009），道理同 create：
         // `req.pi_user_id` 為 `None` 時 `effective_pi_user_id` 就是匯入者本人的佔位，
         // 之後 `update` 只讀這個欄位，不再現查角色。
-        let pi_is_external = req.pi_user_id.is_none();
+        let pi_is_external = pi_user_id.is_none();
 
         // 申請編號（選填）：trim 後空字串視為 NULL
         let application_no = req
@@ -571,6 +588,8 @@ impl ProtocolService {
         .execute(&mut *tx)
         .await?;
 
+        Self::link_import_people_tx(&mut tx, protocol.id, &people, created_by).await?;
+
         Self::ensure_customer_partner_tx(&mut tx, iacuc_no).await?;
 
         // 依使用者填寫的歷史里程碑日期，backfill 完整審查時間軸至 protocol_activities
@@ -622,6 +641,29 @@ impl ProtocolService {
 
         tx.commit().await?;
         Ok(protocol)
+    }
+
+    /// 把聯絡人加為計畫成員，並替尚未啟用的人留一封待核准的開通信。
+    async fn link_import_people_tx(
+        tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+        protocol_id: Uuid,
+        people: &[(ImportPerson, Uuid, bool)],
+        created_by: Uuid,
+    ) -> Result<()> {
+        for (person, user_id, _) in people {
+            sqlx::query(
+                "INSERT INTO user_protocols (user_id, protocol_id, role_in_protocol, granted_at, granted_by) \
+                 VALUES ($1, $2, $3, NOW(), $4) ON CONFLICT (user_id, protocol_id) DO NOTHING",
+            )
+            .bind(user_id)
+            .bind(protocol_id)
+            .bind(person.role)
+            .bind(created_by)
+            .execute(&mut **tx)
+            .await?;
+            queue_invite_if_inactive_tx(tx, protocol_id, *user_id, person.role, created_by).await?;
+        }
+        Ok(())
     }
 
     /// import P1：完成補登 — 清 import_pending 旗標 + 建 v1 版本快照 + 記原始版本號。
@@ -1283,6 +1325,7 @@ impl ProtocolService {
             can_write_amendment: false,
             pi_delegate: None,
             is_pi_delegate: false,
+            pi_activation_pending: false,
         })
     }
 

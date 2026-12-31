@@ -58,7 +58,7 @@ async fn get_by_id_shows_external_pi_not_importer() {
 
     let req = ImportApprovedProtocolRequest {
         title: "PI 顯示回歸測試計劃".to_string(),
-        pi_user_id: None, // 外部 PI，pi_user_id 佔位成 importer
+        pi_user_id: None, // 外部 PI
         study_director_user_id: sd,
         iacuc_no: format!("PIG-DISP-{unique}"),
         application_no: None,
@@ -86,7 +86,13 @@ async fn get_by_id_shows_external_pi_not_importer() {
     let p = ProtocolService::import_approved(&app.db_pool, &SYSTEM_TEST, &req, importer)
         .await
         .expect("外部 PI 匯入應成功");
-    assert_eq!(p.pi_user_id, importer, "pi_user_id 應為匯入者的佔位值");
+    // 新流程會先替主持人建帳號；這裡重現先前已匯入、還掛在匯入者名下的計畫
+    sqlx::query("UPDATE protocols SET pi_user_id = $2, pi_is_external = true WHERE id = $1")
+        .bind(p.id)
+        .bind(importer)
+        .execute(&app.db_pool)
+        .await
+        .expect("改回匯入者佔位");
 
     let view = ProtocolService::get_by_id(&app.db_pool, p.id)
         .await
