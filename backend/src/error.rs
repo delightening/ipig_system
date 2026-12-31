@@ -101,6 +101,12 @@ pub enum AppError {
     #[error("PDF export not archived: {0}")]
     PdfNotArchived(String),
 
+    /// 全庫匯出有資料表讀不出來，因此不交付檔案。回 500，訊息原樣給使用者看：
+    /// 缺表的匯出檔看起來跟完整的一樣，不說明就會被當成可用的備份。
+    /// 內容只放資料表名稱，不可放資料庫的原始錯誤。
+    #[error("Export incomplete: {0}")]
+    ExportIncomplete(String),
+
     #[error("Internal error: {0}")]
     Internal(String),
 
@@ -181,6 +187,8 @@ impl IntoResponse for AppError {
             AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg.clone()),
             // 原始錯誤已在 `pdf_artifact` 記 log
             AppError::PdfNotArchived(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
+            // 原始錯誤已在 `data_export` 記 log
+            AppError::ExportIncomplete(msg) => (StatusCode::INTERNAL_SERVER_ERROR, msg.clone()),
             AppError::Internal(msg) => {
                 tracing::error!("Internal error: {}", msg);
                 (

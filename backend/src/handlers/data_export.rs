@@ -124,10 +124,11 @@ pub async fn full_database_import(
     // 稽核事件（見 data_import::cleanup_partial_unique_tables），不能等到匯入完成後
     // 才建——那時清空早已 commit。
     let actor = ActorContext::User(current_user.clone());
-    let result = import_idxf(&state.db, &actor, &file_data, ImportMode::Append).await?;
+    let mut result = import_idxf(&state.db, &actor, &file_data, ImportMode::Append).await?;
 
     // 匯入後確保 admin 可登入（重設密碼為 ADMIN_INITIAL_PASSWORD）
-    let _ = ensure_admin_user_after_import(&state.db, &state.config).await;
+    let admin_reset = ensure_admin_user_after_import(&state.db, &state.config).await;
+    report_admin_reset_failure(admin_reset, &mut result);
 
     let display = format!(
         "全庫匯入: {} 表, {} 筆新增, {} 筆略過",
@@ -150,6 +151,21 @@ pub async fn full_database_import(
     }
 
     Ok(Json(result))
+}
+
+/// 資料已匯入，重設管理員失敗時不回錯誤（否則會被誤認為整批沒匯入），
+/// 改列進匯入結果的錯誤清單，由畫面顯示。
+fn report_admin_reset_failure<E: std::fmt::Display>(
+    outcome: std::result::Result<(), E>,
+    result: &mut ImportResult,
+) {
+    if let Err(e) = outcome {
+        tracing::error!("匯入後重設管理員帳號失敗: {e}");
+        result.errors.push(
+            "資料已匯入，但管理員帳號重設失敗，可能無法以管理員登入。登出前請先確認管理員密碼可用。"
+                .to_string(),
+        );
+    }
 }
 
 async fn parse_import_file(multipart: &mut Multipart) -> Result<(Vec<u8>, String)> {
@@ -180,4 +196,35 @@ async fn parse_import_file(multipart: &mut Multipart) -> Result<(Vec<u8>, String
         )));
     }
     Ok((file_data, file_name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn import_result() -> ImportResult {
+        ImportResult {
+            tables_processed: 1,
+            rows_inserted: 1,
+            rows_skipped: 0,
+            errors: vec![],
+            skipped_details: vec![],
+        }
+    }
+
+    #[test]
+    fn admin_reset_failure_is_listed_in_the_import_result() {
+        let mut result = import_result();
+        report_admin_reset_failure(Err("connection refused at 10.0.0.1"), &mut result);
+        assert_eq!(result.errors.len(), 1);
+        assert!(result.errors[0].contains("管理員帳號重設失敗"));
+        assert!(!result.errors[0].contains("10.0.0.1"), "不可外洩原始錯誤");
+    }
+
+    #[test]
+    fn successful_admin_reset_adds_no_error() {
+        let mut result = import_result();
+        report_admin_reset_failure(Ok::<(), String>(()), &mut result);
+        assert!(result.errors.is_empty());
+    }
 }
