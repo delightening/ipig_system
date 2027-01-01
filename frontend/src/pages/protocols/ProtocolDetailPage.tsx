@@ -53,7 +53,6 @@ export function ProtocolDetailPage() {
     availableReviewers,
     hasProtocolSignature,
     isVetReviewer,
-    isVet,
     canAddComment,
     canReply,
     canEditProtocol,
@@ -122,7 +121,6 @@ export function ProtocolDetailPage() {
           isRevisionStatus={!!isRevisionStatus}
           canEditProtocol={canEditProtocol}
           canChangeStatus={canChangeStatus}
-          isVet={isVet}
           availableTransitions={availableTransitions}
           submitIsPending={submitMutation.isPending}
           canSoftDelete={canSoftDelete}

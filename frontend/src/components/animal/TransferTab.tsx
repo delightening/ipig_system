@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { ArrowRightLeft, Loader2, Plus } from 'lucide-react'
 import { PERMISSIONS } from '@/lib/permissions.generated'
-import { useAuthHasPermission, useAuthUser } from '@/stores/auth'
+import { useAuthHasPermission } from '@/stores/auth'
 
 import { TransferInitiateForm } from './TransferInitiateForm'
 import { TransferActiveCard } from './TransferActiveCard'
@@ -30,7 +30,6 @@ interface Props {
 
 export function TransferTab({ animalId, animalStatus, earTag }: Props) {
     const { t } = useTranslation()
-    const user = useAuthUser()
     const [showInitiateForm, setShowInitiateForm] = useState(false)
 
     // 查詢轉讓記錄
@@ -65,18 +64,14 @@ export function TransferTab({ animalId, animalStatus, earTag }: Props) {
 
     // 協調段（發起 / 指定新計畫 / 完成 / 拒絕）＝後端的 `animal.transfer.manage`。
     const canManageTransfer = hasPermission(PERMISSIONS.ANIMAL_TRANSFER_MANAGE)
-    // 「PI 同意」在後端是 `check_transfer_signing_authority`：限轉出 / 轉入計畫的
-    // `pi_user_id`（獸醫不得代為同意），不是權限碼，所以這裡只能用角色近似。
-    // 前端拿不到「是不是這兩張計畫的 PI」，故 PI 角色一律顯示、由後端做最終判定；
-    // admin 若非兩造 PI 同樣會被後端擋，因此**刻意不放行 admin**，
-    // 免得出現「按鈕看得到、按下去 403」。
-    const isPI = user?.roles?.includes('PI') ?? false
+    // 「PI 同意」看的是這兩張計畫的主持人或代理人，不是權限碼或角色，由後端逐筆算好
+    //（`can_approve`），包含「這一方是否已經同意過」。
 
     // 發起原本完全沒有權限判斷（只看動物狀態），任何人都看得到按鈕、按下去吃 403。
     const canInitiate = canManageTransfer && (animalStatus === 'completed') && !activeTransfer
     const canVetEvaluate = hasPermission(PERMISSIONS.ANIMAL_VET_RECOMMEND) && activeTransfer?.status === 'pending'
     const canAssignPlan = canManageTransfer && activeTransfer?.status === 'vet_evaluated'
-    const canApprove = isPI && activeTransfer?.status === 'plan_assigned'
+    const canApprove = activeTransfer?.can_approve ?? false
     const canComplete = canManageTransfer && activeTransfer?.status === 'pi_approved'
     const canReject = canManageTransfer && !!activeTransfer && !['completed', 'rejected'].includes(activeTransfer.status)
 

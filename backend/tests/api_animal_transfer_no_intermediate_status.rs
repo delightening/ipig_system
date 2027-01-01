@@ -25,7 +25,7 @@ use erp_backend::models::{
     AnimalQuery, AnimalStatus, AnimalTransferStatus, AssignTransferPlanRequest,
     CreateTransferRequest, RejectTransferRequest, VetEvaluateTransferRequest,
 };
-use erp_backend::services::{access, AnimalService, AnimalTransferService};
+use erp_backend::services::{access, AnimalService, AnimalTransferService, TransferParty};
 
 /// VET 具 view_all，`Scoped::<AnimalWrite>::authorize` 會短路放行，
 /// 測試不必再鋪計畫成員關係。角色代碼取自 `constants::ROLE_VET`。
@@ -252,6 +252,11 @@ async fn advance_to_pi_approved(
         &approver_actor,
         scope_for(app, &fx.approver, fx.animal_id).await,
         record.id,
+        &[TransferParty {
+            is_from: true,
+            is_to: transfer_type == "internal",
+            delegation: None,
+        }],
     )
     .await
     .expect("PI 同意");

@@ -975,7 +975,7 @@
     },
     "piDelegate": {
       "title": "PI 代理授權",
-      "description": "此計畫的 PI 還不能登入系統（沒有帳號，或帳號尚未啟用）。由計劃負責人（SD）核准一位代理人，代替 PI 簽署結案、安樂死核准、修正案等動作，並留有核可證據。",
+      "description": "此計畫的 PI 還不能登入系統（沒有帳號，或帳號尚未啟用）。由計劃負責人（SD）核准一位代理人，代替 PI 簽署結案、安樂死核准、動物轉讓、修正案等動作，並留有核可證據。",
       "currentLabel": "目前代理人：",
       "actingBadge": "以代理人身分操作中",
       "authorizedBy": "（由 {{name}} 於 {{date}} 核准）",
@@ -6209,7 +6209,7 @@
         "action": "拒絕"
       },
       "approve": {
-        "approved": "PI 已同意轉讓，簽章已記錄",
+        "approved": "已同意轉讓，簽章已記錄",
         "failed": "同意失敗",
         "button": "PI 同意轉讓（需簽名）",
         "signatureConfirm": "{{signature}} — 確認同意轉讓"
@@ -6240,7 +6240,12 @@
         "toInstitution": "接收機構",
         "externalNo": "對方計畫編號",
         "reason": "原因",
-        "initiatedAt": "發起時間"
+        "initiatedAt": "發起時間",
+        "fromConsent": "轉出方主持人",
+        "toConsent": "轉入方主持人",
+        "consentGiven": "已同意（{{time}}）",
+        "consentByDelegate": "代理人已同意（{{time}}）",
+        "consentPending": "待同意"
       },
       "stepper": {
         "initiate": "發起",
