@@ -43,7 +43,7 @@ vi.mock('@/stores/auth', () => ({
 }))
 
 // ── 資料替身 ────────────────────────────────────────────────────────────────
-type FakeTransfer = { id: string; status: string }
+type FakeTransfer = { id: string; status: string; can_approve?: boolean }
 let transfers: FakeTransfer[] = []
 
 vi.mock('@/lib/api', () => ({
@@ -165,20 +165,20 @@ describe('TransferTab 動作閘', () => {
         expect(card()).toHaveAttribute('data-can-vet-evaluate', 'false')
     })
 
-    // ── 核准：後端是 check_transfer_signing_authority（限兩造 PI），非權限碼 ──
+    // ── 核准：限兩造計畫主持人或其代理人、且還沒同意過，由後端逐筆算好 ──
     it.each([
-        ['PI', 'true'],
-        ['VET', 'false'],
-    ])('%s 角色在 plan_assigned 時 canApprove 為 %s', async (role, expected) => {
-        roles = [role]
-        transfers = [{ id: 't-1', status: 'plan_assigned' }]
+        [true, 'true'],
+        [false, 'false'],
+    ])('後端回 can_approve=%s 時 canApprove 為 %s', async (can_approve, expected) => {
+        transfers = [{ id: 't-1', status: 'plan_assigned', can_approve }]
         await renderTab()
         expect(card()).toHaveAttribute('data-can-approve', expected)
     })
 
     // 協調權 ≠ 簽署權責：執秘推得動流程，但簽不了名。
-    it('只持協調權（非 PI）者不得核准', async () => {
+    it('只持協調權者不得核准', async () => {
         granted.add(PERMISSIONS.ANIMAL_TRANSFER_MANAGE)
+        roles = ['PI']
         transfers = [{ id: 't-1', status: 'plan_assigned' }]
         await renderTab()
         expect(card()).toHaveAttribute('data-can-approve', 'false')

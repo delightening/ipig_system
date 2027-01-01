@@ -310,6 +310,23 @@ pub struct AnimalTransfer {
     pub completed_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// 轉出計畫的同意；代理人代簽時 `from_pi_delegation_id` 為其授權
+    pub from_pi_approved_by: Option<Uuid>,
+    pub from_pi_approved_at: Option<DateTime<Utc>>,
+    pub from_pi_delegation_id: Option<Uuid>,
+    /// 轉入計畫的同意；external 沒有這一方，恆為空
+    pub to_pi_approved_by: Option<Uuid>,
+    pub to_pi_approved_at: Option<DateTime<Utc>>,
+    pub to_pi_delegation_id: Option<Uuid>,
+}
+
+/// 轉讓列表的一列：附上目前使用者能不能簽這筆同意
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct AnimalTransferListItem {
+    #[serde(flatten)]
+    pub transfer: AnimalTransfer,
+    /// 目前使用者是尚未同意的一方（PI 或其代理人），且不是發起人
+    pub can_approve: bool,
 }
 
 fn default_transfer_type_entity() -> String {

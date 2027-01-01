@@ -122,8 +122,6 @@ pub const EXPORT_TABLE_ORDER: &[&str] = &[
     "animal_blood_tests",
     "animal_blood_test_items",
     "animal_sudden_deaths",
-    "animal_transfers",
-    "transfer_vet_evaluations",
     "animal_field_correction_requests",
     // 027 IACUC 變更事件補登實際日期（FK → animals, users；event_id 不建外鍵）
     "animal_event_actual_dates",
@@ -148,6 +146,9 @@ pub const EXPORT_TABLE_ORDER: &[&str] = &[
     // created/submitted_delegation_id）、`electronic_signatures`、`euthanasia_appeals`。
     // 排在這裡是同時滿足三者的最早位置。
     "protocol_pi_delegates",
+    // 048 - 兩方同意各記 `delegation_id → protocol_pi_delegates(id)`，要排在那張表之後
+    "animal_transfers",
+    "transfer_vet_evaluations",
     // 010 - 暫緩申請（FK → euthanasia_orders + users + protocol_pi_delegates）。
     // 從上方安樂死區塊搬下來，就是為了排在 protocol_pi_delegates 之後。
     "euthanasia_appeals",
