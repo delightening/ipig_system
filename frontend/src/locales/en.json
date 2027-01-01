@@ -841,7 +841,7 @@
     },
     "piDelegate": {
       "title": "PI Delegate Authorization",
-      "description": "The PI of this protocol cannot sign in yet (no account, or the account is not activated). The Study Director (SD) approves one delegate to sign closure, euthanasia approvals and amendments on the PI’s behalf, leaving a record of the approval.",
+      "description": "The PI of this protocol cannot sign in yet (no account, or the account is not activated). The Study Director (SD) approves one delegate to sign closure, euthanasia approvals, animal transfers and amendments on the PI’s behalf, leaving a record of the approval.",
       "currentLabel": "Current delegate: ",
       "actingBadge": "Acting as delegate",
       "authorizedBy": "(approved by {{name}} on {{date}})",
@@ -6209,7 +6209,7 @@
         "action": "Reject"
       },
       "approve": {
-        "approved": "PI approved the transfer; signature recorded",
+        "approved": "Transfer approved; signature recorded",
         "failed": "Approval failed",
         "button": "PI Approves Transfer (Signature Required)",
         "signatureConfirm": "{{signature}} — Confirm Transfer Approval"
@@ -6240,7 +6240,12 @@
         "toInstitution": "Receiving Institution",
         "externalNo": "Their Protocol No.",
         "reason": "Reason",
-        "initiatedAt": "Initiated At"
+        "initiatedAt": "Initiated At",
+        "fromConsent": "Sending PI",
+        "toConsent": "Receiving PI",
+        "consentGiven": "Approved ({{time}})",
+        "consentByDelegate": "Approved by delegate ({{time}})",
+        "consentPending": "Awaiting approval"
       },
       "stepper": {
         "initiate": "Initiated",
@@ -9833,6 +9838,7 @@
         "protocolDeleted": "Delete Protocol",
         "protocolSoftDeleted": "Deactivate Protocol",
         "protocolPiProvisioned": "Provision PI Account",
+        "protocolContactLinked": "Link Contact to Protocol",
         "piInviteSend": "Send PI Invitation",
         "amendmentClassifyMinor": "Classified as Minor Amendment",
         "amendmentClassifyMajor": "Classified as Major Amendment",

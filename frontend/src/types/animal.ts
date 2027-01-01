@@ -583,6 +583,13 @@ export interface AnimalTransfer {
     completed_at?: string
     created_at: string
     updated_at: string
+    /** 轉出 / 轉入方何時同意；有 delegation_id 代表由代理人代為同意 */
+    from_pi_approved_at?: string
+    from_pi_delegation_id?: string
+    to_pi_approved_at?: string
+    to_pi_delegation_id?: string
+    /** 僅列表回傳：目前使用者是尚未同意的一方（計畫主持人或其代理人） */
+    can_approve?: boolean
 }
 
 export interface TransferVetEvaluation {

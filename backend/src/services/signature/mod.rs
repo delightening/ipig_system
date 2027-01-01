@@ -5,6 +5,7 @@ mod access;
 mod annotation;
 mod content;
 
+pub use access::TransferParty;
 pub use annotation::{AnnotationService, AnnotationType};
 
 use crate::{

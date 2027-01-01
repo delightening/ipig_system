@@ -9,8 +9,9 @@ use uuid::Uuid;
 use crate::{
     middleware::{ActorContext, CurrentUser},
     models::{
-        AnimalTransfer, AssignTransferPlanRequest, CreateTransferRequest, DataBoundaryResponse,
-        RejectTransferRequest, TransferVetEvaluation, VetEvaluateTransferRequest,
+        AnimalTransfer, AnimalTransferListItem, AssignTransferPlanRequest, CreateTransferRequest,
+        DataBoundaryResponse, RejectTransferRequest, TransferVetEvaluation,
+        VetEvaluateTransferRequest,
     },
     require_permission,
     services::{access, AnimalTransferService},
@@ -34,17 +35,17 @@ pub async fn get_animal_data_boundary(
 }
 
 /// 取得動物的轉讓記錄列表
-#[utoipa::path(get, path = "/api/v1/animals/{animal_id}/transfers", params(("animal_id" = Uuid, Path, description = "動物 ID")), responses((status = 200, description = "轉讓紀錄列表", body = Vec<AnimalTransfer>), (status = 401, description = "未授權")), tag = "動物子模組", security(("bearer" = [])))]
+#[utoipa::path(get, path = "/api/v1/animals/{animal_id}/transfers", params(("animal_id" = Uuid, Path, description = "動物 ID")), responses((status = 200, description = "轉讓紀錄列表", body = Vec<AnimalTransferListItem>), (status = 401, description = "未授權")), tag = "動物子模組", security(("bearer" = [])))]
 pub async fn list_animal_transfers(
     State(state): State<AppState>,
     Extension(current_user): Extension<CurrentUser>,
     Path(animal_id): Path<Uuid>,
-) -> Result<Json<Vec<AnimalTransfer>>> {
+) -> Result<Json<Vec<AnimalTransferListItem>>> {
     // SEC-IDOR: 驗證使用者是否有權存取該動物（透過計畫成員資格）
     let scope =
         access::Scoped::<access::AnimalRead>::authorize(&state.db, &current_user, animal_id)
             .await?;
-    let records = AnimalTransferService::list_transfers(&state.db, scope).await?;
+    let records = AnimalTransferService::list_transfers(&state.db, scope, current_user.id).await?;
     Ok(Json(records))
 }
 
@@ -161,12 +162,12 @@ pub async fn approve_transfer(
 ) -> Result<Json<AnimalTransfer>> {
     // 先確認轉讓存在（404），再驗權責。
     AnimalTransferService::get_transfer(&state.db, transfer_id).await?;
-    // #179 SoD：核准（PI 同意）須具轉讓簽署權責——轉出/入計劃 PI。
+    // #179 SoD：核准（PI 同意）須具轉讓簽署權責——轉出/入計劃 PI 或其代理人。
     // 發起人自核另由 service 層擋。
     //
     // 簽署權責由 check_transfer_signing_authority 單獨認定，不另加權限碼閘：PI 角色沒有
     // `animal.record.create`，疊上去會讓唯一有權同意的人先被 403 擋掉（P0-3，2026-09-05）。
-    let scope = access::Scoped::<access::AnimalWrite>::from_transfer_signing(
+    let (scope, parties) = access::Scoped::<access::AnimalWrite>::from_transfer_signing(
         &state.db,
         &current_user,
         transfer_id,
@@ -176,7 +177,8 @@ pub async fn approve_transfer(
     // Audit 已收進 service 層（TRANSFER_APPROVE，tx 內）
     let actor = ActorContext::User(current_user.clone());
     let record =
-        AnimalTransferService::approve_transfer(&state.db, &actor, scope, transfer_id).await?;
+        AnimalTransferService::approve_transfer(&state.db, &actor, scope, transfer_id, &parties)
+            .await?;
     Ok(Json(record))
 }
 
