@@ -239,10 +239,29 @@ async fn every_step_from_submission_to_closure() {
     );
 
     // 正式審查：指派三位委員，備註改寫成委員名單（請求帶的備註不保留）
-    let mut req = to(ProtocolStatus::UnderReview);
-    req.reviewer_ids = Some(reviewers.clone());
-    req.remark = Some("這段不會留下".to_string());
-    change(&app, id, req).await.expect("under review");
+    let send_to_reviewers = || {
+        let mut req = to(ProtocolStatus::UnderReview);
+        req.reviewer_ids = Some(reviewers.clone());
+        req.remark = Some("這段不會留下".to_string());
+        req
+    };
+    // 獸醫還沒送出意見（委員的意見、上一輪的獸醫意見都不算），不能送委員審查
+    add_comment(&app, id, reviewers[0]).await;
+    add_comment(&app, id, vet).await;
+    sqlx::query("UPDATE review_comments SET created_at = now() - interval '1 day' WHERE protocol_id = $1 AND reviewer_id = $2")
+        .bind(id)
+        .bind(vet)
+        .execute(&app.db_pool)
+        .await
+        .expect("previous round comment");
+    assert_error(
+        change(&app, id, send_to_reviewers()).await,
+        "獸醫師尚未送出審查意見，不能送委員審查；沒有意見時也請獸醫師送出「無意見」",
+    );
+    add_comment(&app, id, vet).await;
+    change(&app, id, send_to_reviewers())
+        .await
+        .expect("under review");
     let mut assigned: Vec<Uuid> = sqlx::query_scalar(
         "SELECT reviewer_id FROM review_assignments \
          WHERE protocol_id = $1 AND is_primary_reviewer AND review_stage = 'UNDER_REVIEW'",
@@ -490,6 +509,8 @@ async fn approval_fails_visibly_when_customer_cannot_be_created() {
     }
     let mut req = to(ProtocolStatus::UnderReview);
     req.reviewer_ids = Some(reviewers.clone());
+    let vet = seed_user(&app, "獸醫", "VET").await;
+    add_comment(&app, id, vet).await;
     change(&app, id, req).await.expect("under review");
     for reviewer in &reviewers {
         add_comment(&app, id, *reviewer).await;

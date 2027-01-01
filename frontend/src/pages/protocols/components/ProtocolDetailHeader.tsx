@@ -15,7 +15,6 @@ interface ProtocolDetailHeaderProps {
   isRevisionStatus: boolean
   canEditProtocol: boolean
   canChangeStatus: boolean
-  isVet: boolean | undefined
   availableTransitions: ProtocolStatus[]
   submitIsPending: boolean
   canSoftDelete: boolean
@@ -31,7 +30,6 @@ export function ProtocolDetailHeader({
   isRevisionStatus,
   canEditProtocol,
   canChangeStatus,
-  isVet,
   availableTransitions,
   submitIsPending,
   canSoftDelete,
@@ -59,7 +57,7 @@ export function ProtocolDetailHeader({
   const showSubmitButton = (protocol.status === 'DRAFT' || isRevisionStatus) && canEditProtocol
   const showStatusButton = availableTransitions.length > 0
     && protocol.status !== 'DRAFT'
-    && (canChangeStatus || (isVet && protocol.status === 'VET_REVIEW'))
+    && canChangeStatus
 
   return (
     <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

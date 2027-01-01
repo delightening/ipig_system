@@ -479,6 +479,7 @@ use utoipa::OpenApi;
             crate::models::AnimalSacrifice,
             crate::models::VoidedSacrifice,
             crate::models::AnimalTransfer,
+            crate::models::AnimalTransferListItem,
             crate::models::AnimalPathologyReport,
             crate::models::TransferVetEvaluation,
             crate::models::RecordFilterQuery,

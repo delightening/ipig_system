@@ -5,15 +5,16 @@ use uuid::Uuid;
 use crate::{
     middleware::ActorContext,
     models::{
-        audit_diff::DataDiff, AnimalStatus, AnimalTransfer, AnimalTransferStatus,
-        AssignTransferPlanRequest, CreateTransferRequest, DataBoundaryResponse,
-        RejectTransferRequest, TransferVetEvaluation, VetEvaluateTransferRequest,
+        audit_diff::DataDiff, AnimalStatus, AnimalTransfer, AnimalTransferListItem,
+        AnimalTransferStatus, AssignTransferPlanRequest, CreateTransferRequest,
+        DataBoundaryResponse, RejectTransferRequest, TransferVetEvaluation,
+        VetEvaluateTransferRequest,
     },
     repositories::animal::mark_left,
     services::{
         access,
         audit::{ActivityLogEntry, AuditEntity},
-        refresh_stage_todos, AuditService, StageEntity,
+        refresh_stage_todos, AuditService, SignatureService, StageEntity, TransferParty,
     },
     AppError, Result,
 };
@@ -48,6 +49,28 @@ fn is_boundary_exempt(roles: &[String]) -> bool {
             .iter()
             .any(|exempt| exempt.eq_ignore_ascii_case(r))
     })
+}
+
+/// 使用者代表的各方中，還沒同意的那幾方。
+///
+/// 轉給其他機構時只有轉出方；仍在機構內時兩方都要同意（2027-01-01 使用者裁定）。
+fn pending_parties(t: &AnimalTransfer, parties: &[TransferParty]) -> PendingApproval {
+    let find = |is_side: fn(&TransferParty) -> bool| parties.iter().copied().find(is_side);
+    PendingApproval {
+        from: find(|p| p.is_from).filter(|_| t.from_pi_approved_at.is_none()),
+        to: find(|p| p.is_to).filter(|_| t.to_pi_approved_at.is_none()),
+    }
+}
+
+struct PendingApproval {
+    from: Option<TransferParty>,
+    to: Option<TransferParty>,
+}
+
+impl PendingApproval {
+    fn is_empty(&self) -> bool {
+        self.from.is_none() && self.to.is_none()
+    }
 }
 
 /// 去除前後空白；空字串視為沒填。
@@ -103,11 +126,12 @@ impl AnimalTransferService {
         Ok(DataBoundaryResponse { boundary })
     }
 
-    /// 取得動物的轉讓記錄
+    /// 取得動物的轉讓記錄，並標出 `user_id` 能不能簽目前這筆同意
     pub async fn list_transfers(
         pool: &PgPool,
         scope: access::Scoped<access::AnimalRead>,
-    ) -> Result<Vec<AnimalTransfer>> {
+        user_id: Uuid,
+    ) -> Result<Vec<AnimalTransferListItem>> {
         let animal_id = scope.id();
         let records = sqlx::query_as::<_, AnimalTransfer>(
             "SELECT * FROM animal_transfers WHERE animal_id = $1 ORDER BY created_at DESC",
@@ -116,7 +140,22 @@ impl AnimalTransferService {
         .fetch_all(pool)
         .await?;
 
-        Ok(records)
+        let mut items = Vec::with_capacity(records.len());
+        for transfer in records {
+            // 進行中的轉讓最多一筆，只有它需要查簽署權責
+            let can_approve = transfer.status == AnimalTransferStatus::PlanAssigned
+                && transfer.initiated_by != user_id
+                && {
+                    let parties =
+                        SignatureService::transfer_parties(pool, transfer.id, user_id).await?;
+                    !pending_parties(&transfer, &parties).is_empty()
+                };
+            items.push(AnimalTransferListItem {
+                transfer,
+                can_approve,
+            });
+        }
+        Ok(items)
     }
 
     /// 取得單一轉讓記錄
@@ -429,15 +468,27 @@ impl AnimalTransferService {
     }
 
     /// 步驟 4：PI 同意 — Service-driven audit
+    ///
+    /// 仍在機構內的轉讓要轉出、轉入兩方都同意才會推進到「PI 已同意」；第一方同意後狀態
+    /// 不變，只記下誰同意了。同一人代表兩方時，一次同意即涵蓋兩方。
     pub async fn approve_transfer(
         pool: &PgPool,
         actor: &ActorContext,
         scope: access::Scoped<access::AnimalWrite>,
         transfer_id: Uuid,
+        parties: &[TransferParty],
     ) -> Result<AnimalTransfer> {
         let user = actor.require_user()?;
+        let mut tx = pool.begin().await?;
 
-        let before = Self::get_transfer(pool, transfer_id).await?;
+        // 鎖列：兩方同時同意時依序處理，後到的一方才看得到前一方已同意。
+        let before = sqlx::query_as::<_, AnimalTransfer>(
+            "SELECT * FROM animal_transfers WHERE id = $1 FOR UPDATE",
+        )
+        .bind(transfer_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| AppError::NotFound("轉讓記錄不存在".to_string()))?;
         Self::require_ownership(&before, &scope)?;
 
         if before.status != AnimalTransferStatus::PlanAssigned {
@@ -455,28 +506,69 @@ impl AnimalTransferService {
             ));
         }
 
-        let mut tx = pool.begin().await?;
+        let pending = pending_parties(&before, parties);
+        if pending.is_empty() {
+            return Err(AppError::Conflict(
+                "您代表的一方已經同意過，正在等另一方計劃主持人同意".to_string(),
+            ));
+        }
+        for delegation in [pending.from, pending.to]
+            .into_iter()
+            .flatten()
+            .filter_map(|party| party.delegation)
+        {
+            SignatureService::assert_delegation_still_valid_tx(&mut tx, delegation, user.id)
+                .await?;
+        }
 
-        // #179：WHERE 帶 status 防並發重複推進（TOCTOU）。
+        let delegation_id = |party: Option<TransferParty>| party?.delegation.map(|d| d.id);
         let updated = sqlx::query_as::<_, AnimalTransfer>(
-            "UPDATE animal_transfers SET status = 'pi_approved', updated_at = NOW() WHERE id = $1 AND status = 'plan_assigned' RETURNING *"
+            r#"
+            UPDATE animal_transfers SET
+                from_pi_approved_by = CASE WHEN $3 THEN $2 ELSE from_pi_approved_by END,
+                from_pi_approved_at = CASE WHEN $3 THEN NOW() ELSE from_pi_approved_at END,
+                from_pi_delegation_id = CASE WHEN $3 THEN $4 ELSE from_pi_delegation_id END,
+                to_pi_approved_by = CASE WHEN $5 THEN $2 ELSE to_pi_approved_by END,
+                to_pi_approved_at = CASE WHEN $5 THEN NOW() ELSE to_pi_approved_at END,
+                to_pi_delegation_id = CASE WHEN $5 THEN $6 ELSE to_pi_delegation_id END,
+                status = CASE
+                    WHEN ($3 OR from_pi_approved_at IS NOT NULL)
+                     AND ($5 OR to_pi_approved_at IS NOT NULL OR transfer_type = 'external')
+                    THEN 'pi_approved'::animal_transfer_status
+                    ELSE status
+                END,
+                updated_at = NOW()
+            WHERE id = $1
+            RETURNING *
+            "#,
         )
         .bind(transfer_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or_else(|| AppError::Conflict("此記錄已被其他人修改，請重新載入後再試。".to_string()))?;
+        .bind(user.id)
+        .bind(pending.from.is_some())
+        .bind(delegation_id(pending.from))
+        .bind(pending.to.is_some())
+        .bind(delegation_id(pending.to))
+        .fetch_one(&mut *tx)
+        .await?;
 
+        let label = |party: Option<TransferParty>, side: &str| {
+            party.map(|p| match p.delegation {
+                Some(_) => format!("{side}（代理人）"),
+                None => side.to_string(),
+            })
+        };
+        let sides: Vec<String> = [label(pending.from, "轉出方"), label(pending.to, "轉入方")]
+            .into_iter()
+            .flatten()
+            .collect();
+        let display = format!("PI 同意轉讓：{}", sides.join("、"));
         AuditService::log_activity_tx(
             &mut tx,
             actor,
             ActivityLogEntry {
                 event_category: "ANIMAL",
                 event_type: "TRANSFER_APPROVE",
-                entity: Some(AuditEntity::new(
-                    "animal_transfers",
-                    transfer_id,
-                    "PI 同意轉讓",
-                )),
+                entity: Some(AuditEntity::new("animal_transfers", transfer_id, &display)),
                 data_diff: Some(DataDiff::compute(Some(&before), Some(&updated))),
                 request_context: None,
             },

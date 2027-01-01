@@ -665,7 +665,8 @@ impl Scoped<AnimalWrite> {
         })
     }
 
-    /// 由**轉讓 ID** 建立寫入證明，只供「PI 同意」使用：簽署者須為轉出或轉入計畫的 PI。
+    /// 由**轉讓 ID** 建立寫入證明，只供「PI 同意」使用：簽署者須為轉出或轉入計畫的 PI
+    /// 或其代理人，並一併回傳簽署者代表的各方。
     ///
     /// 動物在轉讓完成前仍屬轉出計畫，`authorize` 會把轉入計畫 PI 擋成 403，使其能簽章
     /// 卻不能同意。這裡改以簽署權責本身授權，與簽章端點同一判準；不放寬其他寫入路徑。
@@ -673,8 +674,8 @@ impl Scoped<AnimalWrite> {
         pool: &PgPool,
         current_user: &CurrentUser,
         transfer_id: Uuid,
-    ) -> Result<Self> {
-        crate::services::SignatureService::check_transfer_signing_authority(
+    ) -> Result<(Self, Vec<crate::services::TransferParty>)> {
+        let parties = crate::services::SignatureService::check_transfer_signing_authority(
             pool,
             transfer_id,
             current_user,
@@ -685,10 +686,11 @@ impl Scoped<AnimalWrite> {
                 .bind(transfer_id)
                 .fetch_one(pool)
                 .await?;
-        Ok(Self {
+        let scope = Self {
             id: animal_id,
             _marker: PhantomData,
-        })
+        };
+        Ok((scope, parties))
     }
 
     /// 由**觀察紀錄 ID** 建立寫入證明（R94-4）。理由同
@@ -949,7 +951,35 @@ pub async fn require_animal_read_access(
         return require_animal_exists(pool, animal_id).await;
     }
     let protocol_id = get_animal_protocol_id(pool, animal_id).await?;
-    require_protocol_related_access(pool, current_user, protocol_id).await
+    match require_protocol_related_access(pool, current_user, protocol_id).await {
+        Err(AppError::Forbidden(_))
+            if is_party_to_open_transfer(pool, animal_id, current_user.id).await? =>
+        {
+            Ok(())
+        }
+        result => result,
+    }
+}
+
+/// 使用者是否為這隻動物進行中轉讓的一方（轉出 / 轉入計畫的 PI 或其代理人）。
+///
+/// 轉入方要同意接收，就得先看得到這隻動物的紀錄（2027-01-01 使用者裁定）。只從指定計畫
+/// 到轉讓完成為止；被拒絕就收回，完成後轉入方改以計畫成員身分讀取。
+async fn is_party_to_open_transfer(pool: &PgPool, animal_id: Uuid, user_id: Uuid) -> Result<bool> {
+    let transfer_id: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM animal_transfers \
+         WHERE animal_id = $1 AND status IN ('plan_assigned', 'pi_approved') \
+         ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(animal_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some(transfer_id) = transfer_id else {
+        return Ok(false);
+    };
+    let parties =
+        crate::services::SignatureService::transfer_parties(pool, transfer_id, user_id).await?;
+    Ok(!parties.is_empty())
 }
 
 /// 動物資料「列表 / 報表」的讀取邊界，是 [`require_animal_read_access`] 的批次版。
