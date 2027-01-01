@@ -13,6 +13,7 @@ use super::{
     closure::dual_signature_ready, status::ensure_no_live_animals_for_closure, ProtocolService,
 };
 use crate::{
+    constants::ROLE_VET,
     middleware::{ActorContext, CurrentUser},
     models::{ChangeStatusRequest, Protocol, ProtocolActivityType, ProtocolStatus},
     services::{
@@ -340,6 +341,50 @@ async fn ensure_ready_for_review_tx(
     {
         return Err(AppError::BusinessRule(
             "進入審查前必須指派計劃負責人（Study Director）".to_string(),
+        ));
+    }
+
+    if protocol.status == ProtocolStatus::VetReview && req.to_status == ProtocolStatus::UnderReview
+    {
+        ensure_vet_opinion_given_tx(tx, protocol.id).await?;
+    }
+    Ok(())
+}
+
+/// 獸醫審查要有結論才能送委員審查：獸醫這一輪已發表意見，或已存下審查表
+/// （2027-01-01 使用者裁定：「無意見」也要由獸醫送出）。
+///
+/// 每次進入獸醫審查，指派時間都會重設，所以上一輪的意見不能抵這一輪。
+/// 不限定是被指派的那位獸醫：代班獸醫的意見同樣算數。
+async fn ensure_vet_opinion_given_tx(tx: &mut Transaction<'_, Postgres>, id: Uuid) -> Result<()> {
+    let given: bool = sqlx::query_scalar(
+        r#"
+        SELECT EXISTS (
+            SELECT 1 FROM vet_review_assignments
+            WHERE protocol_id = $1 AND completed_at >= assigned_at
+        ) OR EXISTS (
+            SELECT 1 FROM review_comments c
+            JOIN user_roles ur ON ur.user_id = c.reviewer_id
+            JOIN roles r ON r.id = ur.role_id AND r.code = $2
+            WHERE (c.protocol_id = $1 OR c.protocol_version_id IN (
+                SELECT id FROM protocol_versions WHERE protocol_id = $1
+            ))
+            AND c.parent_comment_id IS NULL
+            AND c.created_at >= COALESCE(
+                (SELECT max(assigned_at) FROM vet_review_assignments WHERE protocol_id = $1),
+                '-infinity'
+            )
+        )
+        "#,
+    )
+    .bind(id)
+    .bind(ROLE_VET)
+    .fetch_one(&mut **tx)
+    .await?;
+    if !given {
+        return Err(AppError::BusinessRule(
+            "獸醫師尚未送出審查意見，不能送委員審查；沒有意見時也請獸醫師送出「無意見」"
+                .to_string(),
         ));
     }
     Ok(())

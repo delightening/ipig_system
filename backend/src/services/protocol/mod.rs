@@ -16,6 +16,7 @@
 pub mod ai_review;
 pub mod closure;
 mod comment;
+pub mod contact_accounts;
 mod core;
 pub mod followup;
 mod history;

@@ -50,15 +50,21 @@ pub(super) async fn transfer_stage(
     }))
 }
 
-/// 可同意轉讓的轉出計畫 PI；發起人不得自行同意（`approve_transfer`）。
-///
-/// 轉入計畫的 PI 也有權同意，但轉讓完成前打不開這隻動物的頁面，
-/// 發待辦給他們只會點到沒有權限的畫面，故不列入。
+/// 還沒同意的各方：轉出、轉入計畫的 PI 與生效中的代理人；發起人不得自行同意
+/// （`AnimalTransferService::approve_transfer`）。
 async fn transfer_signers(tx: Tx<'_, '_>, id: Uuid) -> Result<Vec<Uuid>, AppError> {
     Ok(sqlx::query_scalar(
         "SELECT DISTINCT u.id FROM animal_transfers t \
-         JOIN protocols p ON p.iacuc_no = t.from_iacuc_no \
-         JOIN users u ON u.id = p.pi_user_id AND u.is_active AND u.deleted_at IS NULL \
+         JOIN protocols p \
+           ON (p.iacuc_no = t.from_iacuc_no AND t.from_pi_approved_at IS NULL) \
+           OR (p.iacuc_no = t.to_iacuc_no AND t.transfer_type <> 'external' \
+               AND t.to_pi_approved_at IS NULL) \
+         JOIN users u ON u.is_active AND u.deleted_at IS NULL AND ( \
+             u.id = p.pi_user_id \
+             OR EXISTS (SELECT 1 FROM protocol_pi_delegates d \
+                        WHERE d.protocol_id = p.id AND d.delegate_user_id = u.id \
+                          AND d.revoked_at IS NULL \
+                          AND (d.expires_at IS NULL OR d.expires_at > now()))) \
          WHERE t.id = $1 AND u.id <> t.initiated_by",
     )
     .bind(id)

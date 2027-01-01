@@ -83,6 +83,14 @@ function TransferInfoGrid({ transfer }: { transfer: AnimalTransfer }) {
                     <p className="font-medium">{transfer.to_iacuc_no}</p>
                 </div>
             )}
+            {['plan_assigned', 'pi_approved'].includes(transfer.status) && (
+                <>
+                    <ConsentState label={t('animalActions.transfer.active.fromConsent')} approvedAt={transfer.from_pi_approved_at} delegated={!!transfer.from_pi_delegation_id} done={transfer.status === 'pi_approved'} />
+                    {transfer.transfer_type !== 'external' && (
+                        <ConsentState label={t('animalActions.transfer.active.toConsent')} approvedAt={transfer.to_pi_approved_at} delegated={!!transfer.to_pi_delegation_id} done={transfer.status === 'pi_approved'} />
+                    )}
+                </>
+            )}
             <div className="col-span-2">
                 <span className="text-muted-foreground">{t('animalActions.transfer.active.reason')}</span>
                 <p className="font-medium">{transfer.reason}</p>
@@ -97,6 +105,26 @@ function TransferInfoGrid({ transfer }: { transfer: AnimalTransfer }) {
                 <span className="text-muted-foreground">{t('animalActions.transfer.active.initiatedAt')}</span>
                 <p>{new Date(transfer.created_at).toLocaleString(uiLocale(), { timeZone: 'Asia/Taipei' })}</p>
             </div>
+        </div>
+    )
+}
+
+// --- 一方計畫主持人的同意狀態 ---
+
+/** 改為雙方同意之前就已通過的轉讓沒有逐方紀錄，`done` 但沒有時間時不寫「待同意」。 */
+function ConsentState({ label, approvedAt, delegated, done }: { label: string; approvedAt?: string; delegated: boolean; done: boolean }) {
+    const { t } = useTranslation()
+    if (!approvedAt && done) return null
+    return (
+        <div>
+            <span className="text-muted-foreground">{label}</span>
+            <p className="font-medium">
+                {approvedAt
+                    ? t(delegated ? 'animalActions.transfer.active.consentByDelegate' : 'animalActions.transfer.active.consentGiven', {
+                        time: new Date(approvedAt).toLocaleString(uiLocale(), { timeZone: 'Asia/Taipei' }),
+                    })
+                    : t('animalActions.transfer.active.consentPending')}
+            </p>
         </div>
     )
 }

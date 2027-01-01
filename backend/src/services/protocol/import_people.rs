@@ -20,9 +20,9 @@ use crate::{
 };
 
 /// 正式資料庫的 varchar 以位元組計（見 migration 044），以下上限都是位元組。
-const MAX_NAME_BYTES: usize = 100;
-const MAX_PHONE_BYTES: usize = 20;
-const MAX_ORGANIZATION_BYTES: usize = 200;
+pub(super) const MAX_NAME_BYTES: usize = 100;
+pub(super) const MAX_PHONE_BYTES: usize = 20;
+pub(super) const MAX_ORGANIZATION_BYTES: usize = 200;
 
 /// 計畫內容裡的一位主持人或聯絡人。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +64,7 @@ fn split_multi(value: &str) -> Vec<&str> {
         .collect()
 }
 
-fn is_email(value: &str) -> bool {
+pub(super) fn is_email(value: &str) -> bool {
     !value.contains(char::is_whitespace)
         && value
             .split_once('@')

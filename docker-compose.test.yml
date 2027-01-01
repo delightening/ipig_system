@@ -50,6 +50,8 @@ services:
       DISABLE_ACCOUNT_LOCKOUT: "true"                       # 與 CI backend-test 一致，避免登入失敗累積導致鎖定
       COOKIE_SECURE: "false"                                # CI 中通常不使用 HTTPS
       CORS_ALLOWED_ORIGINS: "http://localhost:8080"         # Playwright E2E 測試使用
+      # 沒有這把 key，所有電子簽章都會回 500；流程測試（e2e/flows）要能簽名（≥ 44 字元）
+      AUDIT_HMAC_KEY: "ci_test_audit_hmac_key_for_local_and_e2e_runs_only"
       # 抑制「啟動配置警告」對話框，避免 E2E 測試被擋住
       TEST_USER_PASSWORD: "${CI_DEV_PASSWORD:-ci_test_dev_password_for_local}"       # config_check 檢查用（與 DEV_USER_PASSWORD 同值）
       ALLOWED_CLOCK_IP_RANGES: "127.0.0.0/8"                # 地理圍籬：CI 用 localhost 通過

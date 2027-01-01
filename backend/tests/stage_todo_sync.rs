@@ -352,7 +352,7 @@ async fn set_transfer_status(pool: &PgPool, id: Uuid, status: &str) {
     refresh_stage_todos(pool, StageEntity::AnimalTransfer(id)).await;
 }
 
-/// 轉讓依序等獸醫、執行秘書、轉出計畫 PI、執行秘書；動物中途離場就不再等人。
+/// 轉讓依序等獸醫、執行秘書、兩方計畫 PI、執行秘書；動物中途離場就不再等人。
 #[tokio::test]
 #[serial]
 async fn transfer_todo_follows_each_step() {
@@ -390,11 +390,20 @@ async fn transfer_todo_follows_each_step() {
     set_transfer_status(&pool, transfer, "plan_assigned").await;
     assert_todo(&pool, pi, transfer, "待計畫主持人同意").await;
     assert_no_todo(&pool, staff, transfer, "輪到 PI").await;
-    assert_no_todo(&pool, other_pi, transfer, "轉入 PI 還打不開動物頁").await;
+    assert_todo(&pool, other_pi, transfer, "待計畫主持人同意").await;
+
+    sqlx::query("UPDATE animal_transfers SET from_pi_approved_at = now() WHERE id = $1")
+        .bind(transfer)
+        .execute(&pool)
+        .await
+        .expect("from side approved");
+    refresh_stage_todos(&pool, StageEntity::AnimalTransfer(transfer)).await;
+    assert_no_todo(&pool, pi, transfer, "轉出 PI 已同意").await;
+    assert_todo(&pool, other_pi, transfer, "待計畫主持人同意").await;
 
     set_transfer_status(&pool, transfer, "pi_approved").await;
     assert_todo(&pool, staff, transfer, "待完成轉讓").await;
-    assert_no_todo(&pool, pi, transfer, "PI 已同意").await;
+    assert_no_todo(&pool, other_pi, transfer, "兩方都已同意").await;
 
     sqlx::query("UPDATE animals SET status = 'sudden_death' WHERE id = $1")
         .bind(animal)

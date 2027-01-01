@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use clap::Parser;
-use erp_backend::config::read_audit_hmac_key_strict;
+use erp_backend::config::{read_audit_hmac_key_strict, read_secret_strict};
 use erp_backend::services::AuditService;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -9,12 +9,9 @@ use uuid::Uuid;
 #[derive(Parser, Debug)]
 #[command(
     name = "legacy_import_approve",
-    about = "Approve legacy import batch: write staged records into formal tables. Dry-run prints report only."
+    about = "Approve legacy import batch: write staged records into formal tables. Dry-run prints report only. Reads DATABASE_URL_FILE or DATABASE_URL."
 )]
 struct Args {
-    /// Database URL (e.g. postgres://user:pass@localhost:5432/db)
-    #[arg(env = "DATABASE_URL")]
-    database_url: String,
     /// Batch ID to approve
     batch_id: String,
     /// Import user email whose id will be used as created_by when recorder is unmatched/ambiguous (required)
@@ -70,7 +67,7 @@ async fn main() -> anyhow::Result<()> {
     let audit_key = resolve_audit_key(args.dry_run, read_audit_hmac_key_strict)?;
     AuditService::init_hmac_key(audit_key);
 
-    let pool = PgPool::connect(&args.database_url).await?;
+    let pool = PgPool::connect(&read_secret_strict("DATABASE_URL")?).await?;
 
     // Resolve actor (for audit); permission gate is ensured by requiring admin or explicit permission
     let actor_email = args
