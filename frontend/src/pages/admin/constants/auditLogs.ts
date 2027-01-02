@@ -102,6 +102,7 @@ const EVENT_TYPE_CONFIG: Record<string, { labelKey: string; color: string }> = {
   PROTOCOL_DELETED: { labelKey: 'adminUsers.audit.eventType.protocolDeleted', color: 'bg-status-error-text' },
   PROTOCOL_SOFT_DELETED: { labelKey: 'adminUsers.audit.eventType.protocolSoftDeleted', color: 'bg-status-neutral-text' },
   PROTOCOL_PI_PROVISIONED: { labelKey: 'adminUsers.audit.eventType.protocolPiProvisioned', color: 'bg-audit-protocol' },
+  PROTOCOL_PI_MEMBERSHIP_MOVED: { labelKey: 'adminUsers.audit.eventType.protocolPiMembershipMoved', color: 'bg-audit-protocol' },
   PROTOCOL_CONTACT_LINKED: { labelKey: 'adminUsers.audit.eventType.protocolContactLinked', color: 'bg-audit-protocol' },
   PI_INVITE_SEND: { labelKey: 'adminUsers.audit.eventType.piInviteSend', color: 'bg-status-info-text' },
   // 計畫修正案

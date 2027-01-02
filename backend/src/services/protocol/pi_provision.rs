@@ -11,6 +11,7 @@ use super::{
     import_people::{
         ensure_external_account_tx, pi_from_content, random_password_hash, ImportPerson,
     },
+    pi_membership::move_pi_membership_tx,
     ProtocolService,
 };
 use crate::{
@@ -225,6 +226,15 @@ impl ProtocolService {
             .execute(&mut *tx)
             .await?;
         }
+        // 匯入者原本替主持人佔位的 PI 成員列一併換成本人
+        move_pi_membership_tx(
+            &mut tx,
+            protocol_id,
+            before.pi_user_id,
+            pi_user_id,
+            provisioned_by,
+        )
+        .await?;
 
         let after: Protocol =
             sqlx::query_as::<_, Protocol>("SELECT * FROM protocols WHERE id = $1")

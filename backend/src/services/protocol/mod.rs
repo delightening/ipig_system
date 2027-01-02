@@ -26,6 +26,7 @@ mod my_protocols;
 mod notice;
 mod numbering;
 mod pi_delegate;
+pub mod pi_membership;
 mod pi_provision;
 mod review;
 mod review_flow;
