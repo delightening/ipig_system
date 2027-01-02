@@ -257,6 +257,72 @@ async fn provision_pi_account_clears_pi_is_external_flag() {
     );
 }
 
+async fn pi_members(app: &TestApp, protocol_id: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT user_id FROM user_protocols WHERE protocol_id = $1 AND role_in_protocol = 'PI'",
+    )
+    .bind(protocol_id)
+    .fetch_all(&app.db_pool)
+    .await
+    .expect("pi members")
+}
+
+// ── 換主持人後，匯入者不再以 PI 身分留在計畫上；已殘留的可用工具更正 ──
+#[tokio::test]
+#[serial]
+async fn importer_does_not_stay_as_pi_member() {
+    let app = TestApp::spawn().await;
+    let pi_email = format!(
+        "member-{}@external.example",
+        &Uuid::new_v4().to_string()[..8]
+    );
+    let protocol_id = seed_import_protocol(&app, &pi_email).await;
+    let (importer, iacuc_no): (Uuid, String) =
+        sqlx::query_as("SELECT created_by, iacuc_no FROM protocols WHERE id = $1")
+            .bind(protocol_id)
+            .fetch_one(&app.db_pool)
+            .await
+            .expect("protocol");
+    let add_importer = || async {
+        sqlx::query(
+            "INSERT INTO user_protocols (user_id, protocol_id, role_in_protocol, granted_at, granted_by) \
+             VALUES ($1, $2, 'PI', NOW(), $1) ON CONFLICT DO NOTHING",
+        )
+        .bind(importer)
+        .bind(protocol_id)
+        .execute(&app.db_pool)
+        .await
+        .expect("importer row");
+    };
+    add_importer().await;
+
+    let (pi, _, _) = ProtocolService::provision_pi_account(&app.db_pool, &SYSTEM_TEST, protocol_id)
+        .await
+        .expect("provision");
+    assert_eq!(pi_members(&app, protocol_id).await, vec![pi]);
+
+    // 重現修正前留下的資料：匯入者有 PI 成員列、主持人沒有
+    sqlx::query("DELETE FROM user_protocols WHERE protocol_id = $1")
+        .bind(protocol_id)
+        .execute(&app.db_pool)
+        .await
+        .expect("clear");
+    add_importer().await;
+    let plans = vec![iacuc_no];
+    let fix =
+        |apply| ProtocolService::fix_pi_memberships(&app.db_pool, &SYSTEM_TEST, &plans, apply);
+
+    assert!(fix(false).await.expect("preview")[0].stale);
+    assert_eq!(
+        pi_members(&app, protocol_id).await,
+        vec![importer],
+        "預覽不寫入"
+    );
+    assert!(fix(true).await.expect("apply")[0].stale);
+    assert_eq!(pi_members(&app, protocol_id).await, vec![pi]);
+    assert!(!fix(true).await.expect("rerun")[0].stale, "可重跑");
+}
+
 // ── M4：finalize 後（import_pending=false）admin 仍可開通 PI 帳號 ──
 #[tokio::test]
 #[serial]

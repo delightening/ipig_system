@@ -9838,6 +9838,7 @@
         "protocolDeleted": "Delete Protocol",
         "protocolSoftDeleted": "Deactivate Protocol",
         "protocolPiProvisioned": "Provision PI Account",
+        "protocolPiMembershipMoved": "Correct PI Membership",
         "protocolContactLinked": "Link Contact to Protocol",
         "piInviteSend": "Send PI Invitation",
         "amendmentClassifyMinor": "Classified as Minor Amendment",

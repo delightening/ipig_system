@@ -6,6 +6,7 @@ import api from '@/lib/api'
 import { cn, uiLocale } from '@/lib/utils'
 import { notificationTargetPath } from '@/lib/notificationRoute'
 import { queryKeys } from '@/lib/queryKeys'
+import { useAuthHasPermission } from '@/stores/auth'
 import type { NotificationItem, NotificationEntry } from '@/types/notification'
 import { notificationTypeNames } from '@/types/notification'
 import { Button } from '@/components/ui/button'
@@ -27,6 +28,7 @@ export default function NotificationsPage() {
     const { t } = useTranslation()
     const navigate = useNavigate()
     const queryClient = useQueryClient()
+    const hasPermission = useAuthHasPermission()
     const [searchParams, setSearchParams] = useSearchParams()
     const [page, setPage] = useState(1)
     // 沒有落點的通知：目前展開全文的那一則（一次只展開一則）
@@ -83,7 +85,7 @@ export default function NotificationsPage() {
     const handleClick = (n: NotificationItem) => {
         // 待辦不因為「看過」而改變狀態，只有系統偵測到動作完成才會消失
         if (!isTodo && !n.is_read) markReadMutation.mutate([n.id])
-        const path = notificationTargetPath(n)
+        const path = notificationTargetPath(n, hasPermission)
         if (path) {
             navigate(path)
         } else if (n.content) {
@@ -191,7 +193,7 @@ export default function NotificationsPage() {
                     // 待處理分頁上每列都是未完成待辦；鈴鐺分頁上 kind='action' 者＝已完成的歷史
                     const isResolvedAction = !isTodo && n.kind === 'action'
                     const days = waitedDays(n.created_at)
-                    const hasTarget = notificationTargetPath(n) !== null
+                    const hasTarget = notificationTargetPath(n, hasPermission) !== null
                     // 沒落點又有內文 → 可展開看全文；有落點的通知行為不變
                     const expandable = !hasTarget && !!n.content
                     const expanded = expandable && expandedId === n.id

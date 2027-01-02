@@ -16,6 +16,7 @@ use common::TestApp;
 use serial_test::serial;
 use uuid::Uuid;
 
+use erp_backend::services::report::ReportService;
 use erp_backend::services::AuthService;
 
 const PASSWORD: &str = "iPig$ecure1";
@@ -269,4 +270,51 @@ async fn cross_protocol_reader_still_sees_everything() {
         ids.contains(&scene.own_animal) && ids.contains(&scene.other_animal),
         "可跨計畫讀取的角色應同時看到兩份計畫的動物，實得 {ids:?}"
     );
+}
+
+// ── 月報的血檢統計 ─────────────────────────────────────────────────────────
+
+/// 月報排程用的統計要讀得出來，且不計已刪除的血檢與已被更正取代的項目。
+#[tokio::test]
+#[serial]
+async fn monthly_item_counts_skip_deleted_tests_and_superseded_items() {
+    let app = TestApp::spawn().await;
+    let pi = seed_user(&app, "monthly").await;
+    let iacuc_no = seed_protocol(&app, pi).await;
+    let marker = format!("MONTHLY-{}", &Uuid::new_v4().to_string()[..8]);
+
+    seed_animal_with_blood_test(&app, &iacuc_no, &marker).await;
+    let corrected = seed_animal_with_blood_test(&app, &iacuc_no, &marker).await;
+    let deleted = seed_animal_with_blood_test(&app, &iacuc_no, &marker).await;
+
+    sqlx::query(
+        "WITH old AS (SELECT i.id, i.blood_test_id FROM animal_blood_test_items i \
+                      JOIN animal_blood_tests t ON t.id = i.blood_test_id WHERE t.animal_id = $1), \
+              new AS (INSERT INTO animal_blood_test_items (blood_test_id, item_name, result_value) \
+                      SELECT blood_test_id, $2, '2.0' FROM old RETURNING id) \
+         UPDATE animal_blood_test_items SET superseded_by_id = new.id, superseded_at = NOW(), \
+                corrected_by = $3, correction_reason = '測試用更正' \
+         FROM old, new WHERE animal_blood_test_items.id = old.id",
+    )
+    .bind(corrected)
+    .bind(&marker)
+    .bind(pi)
+    .execute(&app.db_pool)
+    .await
+    .expect("supersede item");
+    sqlx::query("UPDATE animal_blood_tests SET deleted_at = NOW() WHERE animal_id = $1")
+        .bind(deleted)
+        .execute(&app.db_pool)
+        .await
+        .expect("soft delete blood test");
+
+    let today: chrono::NaiveDate = sqlx::query_scalar("SELECT CURRENT_DATE")
+        .fetch_one(&app.db_pool)
+        .await
+        .expect("current date");
+    let rows = ReportService::blood_test_item_counts(&app.db_pool, today, today)
+        .await
+        .expect("月報的血檢統計必須讀得出來");
+    let ours: Vec<_> = rows.into_iter().filter(|r| r.1 == marker).collect();
+    assert_eq!(ours, vec![(Some(iacuc_no), marker, 2)]);
 }

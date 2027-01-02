@@ -53,7 +53,7 @@ ARG BUILD_TIME=""
 ENV GIT_SHA=${GIT_SHA}
 ENV BUILD_TIME=${BUILD_TIME}
 
-RUN cargo build --release --bin erp-backend --bin healthcheck --bin create_admin --bin create_guest --bin provision_legacy_pi_accounts --bin add_contact_accounts --bin align_pens_to_legacy --bin backfill_sacrifice_from_legacy --bin legacy_import_stage --bin legacy_import_approve --bin backfill_surgery_flags_from_legacy --bin import_application_notices --bin import_legacy_protocols --bin backfill_import_reviews --bin verify_audit_chain --bin bind_known_breaks --bin backfill_totp_encryption
+RUN cargo build --release --bin erp-backend --bin healthcheck --bin create_admin --bin create_guest --bin provision_legacy_pi_accounts --bin add_contact_accounts --bin fix_pi_memberships --bin align_pens_to_legacy --bin backfill_sacrifice_from_legacy --bin legacy_import_stage --bin legacy_import_approve --bin backfill_surgery_flags_from_legacy --bin import_application_notices --bin import_legacy_protocols --bin backfill_import_reviews --bin verify_audit_chain --bin bind_known_breaks --bin backfill_totp_encryption
 
 # Stage 4: Runtime — minimal Debian for user setup
 FROM debian:bookworm-slim AS runtime
@@ -77,6 +77,7 @@ COPY --from=builder /app/target/release/create_guest /app/create_guest
 COPY --from=builder /app/target/release/provision_legacy_pi_accounts /app/provision_legacy_pi_accounts
 # 一次性補登工具（預設 dry-run，--apply 才寫入）；與 provision_legacy_pi_accounts 同類
 COPY --from=builder /app/target/release/add_contact_accounts /app/add_contact_accounts
+COPY --from=builder /app/target/release/fix_pi_memberships /app/fix_pi_memberships
 COPY --from=builder /app/target/release/align_pens_to_legacy /app/align_pens_to_legacy
 COPY --from=builder /app/target/release/backfill_sacrifice_from_legacy /app/backfill_sacrifice_from_legacy
 # 舊系統紀錄同步：stage 預設 dry-run，--apply 才寫暫存；approve 相反，預設即寫入正式表，--dry-run 才是預覽。

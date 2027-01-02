@@ -35,7 +35,7 @@ vi.mock('react-router-dom', async (importOriginal) => {
 
 // 下拉要登入且已初始化才會查詢
 vi.mock('@/stores/auth', () => ({
-  useAuthStore: () => ({ user: { id: 'u1' }, isInitialized: true }),
+  useAuthStore: () => ({ user: { id: 'u1' }, isInitialized: true, hasPermission: () => false }),
 }))
 
 // 不要在測試裡起輪詢計時器
@@ -146,6 +146,16 @@ describe('NotificationDropdown 無落點通知展開', () => {
     const row = (await screen.findByText('只有標題')).closest('button')!
     expect(row.hasAttribute('aria-expanded')).toBe(false)
     fireEvent.click(row)
+    expect(navigateMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['report', 'training_expiry'])('收件人開不了目的頁的 %s：點擊展開全文，不導頁', async (type) => {
+    await openDropdown([
+      { ...base, id: 'n9', title: '標題', content: '第一行\n第二行', related_entity_type: type },
+    ])
+    const row = (await screen.findByText('標題')).closest('button')!
+    fireEvent.click(row)
+    expect(row.getAttribute('aria-expanded')).toBe('true')
     expect(navigateMock).not.toHaveBeenCalled()
   })
 })

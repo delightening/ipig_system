@@ -105,6 +105,10 @@ describe('notificationTargetPath', () => {
         expect(notificationTargetPath({ related_entity_type: 'something_new' })).toBeNull()
     })
 
+    it('月報沒有落點，點擊展開全文；不得導到只有管理員能開的系統設定', () => {
+        expect(notificationTargetPath({ related_entity_type: 'report' })).toBeNull()
+    })
+
     it('設備三種關卡待辦各自落在自己的分頁，不是 /equipment 預設分頁', () => {
         // 落在預設分頁等於要使用者自己找路——那些紀錄在各自的分頁裡，預設分頁上看不到。
         expect(notificationTargetPath({ related_entity_type: 'equipment' })).toBe('/equipment')
@@ -164,10 +168,20 @@ describe('notificationTargetPath', () => {
         ).toBe('/hr/leaves')
     })
 
-    it('巡場報告與排程報表（合併前通知中心漏掉的那兩個）', () => {
+    it('收件人沒有該頁權限時不給連結，有任一權限才導頁', () => {
+        const target = (type: string, permissions: string[]) =>
+            notificationTargetPath({ related_entity_type: type }, (p) => permissions.includes(p))
+        expect(target('training_expiry', [])).toBeNull()
+        expect(target('training_expiry', ['training.manage_own'])).toBe('/hr/training-records')
+        expect(target('qa_schedule_overdue', [])).toBeNull()
+        expect(target('qa_schedule_overdue', ['qau.schedule.view'])).toBe('/admin/qau/schedules')
+        // 沒列在權限表的類型不受影響
+        expect(target('low_stock', [])).toBe('/inventory?filter=low_stock')
+    })
+
+    it('巡場報告（合併前通知中心漏掉的）', () => {
         expect(notificationTargetPath({ related_entity_type: 'vet_patrol_reports' })).toBe(
             '/vet-patrol-reports',
         )
-        expect(notificationTargetPath({ related_entity_type: 'report' })).toBe('/admin/settings')
     })
 })

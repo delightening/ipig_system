@@ -1555,10 +1555,11 @@ impl SchedulerService {
         let (so_count, so_amount) =
             crate::services::report::ReportService::sales_summary(db, first_day, last_day).await?;
         // 血檢統計失敗時照樣寄出進銷貨數字，但在報表內寫明，不可當成「本月沒有血檢」。
-        let blood_test_stats = Self::query_blood_test_stats(db, first_day, last_day)
-            .await
-            .inspect_err(|e| tracing::error!("[Monthly Report] 血檢統計讀取失敗: {e}"))
-            .ok();
+        let blood_test_stats =
+            crate::services::report::ReportService::blood_test_item_counts(db, first_day, last_day)
+                .await
+                .inspect_err(|e| tracing::error!("[Monthly Report] 血檢統計讀取失敗: {e}"))
+                .ok();
 
         let content = Self::build_report_content(
             &month_str,
@@ -1623,28 +1624,13 @@ impl SchedulerService {
         Ok((first_day, last_day, month_str))
     }
 
-    /// 查詢血液檢查統計
-    async fn query_blood_test_stats(
-        db: &PgPool,
-        first_day: chrono::NaiveDate,
-        last_day: chrono::NaiveDate,
-    ) -> Result<Vec<(Option<String>, String, i64)>, Box<dyn std::error::Error + Send + Sync>> {
-        Ok(sqlx::query_as(
-            r#"
-            SELECT p.iacuc_no, bti.item_name, COUNT(*) as cnt
-            FROM animal_blood_test_items bti
-            JOIN animal_blood_tests bt ON bti.blood_test_id = bt.id
-            JOIN animals pg ON bt.animal_id = pg.id
-            LEFT JOIN protocols p ON pg.protocol_id = p.id
-            WHERE bt.test_date BETWEEN $1 AND $2
-            GROUP BY p.iacuc_no, bti.item_name
-            ORDER BY p.iacuc_no, cnt DESC
-            "#,
-        )
-        .bind(first_day)
-        .bind(last_day)
-        .fetch_all(db)
-        .await?)
+    /// 金額最多顯示兩位小數。資料庫的乘積帶著欄位的小數位數，直接印會是 `58958.00000000`。
+    fn format_amount(amount: &Option<rust_decimal::Decimal>) -> String {
+        amount
+            .unwrap_or_default()
+            .round_dp(2)
+            .normalize()
+            .to_string()
     }
 
     /// 構建報表內容文字。`blood_test_stats` 為 `None` 表示讀取失敗，與「沒有血檢」不同。
@@ -1662,9 +1648,9 @@ impl SchedulerService {
              銷貨單（已核准）：{} 筆，金額 ${}\n",
             month_str,
             po_count,
-            po_amount.map(|a| a.to_string()).unwrap_or("0".to_string()),
+            Self::format_amount(po_amount),
             so_count,
-            so_amount.map(|a| a.to_string()).unwrap_or("0".to_string()),
+            Self::format_amount(so_amount),
         );
 
         let Some(blood_test_stats) = blood_test_stats else {
@@ -1938,6 +1924,21 @@ mod tests {
     #[test]
     fn monthly_report_says_so_when_blood_test_stats_could_not_be_read() {
         assert!(report(None).contains("讀取失敗"));
+    }
+
+    #[test]
+    fn monthly_report_amounts_have_no_padding_zeros() {
+        let amount = |s: &str| Some(s.parse().expect("decimal"));
+        let content = SchedulerService::build_report_content(
+            "2026年12月",
+            6,
+            &amount("58958.00000000"),
+            1,
+            &amount("194.5800"),
+            Some(&[]),
+        );
+        assert!(content.contains("6 筆，金額 $58958\n"), "{content}");
+        assert!(content.contains("1 筆，金額 $194.58\n"), "{content}");
     }
 
     #[test]

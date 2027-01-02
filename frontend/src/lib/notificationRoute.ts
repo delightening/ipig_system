@@ -1,6 +1,15 @@
 import type { NotificationKind } from '@/types/notification'
 
 /**
+ * 收件人不一定開得了目的頁的提醒：持有其中任一權限才給連結，與 `App.tsx` 的頁面守衛一致。
+ * 稽查提醒會寄給稽查負責人、訓練提醒會寄給受訓本人，這兩種人都可能沒有該頁的權限。
+ */
+const PAGE_PERMISSIONS: Record<string, string[]> = {
+    qa_schedule_overdue: ['qau.schedule.view'],
+    training_expiry: ['training.view', 'training.manage', 'training.manage_own'],
+}
+
+/**
  * 通知 → 目的地路徑的**唯一**對照表。
  *
  * 這張表原本各自複製在 NotificationDropdown、NotificationsPage 兩處，
@@ -9,14 +18,20 @@ import type { NotificationKind } from '@/types/notification'
  * 抽成一處後這些差異一併收斂到較完整的那份。
  *
  * 回傳 `null` ＝ 這則通知沒有可跳轉的目的地（呼叫端據此決定不顯示外連圖示）。
+ *
+ * 帶入 `hasPermission` 時，收件人開不了的頁面也回 `null`，讓通知改為就地展開全文，
+ * 而不是點了才看到「無權限訪問」。
  */
 export function notificationTargetPath(notification: {
     related_entity_type?: string
     related_entity_id?: string
     kind?: NotificationKind
-}): string | null {
+}, hasPermission?: (permission: string) => boolean): string | null {
     const { related_entity_type: type, related_entity_id: id, kind } = notification
     if (!type) return null
+    if (hasPermission && PAGE_PERMISSIONS[type] && !PAGE_PERMISSIONS[type].some(hasPermission)) {
+        return null
+    }
 
     switch (type) {
         // 以下四種都要 id 才有落點。`related_entity_id` 是選填，少了它直接內插
@@ -88,7 +103,9 @@ export function notificationTargetPath(notification: {
         case 'vet_patrol_reports':
             return '/vet-patrol-reports'
         case 'report':
-            return '/admin/settings'
+            // 月報的內文就是整份報表，點擊展開全文即可。原本導到 `/admin/settings`，
+            // 收件的倉庫管理員沒有系統設定的權限，點了只看到「無權限訪問」。
+            return null
         default:
             return null
     }

@@ -48,7 +48,7 @@ RUN pnpm run build
 # ============================================
 # Stage 2: Serve with nginx (Brotli 支援)
 # ============================================
-FROM georgjung/nginx-brotli:1.31.9-alpine3.24
+FROM georgjung/nginx-brotli:1.31.11-alpine3.24
 
 # 版本釘選：nginx 1.31.9 + Alpine 3.24（2026-11-21；georgjung 1.31.7 起只出 alpine3.24 tag）
 # 1.31.8 → 1.31.9：涵蓋 nginx 公告的 CVE-2026-123007／CVE-2026-123633（兩者在 1.31.8 皆受影響，
