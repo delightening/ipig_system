@@ -48,6 +48,7 @@ import {
     useWarehouseUrlSelection,
 } from '@/hooks/useWarehouseUrlSelection'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 
 // 預設顏色
 const DEFAULT_COLORS: Record<StorageLocationType, string> = {
@@ -73,7 +74,7 @@ export function WarehouseLayoutPage() {
     const { dialogState } = useConfirmDialog()
 
     // 取得啟用中的倉庫（供選擇器使用）
-    const { data: warehouses } = useQuery({
+    const { data: warehouses, isLoadingError: warehousesFailed, refetch: refetchWarehouses } = useQuery({
         queryKey: ['warehouses'],
         queryFn: async () => {
             const res = await api.get<Warehouse[]>('/warehouses')
@@ -113,7 +114,7 @@ export function WarehouseLayoutPage() {
     const [showImportDialog, setShowImportDialog] = useState(false)
 
     // 取得儲位與結構列表
-    const { data: locations, isLoading: loadingLocations } = useQuery({
+    const { data: locations, isLoading: loadingLocations, isLoadingError: locationsFailed, refetch: refetchLocations } = useQuery({
         queryKey: ['storage-locations', selectedWarehouseId],
         queryFn: async () => {
             const res = await api.get<StorageLocationWithWarehouse[]>(
@@ -129,7 +130,7 @@ export function WarehouseLayoutPage() {
     const selectedLocation = resolveLocationFromUrl(locations, urlLocationCode)
 
     // 取得選取儲位的庫存
-    const { data: inventoryItems, isLoading: loadingInventory } = useQuery({
+    const { data: inventoryItems, isLoading: loadingInventory, isLoadingError: inventoryFailed, refetch: refetchInventory } = useQuery({
         queryKey: ['storage-location-inventory', selectedLocation?.id],
         queryFn: async () => {
             const res = await api.get<StorageLocationInventoryItem[]>(
@@ -141,7 +142,7 @@ export function WarehouseLayoutPage() {
     })
 
     // 取得未分配庫存
-    const { data: unassignedItems, isLoading: loadingUnassigned } = useQuery({
+    const { data: unassignedItems, isLoading: loadingUnassigned, isLoadingError: unassignedFailed, refetch: refetchUnassigned } = useQuery({
         queryKey: ['unassigned-inventory', selectedWarehouseId],
         queryFn: async () => {
             const res = await api.get<UnassignedInventoryItem[]>(
@@ -261,12 +262,16 @@ export function WarehouseLayoutPage() {
 
             <div className="grid grid-cols-1 gap-8 mt-8">
                 {/* 中部：儲位 2D 佈局 */}
-                {warehouses === undefined ? (
+                {warehousesFailed ? (
+                    <LoadErrorNotice onRetry={refetchWarehouses} />
+                ) : warehouses === undefined ? (
                     // 冷載入/分享連結：warehouses 未到前無法由代碼解析倉庫，顯示 spinner 而非
                     // 誤導的「請先選擇倉庫」空狀態（避免閃爍；清單就緒後自動切到內容）。
                     <div className="h-64 flex items-center justify-center rounded-xl border bg-card shadow-xs">
                         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                     </div>
+                ) : selectedWarehouseId && locationsFailed ? (
+                    <LoadErrorNotice message={t('erpDocs.warehouse.layout.locationsLoadFailed')} onRetry={refetchLocations} />
                 ) : selectedWarehouseId ? (
                     <StorageLocationEditor
                         locations={locations || []}
@@ -298,10 +303,13 @@ export function WarehouseLayoutPage() {
                         onLocationSelect={setSelectedLocation}
                         locations={locations || []}
                         loadingLocations={loadingLocations}
+                        onRetryLocations={locationsFailed ? refetchLocations : undefined}
                         inventoryItems={inventoryItems}
                         loadingInventory={loadingInventory}
+                        onRetryInventory={inventoryFailed ? refetchInventory : undefined}
                         unassignedItems={unassignedItems}
                         loadingUnassigned={loadingUnassigned}
+                        onRetryUnassigned={unassignedFailed ? refetchUnassigned : undefined}
                         activeTab={activeTab}
                         onTabChange={setActiveTab}
                         onEditLocationClick={handleEditLocation}

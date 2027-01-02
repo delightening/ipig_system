@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import api from '@/lib/api/client'
 import { uiLocale } from '@/lib/utils'
 import type { VoidedSacrifice } from '@/types/animal'
@@ -12,11 +13,14 @@ const formatDate = (value?: string) =>
 /** 已作廢（誤登）的犧牲紀錄，唯讀；沒有時不顯示。 */
 export function VoidedSacrifices({ animalId }: { animalId: string }) {
   const { t } = useTranslation()
-  const { data } = useQuery({
+  const { data, isLoadingError, refetch } = useQuery({
     queryKey: ['animal-sacrifice', animalId, 'voided'],
     queryFn: async () =>
       (await api.get<VoidedSacrifice[]>(`/animals/${animalId}/sacrifice/voided`)).data,
   })
+  if (isLoadingError) {
+    return <LoadErrorNotice message={t('animalActions.voidedSacrifice.loadFailed')} onRetry={refetch} />
+  }
   if (!data?.length) return null
 
   return (

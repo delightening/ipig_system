@@ -12,6 +12,7 @@ import { formatLeaveHours, getLeaveStatusVariant, leaveTypeLabel } from '../cons
 interface MyLeavesTabContentProps {
     leaves: LeaveRequestWithUser[] | undefined
     isLoading: boolean
+    onRetryFailedLoad?: () => unknown
     onSubmit: (id: string) => void
     onCancel: (id: string) => void
     submitPending: boolean
@@ -21,6 +22,7 @@ interface MyLeavesTabContentProps {
 export function MyLeavesTabContent({
     leaves,
     isLoading,
+    onRetryFailedLoad,
     onSubmit,
     onCancel,
     submitPending,
@@ -114,6 +116,7 @@ export function MyLeavesTabContent({
                 columns={columns}
                 data={leaves}
                 isLoading={isLoading}
+                onRetryFailedLoad={onRetryFailedLoad}
                 emptyIcon={FileText}
                 emptyTitle={t('hrPages.leaves.mine.empty')}
                 rowKey={(row) => row.id}

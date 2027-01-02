@@ -7,6 +7,8 @@ import api, { Document } from '@/lib/api'
 import { useAuthHasRole, useAuthHasPermission, useAuthIsAdmin, useAuthUser } from '@/stores/auth'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { LoadErrorNotice } from '@/components/ui/load-error'
+import { isNotFoundError } from '@/lib/apiError'
 import { PendingOwnerBadge, PendingOwnerInline } from '@/components/PendingOwnerBadge'
 import { useGoBack } from '@/hooks/useGoBack'
 import { useTableSort } from '@/hooks/useTableSort'
@@ -59,7 +61,7 @@ export function DocumentDetailPage() {
   const [rejectReason, setRejectReason] = useState('')
   const [revokeDialogOpen, setRevokeDialogOpen] = useState(false)
 
-  const { data: document, isLoading } = useQuery({
+  const { data: document, isLoading, isLoadingError, error, refetch } = useQuery({
     queryKey: ['document', id],
     queryFn: async () => {
       const response = await api.get<Document>(`/documents/${id}`)
@@ -83,6 +85,15 @@ export function DocumentDetailPage() {
     return (
       <div className="flex items-center justify-center py-8">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
+
+  if (isLoadingError && !isNotFoundError(error)) {
+    return (
+      <div className="space-y-4">
+        <LoadErrorNotice onRetry={refetch} />
+        <Button variant="outline" onClick={goBack}>{t('erpDocs.shared.back')}</Button>
       </div>
     )
   }

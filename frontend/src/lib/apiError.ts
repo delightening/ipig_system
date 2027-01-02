@@ -24,6 +24,11 @@ export async function unwrapBlobErrorData(error: AxiosError): Promise<void> {
     }
 }
 
+/** 後端明確回答「沒有這筆資料」（404）；其他失敗都是讀不到，不可顯示成找不到。 */
+export function isNotFoundError(error: unknown): boolean {
+    return error instanceof AxiosError && error.response?.status === 404
+}
+
 /**
  * 從 Axios 錯誤中取得使用者友善的錯誤訊息
  *

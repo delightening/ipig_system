@@ -18,7 +18,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { PageHeader } from '@/components/ui/page-header'
 import { FileText, Download, ExternalLink } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TableEmptyRow } from '@/components/ui/empty-state'
+import { TableEmptyRow, TableErrorRow } from '@/components/ui/empty-state'
 import { formatDateTime, formatNumber, formatCurrency } from '@/lib/utils'
 
 /** 異動方向顯示名稱；未知方向原樣顯示。 */
@@ -43,7 +43,7 @@ function directionLabel(t: TFunction, direction: string): string {
 
 export function StockLedgerPage() {
   const { t } = useTranslation()
-  const { data: ledger, isLoading } = useQuery({
+  const { data: ledger, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['stock-ledger'],
     queryFn: async () => {
       const response = await api.get<StockLedgerDetail[]>('/inventory/ledger')
@@ -169,6 +169,8 @@ export function StockLedgerPage() {
                   <TableCell>{item.batch_no || '-'}</TableCell>
                 </TableRow>
               ))
+            ) : isLoadingError ? (
+              <TableErrorRow colSpan={8} onRetry={refetch} />
             ) : (
               <TableEmptyRow colSpan={8} icon={FileText} title={t('erpDocs.inventory.ledger.empty')} />
             )}

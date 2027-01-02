@@ -15,6 +15,7 @@ import { GuestHide } from '@/components/ui/guest-hide'
 import { PageHeader } from '@/components/ui/page-header'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import type { BalanceSummary, LeaveRequestWithUser, StaffInfo } from '@/types/hr'
 import type { PaginatedResponse } from '@/types/common'
 
@@ -52,7 +53,7 @@ export function HrLeavePage() {
     })
 
     // 我的餘額
-    const { data: balanceSummary } = useGuestQuery(DEMO_BALANCE_SUMMARY, {
+    const { data: balanceSummary, isLoadingError: balanceFailed, refetch: refetchBalance } = useGuestQuery(DEMO_BALANCE_SUMMARY, {
         queryKey: queryKeys.hr.balanceSummary,
         queryFn: async () => {
             const res = await api.get<BalanceSummary>('/hr/balances/summary')
@@ -61,7 +62,7 @@ export function HrLeavePage() {
     })
 
     // 我的請假記錄
-    const { data: myLeaves, isLoading: loadingLeaves } = useGuestQuery(DEMO_LEAVES, {
+    const { data: myLeaves, isLoading: loadingLeaves, isLoadingError: leavesFailed, refetch: refetchLeaves } = useGuestQuery(DEMO_LEAVES, {
         queryKey: queryKeys.hr.myLeaves,
         queryFn: async () => {
             const res = await api.get<PaginatedResponse<LeaveRequestWithUser>>('/hr/leaves')
@@ -70,7 +71,7 @@ export function HrLeavePage() {
     })
 
     // 待審核的請假
-    const { data: pendingLeaves, isLoading: loadingPending } = useQuery({
+    const { data: pendingLeaves, isLoading: loadingPending, isLoadingError: pendingFailed, refetch: refetchPending } = useQuery({
         queryKey: queryKeys.hr.pendingLeaves,
         queryFn: async () => {
             const res = await api.get<PaginatedResponse<LeaveRequestWithUser>>('/hr/leaves?pending_approval=true')
@@ -83,7 +84,7 @@ export function HrLeavePage() {
     const actionablePending = pendingLeaves?.data?.filter((l) => l.can_approve || l.can_confirm_proxy)
 
     // 工作人員列表（供代理人選擇）
-    const { data: staffList } = useQuery({
+    const { data: staffList, isLoadingError: staffFailed, refetch: refetchStaff } = useQuery({
         queryKey: queryKeys.hr.staffForProxy,
         queryFn: async () => {
             const res = await api.get<StaffInfo[]>('/hr/staff')
@@ -151,13 +152,18 @@ export function HrLeavePage() {
                 onOpenChange={dialogs.setOpen('create')}
                 leaveForm={leaveForm}
                 staffList={staffList?.filter((s) => s.id !== currentUser?.id)}
+                onRetryStaff={staffFailed ? refetchStaff : undefined}
                 hasHistory={(myLeaves?.data?.length ?? 0) > 0}
                 onPrefillLastLeave={handlePrefillLastLeave}
                 onSubmit={handleCreateLeave}
                 isPending={mutations.createLeaveMutation.isPending}
             />
 
-            <LeaveBalanceSummary balanceSummary={balanceSummary} />
+            {balanceFailed ? (
+                <LoadErrorNotice message={t('hrPages.leaves.balance.loadFailed')} onRetry={refetchBalance} />
+            ) : (
+                <LeaveBalanceSummary balanceSummary={balanceSummary} />
+            )}
 
             <PageTabs
                 tabs={[
@@ -171,6 +177,7 @@ export function HrLeavePage() {
                     <MyLeavesTabContent
                         leaves={myLeaves?.data}
                         isLoading={loadingLeaves}
+                        onRetryFailedLoad={leavesFailed ? refetchLeaves : undefined}
                         onSubmit={(id) => mutations.submitLeaveMutation.mutate(id)}
                         onCancel={(id) => mutations.cancelLeaveMutation.mutate(id)}
                         submitPending={mutations.submitLeaveMutation.isPending}
@@ -182,6 +189,7 @@ export function HrLeavePage() {
                     <LeavePendingApprovalsTab
                         leaves={actionablePending}
                         isLoading={loadingPending}
+                        onRetryFailedLoad={pendingFailed ? refetchPending : undefined}
                         onApprove={async (id) => {
                             // R72-2：核准前二次確認（已開啟確認框時忽略，避免並發覆寫狀態）
                             if (dialogState.open) return

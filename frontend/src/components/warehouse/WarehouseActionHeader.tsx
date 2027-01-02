@@ -43,6 +43,7 @@ import {
 } from 'lucide-react'
 import { useConfirmDialog } from '@/hooks/useConfirmDialog'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { WarehouseInactiveDialog } from './WarehouseInactiveDialog'
 
 interface WarehouseActionHeaderProps {
@@ -94,7 +95,12 @@ export function WarehouseActionHeader({
     // 取得所有倉庫。GET /warehouses 未帶 is_active 時後端預設只回啟用中的
     // （services/warehouse.rs `list`），停用的必須另外用 ?is_active=false 撈——
     // 少了這一支，誤停用的倉庫在 UI 上完全消失、無從復原（2026-08-05 事件）。
-    const { data: allWarehouses, isLoading: loadingWarehouses } = useQuery({
+    const {
+        data: allWarehouses,
+        isLoading: loadingWarehouses,
+        isLoadingError: warehousesFailed,
+        refetch: refetchWarehouses,
+    } = useQuery({
         queryKey: ['all-warehouses'],
         queryFn: async () => {
             // 停用清單是輔助資訊，用 allSettled 而非 all：它掛掉不該讓整個 query 失敗，
@@ -259,6 +265,8 @@ export function WarehouseActionHeader({
                     </Can>
                 </div>
             </div>
+
+            {warehousesFailed && <LoadErrorNotice onRetry={refetchWarehouses} />}
 
             <Card>
                 <CardHeader className="pb-3 flex-row items-center justify-between space-y-0">

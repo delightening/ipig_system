@@ -99,7 +99,7 @@ export function DocumentsPage() {
 
   const shouldFetch = isLegacyMode || Boolean(activeCategory)
 
-  const { data: documents, isLoading } = useQuery({
+  const { data: documents, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['documents', typeFilter, activeCategory, subTypeFilter, statusFilter, search, dateFrom, dateTo],
     staleTime: STALE_TIME.LIST,
     enabled: shouldFetch,
@@ -322,6 +322,7 @@ export function DocumentsPage() {
           <DocumentTable
             documents={documents}
             isLoading={isLoading}
+            onRetryFailedLoad={isLoadingError ? refetch : undefined}
             onDeleteClick={handleDeleteClick}
           />
         </>

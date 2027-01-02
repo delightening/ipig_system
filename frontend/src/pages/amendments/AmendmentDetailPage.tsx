@@ -12,8 +12,9 @@ import { PageHeader } from '@/components/ui/page-header'
 import { Card, CardContent } from '@/components/ui/card'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { hasAdminRole } from '@/lib/authRoles'
-import { getApiErrorMessage } from '@/lib/apiError'
+import { getApiErrorMessage, isNotFoundError } from '@/lib/apiError'
 import { AlertCircle, ArrowLeft, FileText, Gavel, History, Loader2, Users } from 'lucide-react'
 import { AmendmentOverview } from '@/components/amendment/AmendmentOverview'
 import { AmendmentVoteRoster } from '@/components/amendment/AmendmentVoteRoster'
@@ -35,19 +36,29 @@ export function AmendmentDetailPage() {
   const [classifyOpen, setClassifyOpen] = useState(false)
   const [statusOpen, setStatusOpen] = useState(false)
 
-  const { data: amendment, isLoading } = useQuery({
+  const { data: amendment, isLoading, isLoadingError, error, refetch } = useQuery({
     queryKey: queryKeys.amendments.detail(amendmentId),
     queryFn: async () => (await amendmentApi.get(amendmentId)).data,
     enabled: !!amendmentId,
   })
 
-  const { data: assignments, isLoading: assignmentsLoading } = useQuery({
+  const {
+    data: assignments,
+    isLoading: assignmentsLoading,
+    isLoadingError: assignmentsFailed,
+    refetch: refetchAssignments,
+  } = useQuery({
     queryKey: queryKeys.amendments.assignments(amendmentId),
     queryFn: async () => (await amendmentApi.getAssignments(amendmentId)).data,
     enabled: !!amendmentId,
   })
 
-  const { data: history, isLoading: historyLoading } = useQuery({
+  const {
+    data: history,
+    isLoading: historyLoading,
+    isLoadingError: historyFailed,
+    refetch: refetchHistory,
+  } = useQuery({
     queryKey: queryKeys.amendments.history(amendmentId),
     queryFn: async () => (await amendmentApi.getHistory(amendmentId)).data,
     enabled: !!amendmentId,
@@ -72,6 +83,17 @@ export function AmendmentDetailPage() {
     return (
       <div className="flex items-center justify-center min-h-[400px]">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
+
+  if (isLoadingError && !isNotFoundError(error)) {
+    return (
+      <div className="space-y-4">
+        <LoadErrorNotice onRetry={refetch} />
+        <Button variant="outline" onClick={() => navigate('/my-amendments')}>
+          {t('amendments.decision.backToList')}
+        </Button>
       </div>
     )
   }
@@ -155,6 +177,8 @@ export function AmendmentDetailPage() {
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>{t('common.loading')}</span>
                 </div>
+              ) : assignmentsFailed ? (
+                <LoadErrorNotice message={t('amendments.decision.roster.loadFailed')} onRetry={refetchAssignments} />
               ) : canVote ? (
                 <AmendmentDecisionPanel amendmentId={amendmentId} assignments={assignments ?? []} />
               ) : (
@@ -164,21 +188,29 @@ export function AmendmentDetailPage() {
                     : t('amendments.decision.notVotable')}
                 </p>
               )}
-              <AmendmentVoteRoster assignments={assignments} isLoading={assignmentsLoading} />
+              {!assignmentsFailed && <AmendmentVoteRoster assignments={assignments} isLoading={assignmentsLoading} />}
             </CardContent>
           </Card>
         </PageTabContent>
         <PageTabContent value="roster">
           <Card>
             <CardContent className="pt-6">
-              <AmendmentVoteRoster assignments={assignments} isLoading={assignmentsLoading} />
+              {assignmentsFailed ? (
+                <LoadErrorNotice message={t('amendments.decision.roster.loadFailed')} onRetry={refetchAssignments} />
+              ) : (
+                <AmendmentVoteRoster assignments={assignments} isLoading={assignmentsLoading} />
+              )}
             </CardContent>
           </Card>
         </PageTabContent>
         <PageTabContent value="history">
           <Card>
             <CardContent className="pt-6">
-              <AmendmentHistoryTimeline history={history} isLoading={historyLoading} />
+              {historyFailed ? (
+                <LoadErrorNotice onRetry={refetchHistory} />
+              ) : (
+                <AmendmentHistoryTimeline history={history} isLoading={historyLoading} />
+              )}
             </CardContent>
           </Card>
         </PageTabContent>

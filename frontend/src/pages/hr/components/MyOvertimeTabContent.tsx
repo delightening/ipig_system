@@ -13,6 +13,7 @@ import { OvertimeStatusBadge } from './OvertimeStatusBadge'
 interface MyOvertimeTabContentProps {
     overtimeData: PaginatedResponse<OvertimeWithUser> | undefined
     isLoading: boolean
+    onRetryFailedLoad?: () => unknown
     onSubmit: (id: string) => void
     onDelete: (id: string) => void
     isSubmitting: boolean
@@ -22,6 +23,7 @@ interface MyOvertimeTabContentProps {
 export function MyOvertimeTabContent({
     overtimeData,
     isLoading,
+    onRetryFailedLoad,
     onSubmit,
     onDelete,
     isSubmitting,
@@ -106,6 +108,7 @@ export function MyOvertimeTabContent({
                 columns={columns}
                 data={overtimeData?.data}
                 isLoading={isLoading}
+                onRetryFailedLoad={onRetryFailedLoad}
                 emptyIcon={Clock}
                 emptyTitle={t('hrPages.overtime.mine.empty')}
                 rowKey={(row) => row.id}

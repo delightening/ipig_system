@@ -9,6 +9,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import api, { WarehouseTreeNode } from '@/lib/api'
 import { Button } from '@/components/ui/button'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { cn } from '@/lib/utils'
 
 export type WarehouseShelfValue = 'all' | `wh:${string}` | `loc:${string}`
@@ -74,7 +75,7 @@ export function WarehouseShelfTreeSelect({
   const [open, setOpen] = useState(false)
   // 手風琴：預設倉庫收合，僅記錄「已展開」的倉庫 id（貨架選擇層 selectLevel='shelf' 且非 parentId 內嵌模式時生效）
   const [expandedWarehouses, setExpandedWarehouses] = useState<Set<string>>(new Set())
-  const { data: tree, isLoading } = useQuery({
+  const { data: tree, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['warehouses-with-shelves'],
     queryFn: async () => {
       const res = await api.get<WarehouseTreeNode[]>('/warehouses/with-shelves')
@@ -167,6 +168,7 @@ export function WarehouseShelfTreeSelect({
                 <div className="my-1 h-px bg-muted" />
               </>
             )}
+            {isLoadingError && <LoadErrorNotice onRetry={refetch} />}
             {tree?.filter(wh => !parentId || wh.id === parentId).map((wh) => {
               // 手風琴僅在「貨架選擇層 + 非內嵌單倉模式」生效；其餘模式維持原行為
               const accordion = selectLevel === 'shelf' && !parentId

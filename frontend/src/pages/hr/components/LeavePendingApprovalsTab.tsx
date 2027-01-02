@@ -12,6 +12,7 @@ import { ApprovalActionsCell } from './ApprovalActionsCell'
 interface LeavePendingApprovalsTabProps {
     leaves: LeaveRequestWithUser[] | undefined
     isLoading: boolean
+    onRetryFailedLoad?: () => unknown
     onApprove: (id: string) => void
     onReject: (id: string, reason: string) => void
     onProxyConfirm: (id: string) => void
@@ -25,6 +26,7 @@ interface LeavePendingApprovalsTabProps {
 export function LeavePendingApprovalsTab({
     leaves,
     isLoading,
+    onRetryFailedLoad,
     onApprove,
     onReject,
     onProxyConfirm,
@@ -133,6 +135,7 @@ export function LeavePendingApprovalsTab({
                     columns={columns}
                     data={leaves}
                     isLoading={isLoading}
+                    onRetryFailedLoad={onRetryFailedLoad}
                     emptyIcon={FileText}
                     emptyTitle={t('hrPages.leaves.pending.empty')}
                     rowKey={(row) => row.id}

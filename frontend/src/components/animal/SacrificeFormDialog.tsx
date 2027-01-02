@@ -13,6 +13,7 @@ import { FileUpload } from '@/components/ui/file-upload'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { Loader2, PenLine, CheckCircle2 } from 'lucide-react'
 import { useSacrificeForm } from './hooks/useSacrificeForm'
 
@@ -131,6 +132,10 @@ export function SacrificeFormDialog({ open, onOpenChange, animalId, earTag, sacr
                   </span>
                 )}
               </div>
+
+              {sf.signatureFailed && (
+                <LoadErrorNotice message={t('animalActions.sacrifice.signatureLoadFailed')} onRetry={sf.refetchSignature} />
+              )}
 
               {sf.signatureStatus?.is_signed && sf.signatureStatus.signatures.length > 0 ? (
                 <div className="space-y-2">

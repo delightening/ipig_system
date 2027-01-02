@@ -13,6 +13,7 @@ import { ApprovalActionsCell } from './ApprovalActionsCell'
 interface PendingApprovalsTabContentProps {
     pendingData: PaginatedResponse<OvertimeWithUser> | undefined
     isLoading: boolean
+    onRetryFailedLoad?: () => unknown
     onApprove: (id: string) => void
     onReject: (id: string, reason: string) => void
     isApproving: boolean
@@ -22,6 +23,7 @@ interface PendingApprovalsTabContentProps {
 export function PendingApprovalsTabContent({
     pendingData,
     isLoading,
+    onRetryFailedLoad,
     onApprove,
     onReject,
     isApproving,
@@ -101,6 +103,7 @@ export function PendingApprovalsTabContent({
                         columns={columns}
                         data={pendingData?.data}
                         isLoading={isLoading}
+                        onRetryFailedLoad={onRetryFailedLoad}
                         emptyIcon={Clock}
                         emptyTitle={t('hrPages.overtime.pending.empty')}
                         rowKey={(row) => row.id}

@@ -999,7 +999,8 @@
       "sd": "Study Director",
       "sign": "Sign Closure",
       "signed": "Signed. The protocol closes once the other party signs.",
-      "closed": "Both parties have signed. The protocol is closed."
+      "closed": "Both parties have signed. The protocol is closed.",
+      "loadFailed": "Could not load closure signatures."
     },
     "assignSd": {
       "title": "Assign a study director",
@@ -2194,7 +2195,8 @@
         "vote": "Decision",
         "decidedAt": "Voted at",
         "comment": "Comment",
-        "empty": "No reviewers assigned"
+        "empty": "No reviewers assigned",
+        "loadFailed": "Could not load the reviewer list, so we cannot tell whether your vote is needed."
       },
       "history": {
         "empty": "No status history yet"
@@ -5119,7 +5121,8 @@
         "signButton": "Sign Application Notice",
         "dialogTitle": "Sign: {{title}} ({{version}})",
         "dialogHint": "Please sign below by hand to confirm that you have read and agree to this application notice.",
-        "confirmSign": "Confirm Signature"
+        "confirmSign": "Confirm Signature",
+        "loadFailed": "Could not load the application notice, so we cannot tell whether you need to sign."
       }
     },
     "templateVersions": {
@@ -5251,7 +5254,8 @@
     },
     "reviewers": {
       "vetFormHint": "Note: the content of this form is synchronized to the \"Review Report (PDF)\" automatically. Please make sure it is completed before the protocol is approved.",
-      "assignedOn": "Assigned: {{date}}"
+      "assignedOn": "Assigned: {{date}}",
+      "commentsLoadFailed": "Could not load review comments, so comment status is not shown."
     },
     "validation": {
       "title": "Pre-Submission Validation Report",
@@ -6039,7 +6043,8 @@
       "method": "Method",
       "voidedAt": "Voided On",
       "voidedBy": "Approved By",
-      "reason": "Reason"
+      "reason": "Reason",
+      "loadFailed": "Could not load voided sacrifice records."
     },
     "correction": {
       "earTagHint": "e.g. 001",
@@ -6099,7 +6104,8 @@
         "otherMethod": "Other Method",
         "sampling": "Sampling",
         "bloodSamplingMl": "Blood Sampling (ml)"
-      }
+      },
+      "signatureLoadFailed": "Could not load the signature status; this record may already be signed."
     },
     "timeline": {
       "filter": {
@@ -6641,7 +6647,8 @@
         "compUsed": "Used {{hours}} hrs",
         "expiringAnnual": "Expiring Soon (Annual Leave)",
         "expiringComp": "Expiring Soon (Comp Leave)",
-        "within30Days": "Expires within 30 days"
+        "within30Days": "Expires within 30 days",
+        "loadFailed": "Could not load leave balances."
       },
       "confirm": {
         "approveDescription": "Approve this leave request?",
@@ -6677,7 +6684,8 @@
         "noWorkingDays": "The selected dates are all weekends or public holidays, so no leave is needed.",
         "maternityCalendarDays": "Maternity leave counts consecutive calendar days, including weekends and public holidays.",
         "holidaysMissing": "Public holiday data is incomplete, so only weekends were excluded. Please check the hours.",
-        "longSickHint": "For sick leave longer than 30 consecutive days, holidays count after day 30. Please adjust the hours."
+        "longSickHint": "For sick leave longer than 30 consecutive days, holidays count after day 30. Please adjust the hours.",
+        "delegateLoadFailed": "Could not load the delegate list."
       },
       "mine": {
         "empty": "No leave records"
@@ -6787,7 +6795,8 @@
         "button": "Void",
         "description": "Once voided, this overtime request is no longer in effect and any comp leave already granted will be reclaimed. The original record is kept and will not be deleted.",
         "title": "Void Overtime Request"
-      }
+      },
+      "applicantsLoadFailed": "Could not load applicants; filtering by applicant is unavailable."
     },
     "shared": {
       "action": {
@@ -8356,7 +8365,8 @@
         "floorHintStock": "Only locations with stock are shown; dark gray = wall/door/window (position reference)",
         "floorHintNoStock": "Faded = cannot store items; dark gray = wall/door/window (position reference)",
         "noLayout": "No storage layout has been set up for this warehouse. Please use the \"List\" tab to select a location.",
-        "floorAllUnassigned": "All stock in this warehouse is \"Unassigned\" (not on any shelf). Put it away in Warehouse Operations first, or ship from this warehouse and assign it later."
+        "floorAllUnassigned": "All stock in this warehouse is \"Unassigned\" (not on any shelf). Put it away in Warehouse Operations first, or ship from this warehouse and assign it later.",
+        "stockLoadFailed": "Could not load stock by location."
       },
       "validation": {
         "linePrefix": "Line {{lineNo}}: ",
@@ -8411,7 +8421,8 @@
         "noData": "No inventory data yet",
         "hintFiltered": "Try adjusting your search keywords or filters.",
         "hintEmpty": "There are no inventory records in the system. If goods have been received, check the goods receipt status.",
-        "resetFilters": "Reset All Filters"
+        "resetFilters": "Reset All Filters",
+        "lowStockLoadFailed": "Could not load low-stock data; shortages are not highlighted."
       },
       "row": {
         "expired": "Expired ({{date}})",
@@ -8421,7 +8432,8 @@
         "unassignedStock": "Unassigned stock (not yet shelved)",
         "assignToLocation": "Assign to Location",
         "viewLedger": "View receipt/movement records",
-        "companyLowStock": "Company-wide total is below safety stock or reorder point"
+        "companyLowStock": "Company-wide total is below safety stock or reorder point",
+        "unassignedLoadFailed": "Could not load unassigned stock."
       },
       "lowStock": {
         "outOfStock": "Out of Stock",
@@ -8448,7 +8460,8 @@
         "qtyRequired": "Assign Quantity *",
         "max": "Max {{max}} {{uom}}",
         "assigning": "Assigning...",
-        "confirm": "Confirm Assignment"
+        "confirm": "Confirm Assignment",
+        "batchesLoadFailed": "Could not load source batches; only automatic FIFO allocation is available."
       },
       "lot": {
         "title": "Batch Lifecycle Trace",
@@ -8505,7 +8518,8 @@
         "dialogDescription": "Create storage locations or building structures such as walls, doors, and windows",
         "nameRequired": "Name is required",
         "color": "Color",
-        "colorRequired": "Please select a color"
+        "colorRequired": "Please select a color",
+        "locationsLoadFailed": "Could not load storage locations."
       },
       "report": {
         "popupBlocked": "Pop-up blocked; please allow pop-ups and retry",

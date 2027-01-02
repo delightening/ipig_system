@@ -33,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { Check, LayoutGrid, List, Loader2, Map as MapIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { warehouseColor } from '../warehouseColors'
@@ -91,7 +92,7 @@ export function ShelfPickerDialog({
     if (open) setFloorWarehouseId('')
   }, [open])
 
-  const { data: tree, isLoading: treeLoading } = useQuery({
+  const { data: tree, isLoading: treeLoading, isLoadingError: treeFailed, refetch: refetchTree } = useQuery({
     queryKey: ['warehouses-with-shelves'],
     queryFn: async () => {
       const res = await api.get<WarehouseTreeNode[]>('/warehouses/with-shelves')
@@ -102,7 +103,7 @@ export function ShelfPickerDialog({
   })
 
   // 該品項各儲位存量（與 ProductInventorySnapshot 同 key，共用快取、mutation 後自動刷新）
-  const { data: onHand } = useQuery({
+  const { data: onHand, isLoadingError: onHandFailed, refetch: refetchOnHand } = useQuery({
     queryKey: ['inventory', 'on-hand', 'product', productId],
     queryFn: async () => {
       const res = await api.get<InventoryOnHand[]>(`/inventory/on-hand?product_id=${productId}`)
@@ -133,6 +134,7 @@ export function ShelfPickerDialog({
 
   // 存量防呆只在「已選品項」時生效
   const hasStockInfo = !!productId
+  const stockFailedMessage = t('erpDocs.documents.shelfPicker.stockLoadFailed')
 
   // 平面圖目前倉：使用者選過 > 預設倉 > 第一個有存量的倉 > 第一個倉
   const effectiveFloorWh =
@@ -142,7 +144,12 @@ export function ShelfPickerDialog({
     tree?.[0]?.id ||
     ''
 
-  const { data: floorLocations, isLoading: floorLoading } = useQuery({
+  const {
+    data: floorLocations,
+    isLoading: floorLoading,
+    isLoadingError: floorFailed,
+    refetch: refetchFloor,
+  } = useQuery({
     queryKey: ['storage-locations', effectiveFloorWh],
     queryFn: async () => {
       const res = await api.get<StorageLocationWithWarehouse[]>(
@@ -212,6 +219,10 @@ export function ShelfPickerDialog({
               <div className="flex justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
               </div>
+            ) : treeFailed ? (
+              <LoadErrorNotice onRetry={refetchTree} />
+            ) : hasStockInfo && onHandFailed ? (
+              <LoadErrorNotice message={stockFailedMessage} onRetry={refetchOnHand} />
             ) : hasStockInfo && orderedTree.length === 0 ? (
               <div className="rounded-lg border bg-muted/30 py-10 text-center text-sm text-muted-foreground">
                 {t('erpDocs.documents.shelfPicker.noStockAtAll')}
@@ -317,6 +328,10 @@ export function ShelfPickerDialog({
               <div className="flex justify-center py-10">
                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
               </div>
+            ) : floorFailed ? (
+              <LoadErrorNotice onRetry={refetchFloor} />
+            ) : hasStockInfo && onHandFailed ? (
+              <LoadErrorNotice message={stockFailedMessage} onRetry={refetchOnHand} />
             ) : !floorLocations || floorLocations.length === 0 ? (
               <div className="rounded-lg border bg-muted/30 py-10 text-center text-sm text-muted-foreground">
                 {t('erpDocs.documents.shelfPicker.noLayout')}

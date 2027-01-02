@@ -14,7 +14,8 @@ import {
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { Eye, Edit, Trash2, FileText } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TableEmptyRow } from '@/components/ui/empty-state'
+import { TableEmptyRow, TableErrorRow } from '@/components/ui/empty-state'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { formatDate, formatCurrency } from '@/lib/utils'
 import { useTableSort } from '@/hooks/useTableSort'
 import { useAuthIsAdmin } from '@/stores/auth'
@@ -36,6 +37,7 @@ const ACCOUNTING_DOC_TYPES: DocType[] = ['GRN', 'PR', 'SO', 'REV']
 interface DocumentTableProps {
   documents: DocumentListItem[] | undefined
   isLoading: boolean
+  onRetryFailedLoad?: () => unknown
   onDeleteClick: (doc: DocumentListItem) => void
 }
 
@@ -94,7 +96,7 @@ function getReceiptLine(doc: DocumentListItem, t: TFunction) {
   return <div>{t('erpDocs.documents.table.receiptLine', { status: t(progress.labelKey) })}</div>
 }
 
-export function DocumentTable({ documents, isLoading, onDeleteClick }: DocumentTableProps) {
+export function DocumentTable({ documents, isLoading, onRetryFailedLoad, onDeleteClick }: DocumentTableProps) {
   const { t } = useTranslation()
   const { sortedData, sort, toggleSort } = useTableSort(documents)
   const isAdmin = useAuthIsAdmin()
@@ -180,6 +182,8 @@ export function DocumentTable({ documents, isLoading, onDeleteClick }: DocumentT
                   </TableCell>
                 </TableRow>
               ))
+            ) : onRetryFailedLoad ? (
+              <TableErrorRow colSpan={10} onRetry={onRetryFailedLoad} />
             ) : (
               <TableEmptyRow colSpan={10} icon={FileText} title={t('erpDocs.documents.table.empty')} />
             )}
@@ -216,6 +220,8 @@ export function DocumentTable({ documents, isLoading, onDeleteClick }: DocumentT
               </div>
             </div>
           ))
+        ) : onRetryFailedLoad ? (
+          <LoadErrorNotice onRetry={onRetryFailedLoad} className="m-3" />
         ) : (
           <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
             <FileText className="h-8 w-8" />

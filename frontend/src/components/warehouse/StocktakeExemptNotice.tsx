@@ -3,6 +3,7 @@ import { Trans } from 'react-i18next'
 import { Info } from 'lucide-react'
 import api from '@/lib/api'
 import type { Warehouse } from '@/types/erp'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 
 interface Props {
     /** 目前選定的倉庫；未選時不顯示任何東西 */
@@ -31,7 +32,7 @@ interface Props {
  * 慣例誤開，而不是阻止他。
  */
 export function StocktakeExemptNotice({ warehouseId }: Props) {
-    const { data: warehouses } = useQuery({
+    const { data: warehouses, isLoadingError, refetch } = useQuery({
         queryKey: ['warehouses'],
         queryFn: async () => (await api.get<Warehouse[]>('/warehouses')).data,
         staleTime: 5 * 60 * 1000,
@@ -39,6 +40,7 @@ export function StocktakeExemptNotice({ warehouseId }: Props) {
     })
 
     if (!warehouseId) return null
+    if (isLoadingError) return <LoadErrorNotice onRetry={refetch} className="col-span-2" />
     const wh = warehouses?.find(w => w.id === warehouseId)
     if (!wh?.skip_routine_stocktake) return null
 

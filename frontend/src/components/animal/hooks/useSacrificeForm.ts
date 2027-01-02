@@ -148,7 +148,7 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
         },
     })
 
-    const { data: signatureStatus } = useQuery({
+    const { data: signatureStatus, isLoadingError: signatureFailed, refetch: refetchSignature } = useQuery({
         queryKey: ['sacrifice-signature', sacrifice?.id],
         queryFn: () => signatureApi.getSacrificeStatus(sacrifice!.id),
         enabled: isEdit && !!sacrifice?.id,
@@ -174,7 +174,7 @@ export function useSacrificeForm({ open, animalId, sacrifice, onOpenChange }: Us
 
     return {
         t, formData, setFormData, isEdit, mutation, signMutation,
-        signatureStatus, handleSign,
+        signatureStatus, signatureFailed, refetchSignature, handleSign,
         handleSamplingChange, handlePhotoUpload, handleSubmit,
         hasOtherSampling: formData.sampling.includes('其他'),
     }

@@ -50,7 +50,8 @@ import { getApiErrorMessage } from '@/lib/apiError'
 import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TableEmptyRow } from '@/components/ui/empty-state'
+import { TableEmptyRow, TableErrorRow } from '@/components/ui/empty-state'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import VetReviewForm from '@/components/protocol/VetReviewForm'
 import type { VetReviewAssignment } from '@/types/aup'
 
@@ -74,7 +75,12 @@ export function ReviewersTab({
   const dialogs = useDialogSet(['assign'] as const)
   const [selectedReviewerId, setSelectedReviewerId] = useState('')
 
-  const { data: reviewers, isLoading: reviewersLoading } = useQuery({
+  const {
+    data: reviewers,
+    isLoading: reviewersLoading,
+    isLoadingError: reviewersFailed,
+    refetch: refetchReviewers,
+  } = useQuery({
     queryKey: ['protocol-reviewers', protocolId],
     queryFn: async () => {
       const response = await api.get<ReviewAssignmentResponse[]>('/reviews/assignments', {
@@ -87,7 +93,7 @@ export function ReviewersTab({
 
   const { sortedData: sortedReviewers, sort, toggleSort } = useTableSort(reviewers)
 
-  const { data: comments } = useQuery({
+  const { data: comments, isLoadingError: commentsFailed, refetch: refetchComments } = useQuery({
     queryKey: ['protocol-comments', protocolId],
     queryFn: async () => {
       const response = await api.get<ReviewCommentResponse[]>('/reviews/comments', {
@@ -98,7 +104,7 @@ export function ReviewersTab({
     enabled: !!protocolId,
   })
 
-  const { data: availableReviewers } = useQuery({
+  const { data: availableReviewers, isLoadingError: candidatesFailed, refetch: refetchCandidates } = useQuery({
     queryKey: ['available-reviewers'],
     queryFn: async () => {
       const response = await api.get<User[]>('/users')
@@ -174,6 +180,10 @@ export function ReviewersTab({
             </div>
           )}
 
+          {commentsFailed && (
+            <LoadErrorNotice message={t('protocolComponents.reviewers.commentsLoadFailed')} onRetry={refetchComments} />
+          )}
+
           <div className="@container">
             <div className="hidden @[600px]:block overflow-x-auto">
               <Table className="w-full" style={{ minWidth: 470 }}>
@@ -210,7 +220,9 @@ export function ReviewersTab({
                           <TableCell style={{ width: 160 }} className="text-xs text-muted-foreground hidden @[780px]:table-cell">{formatDateTime(reviewer.assigned_at)}</TableCell>
                           <TableCell style={{ width: 100 }} className="whitespace-normal break-words hidden @[780px]:table-cell">{reviewer.assigned_by_name || '-'}</TableCell>
                           <TableCell style={{ width: 110 }}>
-                            {hasComment ? (
+                            {commentsFailed ? (
+                              <span>-</span>
+                            ) : hasComment ? (
                               <Badge variant="success" className="flex items-center gap-1 w-fit">
                                 <CheckCircle className="h-3 w-3" />
                                 {t('protocols.detail.tables.commented')}
@@ -236,6 +248,8 @@ export function ReviewersTab({
                         </TableRow>
                       )
                     })
+                  ) : reviewersFailed ? (
+                    <TableErrorRow colSpan={5} onRetry={refetchReviewers} />
                   ) : (
                     <TableEmptyRow colSpan={5} icon={Users} title={t('protocols.detail.tables.noReviewers')} />
                   )}
@@ -258,7 +272,9 @@ export function ReviewersTab({
                         <p className="text-xs text-muted-foreground break-all">{reviewer.reviewer_email}</p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 pt-1 border-t">
-                        {hasComment ? (
+                        {commentsFailed ? (
+                          <span>-</span>
+                        ) : hasComment ? (
                           <Badge variant="success" className="flex items-center gap-1">
                             <CheckCircle className="h-3 w-3" />
                             {t('protocols.detail.tables.commented')}
@@ -284,6 +300,8 @@ export function ReviewersTab({
                     </div>
                   )
                 })
+              ) : reviewersFailed ? (
+                <LoadErrorNotice onRetry={refetchReviewers} />
               ) : (
                 <div className="flex flex-col items-center gap-2 py-10 text-muted-foreground">
                   <Users className="h-8 w-8" />
@@ -317,6 +335,7 @@ export function ReviewersTab({
                   ))}
                 </SelectContent>
               </Select>
+              {candidatesFailed && <LoadErrorNotice onRetry={refetchCandidates} />}
             </div>
           </div>
           <DialogFooter>
