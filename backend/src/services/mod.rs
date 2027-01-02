@@ -85,6 +85,7 @@ pub use animal::pen_alignment;
 pub(crate) use animal::quarantine::QUARANTINE_DAYS;
 pub use animal::quarantine::{QuarantineEndResponse, SetQuarantineEndRequest};
 pub use animal::sacrifice_backfill;
+pub use animal::surgery_flag_backfill;
 pub use animal::vet_advice::{
     AnimalVetAdvice, UpsertVetAdviceRequest, VetAdviceRecord, VetAdviceRecordService,
 };

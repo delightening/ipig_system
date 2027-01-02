@@ -53,7 +53,7 @@ ARG BUILD_TIME=""
 ENV GIT_SHA=${GIT_SHA}
 ENV BUILD_TIME=${BUILD_TIME}
 
-RUN cargo build --release --bin erp-backend --bin healthcheck --bin create_admin --bin create_guest --bin provision_legacy_pi_accounts --bin add_contact_accounts --bin fix_pi_memberships --bin align_pens_to_legacy --bin backfill_sacrifice_from_legacy --bin legacy_import_stage --bin legacy_import_approve --bin import_application_notices --bin import_legacy_protocols --bin backfill_import_reviews --bin verify_audit_chain --bin bind_known_breaks --bin backfill_totp_encryption
+RUN cargo build --release --bin erp-backend --bin healthcheck --bin create_admin --bin create_guest --bin provision_legacy_pi_accounts --bin add_contact_accounts --bin fix_pi_memberships --bin align_pens_to_legacy --bin backfill_sacrifice_from_legacy --bin legacy_import_stage --bin legacy_import_approve --bin backfill_surgery_flags_from_legacy --bin import_application_notices --bin import_legacy_protocols --bin backfill_import_reviews --bin verify_audit_chain --bin bind_known_breaks --bin backfill_totp_encryption
 
 # Stage 4: Runtime — minimal Debian for user setup
 FROM debian:bookworm-slim AS runtime
@@ -83,6 +83,8 @@ COPY --from=builder /app/target/release/backfill_sacrifice_from_legacy /app/back
 # 舊系統紀錄同步：stage 預設 dry-run，--apply 才寫暫存；approve 相反，預設即寫入正式表，--dry-run 才是預覽。
 COPY --from=builder /app/target/release/legacy_import_stage /app/legacy_import_stage
 COPY --from=builder /app/target/release/legacy_import_approve /app/legacy_import_approve
+# 補正舊系統手術匯入漏帶的兩個勾選欄位（預設 dry-run，--apply 才寫入）。
+COPY --from=builder /app/target/release/backfill_surgery_flags_from_legacy /app/backfill_surgery_flags_from_legacy
 # 一次性匯入工具：須知正文編譯在二進位內，只讀 DATABASE_URL（寫入時另需 AUDIT_HMAC_KEY），
 # 不依賴容器內任何檔案，故 doc comment 的 `docker compose exec api /app/import_application_notices`
 # 才成立。與上方兩支相反：預設即寫入，--dry-run 才是預覽。
