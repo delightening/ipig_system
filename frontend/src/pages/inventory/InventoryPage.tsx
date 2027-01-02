@@ -16,6 +16,8 @@ import {
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { WarehouseShelfTreeSelect } from '@/components/inventory/WarehouseShelfTreeSelect'
 import { PageHeader } from '@/components/ui/page-header'
+import { LoadErrorNotice } from '@/components/ui/load-error'
+import { TableErrorRow } from '@/components/ui/empty-state'
 import { Search, Loader2, Package, X, AlertTriangle } from 'lucide-react'
 import { useTableSort } from '@/hooks/useTableSort'
 import { InventoryRow } from './components/InventoryRow'
@@ -40,7 +42,7 @@ export function InventoryPage() {
     setExpandedRows(new Set())
   }, [locationFilter, search, batchFilter, expiryFilter, lowStockFilter])
 
-  const { data: inventory, isLoading } = useQuery({
+  const { data: inventory, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['inventory', locationFilter, search, batchFilter, expiryFilter],
     queryFn: async () => {
       let params = ''
@@ -62,7 +64,12 @@ export function InventoryPage() {
 
   // 低庫存以全公司總量判斷（一品項一筆 + 各倉分布）。逐倉庫列表也用它標紅，
   // 不拿單一列的數量去比：安全庫存是全公司共用一個值，單倉或單批偏低不代表缺貨。
-  const { data: lowStockData, isLoading: lowStockLoading } = useQuery({
+  const {
+    data: lowStockData,
+    isLoading: lowStockLoading,
+    isLoadingError: lowStockFailed,
+    refetch: refetchLowStock,
+  } = useQuery({
     queryKey: ['inventory', 'low-stock-totals'],
     queryFn: async () => (await api.get<LowStockTotal[]>('/inventory/low-stock')).data,
   })
@@ -184,8 +191,13 @@ export function InventoryPage() {
         )}
       </div>
 
+      {/* 一般清單靠它標紅，讀不到時要說，否則看起來像沒有缺貨 */}
+      {lowStockFailed && (
+        <LoadErrorNotice message={t('erpDocs.inventory.page.lowStockLoadFailed')} onRetry={refetchLowStock} />
+      )}
+
       {lowStockFilter ? (
-        <LowStockTotalTable data={filteredLowStock} isLoading={lowStockLoading} />
+        !lowStockFailed && <LowStockTotalTable data={filteredLowStock} isLoading={lowStockLoading} />
       ) : (
       <div className="rounded-xl border bg-card shadow-xs overflow-hidden">
         <div className="overflow-x-auto">
@@ -239,6 +251,8 @@ export function InventoryPage() {
                     />
                   )
                 })
+              ) : isLoadingError ? (
+                <TableErrorRow colSpan={colCount} onRetry={refetch} />
               ) : (
                 <TableRow>
                   <TableCell colSpan={colCount} className="text-center py-20">

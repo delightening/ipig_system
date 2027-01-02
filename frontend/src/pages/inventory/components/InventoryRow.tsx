@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import api, { InventoryOnHand } from '@/lib/api'
 import { TableCell, TableRow } from '@/components/ui/table'
 import { Button } from '@/components/ui/button'
+import { TableErrorRow } from '@/components/ui/empty-state'
 import { Can } from '@/components/auth'
 import { PERMISSIONS } from '@/lib/permissions.generated'
 import { Loader2, ChevronRight, AlertTriangle, PackagePlus, History } from 'lucide-react'
@@ -54,7 +55,7 @@ function BatchDetailRows({
   const params: Record<string, string> = { warehouse_id: warehouseId, product_id: productId }
   if (batchFilter) params.batch_no = batchFilter
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['inventory', 'batch-detail', warehouseId, productId, batchFilter],
     queryFn: async () => {
       const res = await api.get<InventoryOnHand[]>('/inventory/on-hand', { params })
@@ -62,7 +63,7 @@ function BatchDetailRows({
     },
   })
 
-  const { data: unassigned } = useQuery({
+  const { data: unassigned, isLoadingError: unassignedFailed, refetch: refetchUnassigned } = useQuery({
     queryKey: ['inventory', 'unassigned', warehouseId, productId],
     queryFn: async () => {
       const res = await api.get<UnassignedInventoryItem[]>('/inventory/unassigned', {
@@ -88,6 +89,8 @@ function BatchDetailRows({
       </TableRow>
     )
   }
+
+  if (isLoadingError) return <TableErrorRow colSpan={colSpan} onRetry={refetch} />
 
   if (!data || data.length === 0) {
     return (
@@ -144,6 +147,13 @@ function BatchDetailRows({
           </TableCell>
         </TableRow>
       ))}
+      {unassignedFailed && (
+        <TableErrorRow
+          colSpan={colSpan}
+          message={t('erpDocs.inventory.row.unassignedLoadFailed')}
+          onRetry={refetchUnassigned}
+        />
+      )}
       {unassignedQty > 0 && unassignedInfo && (
         <>
           <TableRow className="bg-status-warning-bg/50 text-sm">

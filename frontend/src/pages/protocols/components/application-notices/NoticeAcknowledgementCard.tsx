@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import { HandwrittenSignaturePad, type SignatureData } from '@/components/ui/handwritten-signature-pad'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { formatDate } from '@/lib/utils'
 import { queryKeys } from '@/lib/queryKeys'
@@ -39,7 +40,7 @@ export function NoticeAcknowledgementCard({ protocolId }: Props) {
   const [signOpen, setSignOpen] = useState(false)
   const [sig, setSig] = useState<SignatureData | null>(null)
 
-  const { data: status, isLoading } = useQuery({
+  const { data: status, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['protocol-notice-status', protocolId],
     queryFn: async () => (await api.get<NoticeStatus>(`/protocols/${protocolId}/notice-acknowledgement`)).data,
   })
@@ -59,6 +60,15 @@ export function NoticeAcknowledgementCard({ protocolId }: Props) {
     },
     onError: (e) => toast({ title: t('common.error'), description: getApiErrorMessage(e, t('protocolPages.applicationNotices.acknowledgement.signFailed')), variant: 'destructive' }),
   })
+
+  if (isLoadingError) {
+    return (
+      <LoadErrorNotice
+        message={t('protocolPages.applicationNotices.acknowledgement.loadFailed')}
+        onRetry={refetch}
+      />
+    )
+  }
 
   // 載入中或無生效須知 → 不顯示卡片（無須知門檻）
   if (isLoading || !status?.active_notice) return null

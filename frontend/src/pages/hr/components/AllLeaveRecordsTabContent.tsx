@@ -138,7 +138,7 @@ export function AllLeaveRecordsTabContent() {
     const { from: filterFrom, to: filterTo, setFrom: setFilterFrom, setTo: setFilterTo, reset: resetDateRange } =
         useDateRangeFilter()
 
-    const { data: allLeaves, isLoading } = useQuery({
+    const { data: allLeaves, isLoading, isLoadingError, refetch } = useQuery({
         queryKey: queryKeys.hr.allLeaves({ filterStatus, filterLeaveType, filterFrom, filterTo }),
         queryFn: async () => {
             const params = new URLSearchParams({ view_all: 'true' })
@@ -283,6 +283,7 @@ export function AllLeaveRecordsTabContent() {
                     ]}
                     data={allLeaves?.data}
                     isLoading={isLoading}
+                    onRetryFailedLoad={isLoadingError ? refetch : undefined}
                     emptyIcon={FileText}
                     emptyTitle={t('hrPages.leaves.records.empty')}
                     rowKey={(row) => row.id}

@@ -17,7 +17,7 @@
   "services/protocol/core.rs": 2,
   "services/protocol/my_protocols.rs": 1,
   "services/signature/access.rs": 2,
-  "services/signature/mod.rs": 5,
+  "services/signature/mod.rs": 4,
   "services/stock/inventory.rs": 4,
   "services/storage_location.rs": 1,
   "services/user.rs": 2,

@@ -1,0 +1,14 @@
+{
+  "handlers/protocol/crud.rs": 2,
+  "repositories/data_retention.rs": 3,
+  "services/data_export.rs": 1,
+  "services/data_import.rs": 4,
+  "services/invitation.rs": 2,
+  "services/mcp/tools.rs": 1,
+  "services/partition_maintenance.rs": 2,
+  "services/product/crud.rs": 1,
+  "services/protocol/review_flow.rs": 1,
+  "services/signature/access.rs": 1,
+  "services/signature/mod.rs": 1,
+  "startup/database.rs": 1
+}

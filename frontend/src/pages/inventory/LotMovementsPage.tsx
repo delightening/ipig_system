@@ -16,7 +16,7 @@ import { SortableTableHead } from '@/components/ui/sortable-table-head'
 import { PageHeader } from '@/components/ui/page-header'
 import { AlertTriangle, CheckCircle2, FileText } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TableEmptyRow } from '@/components/ui/empty-state'
+import { TableEmptyRow, TableErrorRow } from '@/components/ui/empty-state'
 import { useTableSort } from '@/hooks/useTableSort'
 import { formatDateTime, formatNumber } from '@/lib/utils'
 
@@ -56,7 +56,7 @@ export function LotMovementsPage() {
   const expiryDate = searchParams.get('expiry_date') ?? undefined
   const productSku = searchParams.get('sku') ?? undefined
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isLoadingError, refetch } = useQuery({
     queryKey: ['lot-movements', productId, batchNo, expiryDate],
     queryFn: async () => {
       const response = await api.get<LotMovementsResponse>('/inventory/lot-movements', {
@@ -201,6 +201,8 @@ export function LotMovementsPage() {
                   </TableCell>
                 </TableRow>
               ))
+            ) : isLoadingError ? (
+              <TableErrorRow colSpan={5} onRetry={refetch} />
             ) : (
               <TableEmptyRow colSpan={5} icon={FileText} title={t('erpDocs.inventory.lot.empty')} />
             )}

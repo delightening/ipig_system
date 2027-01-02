@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { cn, formatUom } from '@/lib/utils'
 import { useTableSort } from '@/hooks/useTableSort'
 import { SortableTableHead } from '@/components/ui/sortable-table-head'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { AssignToShelfDialog } from '@/pages/inventory/components/AssignToShelfDialog'
 
 interface WarehouseDetailTabsProps {
@@ -32,10 +33,16 @@ interface WarehouseDetailTabsProps {
     onLocationSelect: (loc: StorageLocationWithWarehouse) => void
     locations: StorageLocationWithWarehouse[]
     loadingLocations: boolean
+    /** 讀取失敗時給重試函式 */
+    onRetryLocations?: () => unknown
     inventoryItems: StorageLocationInventoryItem[] | undefined
     loadingInventory: boolean
+    /** 讀取失敗時給重試函式 */
+    onRetryInventory?: () => unknown
     unassignedItems: UnassignedInventoryItem[] | undefined
     loadingUnassigned: boolean
+    /** 讀取失敗時給重試函式 */
+    onRetryUnassigned?: () => unknown
     activeTab: string
     onTabChange: (v: string) => void
     onEditLocationClick: (loc: StorageLocationWithWarehouse) => void
@@ -46,10 +53,13 @@ export function WarehouseDetailTabs({
     onLocationSelect,
     locations,
     loadingLocations,
+    onRetryLocations,
     inventoryItems,
     loadingInventory,
+    onRetryInventory,
     unassignedItems,
     loadingUnassigned,
+    onRetryUnassigned,
     activeTab,
     onTabChange,
     onEditLocationClick,
@@ -112,6 +122,8 @@ export function WarehouseDetailTabs({
                             <div className="flex justify-center py-12">
                                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                             </div>
+                        ) : onRetryInventory ? (
+                            <LoadErrorNotice onRetry={onRetryInventory} />
                         ) : sortedInventory && sortedInventory.length > 0 ? (
                             <div className="max-h-[400px] overflow-y-auto border rounded-md">
                                 <Table>
@@ -173,6 +185,8 @@ export function WarehouseDetailTabs({
                             <div className="flex justify-center py-12">
                                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                             </div>
+                        ) : onRetryLocations ? (
+                            <LoadErrorNotice onRetry={onRetryLocations} />
                         ) : sortedLocations && sortedLocations.length > 0 ? (
                             <div className="border rounded-md max-h-[400px] overflow-y-auto">
                                 <Table>
@@ -256,6 +270,8 @@ export function WarehouseDetailTabs({
                             <div className="flex justify-center py-12">
                                 <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
                             </div>
+                        ) : onRetryUnassigned ? (
+                            <LoadErrorNotice onRetry={onRetryUnassigned} />
                         ) : !sortedUnassigned || sortedUnassigned.length === 0 ? (
                             <div className="text-center py-12 text-muted-foreground bg-muted rounded-lg border-dashed border">
                                 <p className="text-sm text-status-success-text font-medium">{t('erpDocs.warehouse.tabs.allAssigned')}</p>

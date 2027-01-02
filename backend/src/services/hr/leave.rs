@@ -21,7 +21,7 @@ use crate::{
     Result,
 };
 
-use super::HrService;
+use super::{leave_stage::LeaveStageFacts, HrService};
 
 /// `cancel_leave` 回傳：取消後的紀錄 + 通知派發所需資訊。
 ///
@@ -142,19 +142,20 @@ impl HrService {
         .fetch_all(pool)
         .await?;
 
-        // 逐列計算「當前使用者是否可審核」，與 approve/reject 服務層授權完全一致
-        // （中央 can_user_approve_leave：兩關 + 職責分離 + admin 卡關代批）。
-        // 僅對待審中(PENDING*)的列計算，其餘直接 false，避免多餘查詢。
-        //
+        // 「當前使用者是否可審核」與「卡在誰手上」都由 LeaveStageFacts 判定，與 approve/reject
+        // 的授權完全一致。判定要用的資料整頁一次撈，查詢次數不隨列數增加
+        // （`tests/hr_leave_list_query_count.rs`）。
+        let pending: Vec<(Uuid, Uuid)> = data
+            .iter()
+            .filter(|r| r.status.starts_with("PENDING"))
+            .map(|r| (r.id, r.user_id))
+            .collect();
+        let facts = LeaveStageFacts::load(&mut *pool.acquire().await?, &pending).await?;
+
         // (列索引, 該關審核人 id) —— 姓名延後到迴圈結束後整頁一次撈。
         let mut stage_approver_ids: Vec<(usize, Vec<Uuid>)> = Vec::new();
         for (idx, row) in data.iter_mut().enumerate() {
-            row.can_approve = if row.status.starts_with("PENDING") {
-                Self::can_user_approve_leave(pool, row.id, &row.status, row.user_id, current_user)
-                    .await?
-            } else {
-                false
-            };
+            row.can_approve = facts.can_approve(row.id, &row.status, row.user_id, current_user);
             // 代理確認關（PENDING_PROXY）：僅該假單指定的代理人本人可確認/退回。
             row.can_confirm_proxy = row.status == LeaveStatus::PendingProxy.as_str()
                 && row.proxy_user_id == Some(current_user.id);
@@ -162,21 +163,13 @@ impl HrService {
             // PENDING_PROXY 的 current_approver_name 已由上面的 SQL JOIN 帶出
             // （current_approver_id 送審時直接設成 proxy_user_id）。但 L1/DIRECTOR 這兩關
             // 沒有單一 approver_id 可 JOIN——審核人是動態算出的一批人（部門主管／負責人，
-            // 缺人時 fallback 在職管理員），權威來源就是 current_stage_approvers（與
-            // can_user_approve_leave 共用同一組查詢）。這裡補算，讓列表 tooltip
+            // 缺人時 fallback 在職管理員）。這裡補算，讓列表 tooltip
             // 「卡在誰手上」有資料可顯示，而非前端明明有 UI 卻永遠拿到 null。
             //
-            // 姓名不在這裡查：先蒐集 id，迴圈後整頁一次撈齊（見下方），避免每列一次
-            // roundtrip（per_page 上限 500）。
-            if row.status == LeaveStatus::PendingL1.as_str()
-                || row.status == LeaveStatus::PendingDirector.as_str()
-            {
-                let approver_ids =
-                    Self::current_stage_approvers_known(pool, row.id, row.user_id, &row.status)
-                        .await?;
-                if !approver_ids.is_empty() {
-                    stage_approver_ids.push((idx, approver_ids));
-                }
+            // 姓名不在這裡查：先蒐集 id，迴圈後整頁一次撈齊（見下方）。
+            let approver_ids = facts.approvers(row.id, &row.status, row.user_id);
+            if !approver_ids.is_empty() {
+                stage_approver_ids.push((idx, approver_ids));
             }
         }
 
@@ -250,92 +243,6 @@ impl HrService {
     // 審核資格判定（兩關 + 職責分離 + admin 卡關代批）
     // ============================================
 
-    /// 申請人所屬部門是否有「可審核 L1」的合法主管（在職、且非申請人本人）。
-    /// 單位主管關（L1）目前合法審核人 —— 也是「這關該通知誰」的權威來源。
-    ///
-    /// `l1_has_eligible_approver`（自動跳關判斷）與通知 resolver
-    /// `leave_current_stage_approvers`（該通知誰）都建立在這個查詢上，
-    /// 刻意不各自維護一份條件：兩者一旦漂移，會出現「跳過這關但還是通知了
-    /// 這關的人」或反過來「該通知的人沒收到」，且不會有任何錯誤訊息。
-    async fn l1_eligible_managers(
-        executor: impl sqlx::PgExecutor<'_>,
-        applicant_id: Uuid,
-    ) -> Result<Vec<Uuid>> {
-        let rows: Vec<(Uuid,)> = sqlx::query_as(
-            r#"SELECT d.manager_id FROM users u
-                JOIN departments d ON u.department_id = d.id
-                JOIN users m ON m.id = d.manager_id
-                WHERE u.id = $1 AND m.is_active = true AND m.deleted_at IS NULL
-                  AND d.manager_id <> $1"#,
-        )
-        .bind(applicant_id)
-        .fetch_all(executor)
-        .await?;
-        Ok(rows.into_iter().map(|(id,)| id).collect())
-    }
-
-    async fn l1_has_eligible_approver(pool: &PgPool, applicant_id: Uuid) -> Result<bool> {
-        Ok(!Self::l1_eligible_managers(pool, applicant_id)
-            .await?
-            .is_empty())
-    }
-
-    /// 指定使用者是否為申請人所屬部門的主管。
-    async fn is_dept_manager_of(pool: &PgPool, applicant_id: Uuid, user_id: Uuid) -> Result<bool> {
-        let exists: (bool,) = sqlx::query_as(
-            r#"SELECT EXISTS(
-                SELECT 1 FROM users u JOIN departments d ON u.department_id = d.id
-                WHERE u.id = $1 AND d.manager_id = $2
-            )"#,
-        )
-        .bind(applicant_id)
-        .bind(user_id)
-        .fetch_one(pool)
-        .await?;
-        Ok(exists.0)
-    }
-
-    /// 負責人（終審）關是否有合法審核人：在職 DIRECTOR、非申請人、且未批過本單前關（職責分離）。
-    /// 負責人（終審）關目前合法審核人：在職 DIRECTOR、非申請人、且未批過本單
-    /// 前關（職責分離）。同上，是「該通知誰」的權威來源，見 l1_eligible_managers
-    /// 的說明——`director_has_eligible_approver` 建立在這上面，不重寫一份條件。
-    async fn director_eligible_directors(
-        executor: impl sqlx::PgExecutor<'_>,
-        leave_id: Uuid,
-        applicant_id: Uuid,
-    ) -> Result<Vec<Uuid>> {
-        let rows: Vec<(Uuid,)> = sqlx::query_as(
-            r#"SELECT u.id FROM users u
-                JOIN user_roles ur ON ur.user_id = u.id
-                JOIN roles r ON r.id = ur.role_id
-                WHERE r.code = $1 AND u.is_active = true AND u.deleted_at IS NULL
-                  AND u.id <> $2
-                  AND NOT EXISTS (
-                    SELECT 1 FROM leave_approvals la
-                    WHERE la.leave_request_id = $3 AND la.approver_id = u.id AND la.action = 'APPROVE'
-                      AND la.approval_level <> 'PENDING_PROXY'
-                  )"#,
-        )
-        .bind(crate::constants::ROLE_DIRECTOR)
-        .bind(applicant_id)
-        .bind(leave_id)
-        .fetch_all(executor)
-        .await?;
-        Ok(rows.into_iter().map(|(id,)| id).collect())
-    }
-
-    async fn director_has_eligible_approver(
-        pool: &PgPool,
-        leave_id: Uuid,
-        applicant_id: Uuid,
-    ) -> Result<bool> {
-        Ok(
-            !Self::director_eligible_directors(pool, leave_id, applicant_id)
-                .await?
-                .is_empty(),
-        )
-    }
-
     /// 卡關代批的後備名單：在職管理員（SYSTEM_ADMIN / legacy admin），排除申請人本人。
     ///
     /// `can_user_approve_leave` 的第一條規則就是「不可審核自己的假單，任何角色皆不放寬」
@@ -362,8 +269,7 @@ impl HrService {
     }
 
     /// 「這則假單現在這一關，該通知誰」的權威來源——與 `can_user_approve_leave`
-    /// 的授權判準共用同一組查詢（`l1_eligible_managers` / `director_eligible_directors`
-    /// / `admin_roster`），保證「被通知的人」與「真的點得下去核准鈕的人」永遠是同一批。
+    /// 都出自 [`LeaveStageFacts`]，保證「被通知的人」與「真的點得下去核准鈕的人」永遠是同一批。
     ///
     /// 取代原本 `leave_submitted` 事件的角色廣播（`admin` + `DIRECTOR`，不分審核關卡）
     /// ——那會讓還輪不到的角色也收到「待處理」，點下去卻 403。供通知 resolver
@@ -381,51 +287,14 @@ impl HrService {
         let Some((status, applicant_id)) = row else {
             return Ok(vec![]);
         };
-        Self::current_stage_approvers_known(pool, leave_id, applicant_id, &status).await
-    }
-
-    /// [`Self::current_stage_approvers`] 的「呼叫端已知 status / applicant_id」版本。
-    ///
-    /// 存在的理由只有一個：`list_leaves` 的迴圈裡這兩個值本來就在手上（`row.status` /
-    /// `row.user_id`），走上面那支等於每列都白白重查一次 `leave_requests`。
-    /// **判準本身不在這裡複製**——照樣呼叫同一組 `l1_eligible_managers` /
-    /// `director_eligible_directors` / `admin_roster`，維持「該通知誰」與「誰真的
-    /// 按得下核准鈕」單一權威來源（見 `l1_eligible_managers` 的說明）。
-    ///
-    /// ⚠️ 呼叫端有責任確保傳進來的 status / applicant_id 與 `leave_id` 是同一列且為最新
-    /// ——本函式不再自行核對。需要「鎖定並重讀最新狀態」的場景請用
-    /// [`Self::current_stage_approvers_tx`]。
-    pub async fn current_stage_approvers_known(
-        pool: &PgPool,
-        leave_id: Uuid,
-        applicant_id: Uuid,
-        status: &str,
-    ) -> Result<Vec<Uuid>> {
-        match status {
-            s if s == LeaveStatus::PendingL1.as_str() => {
-                let managers = Self::l1_eligible_managers(pool, applicant_id).await?;
-                if !managers.is_empty() {
-                    return Ok(managers);
-                }
-                Self::admin_roster(pool, applicant_id).await
-            }
-            s if s == LeaveStatus::PendingDirector.as_str() => {
-                let directors =
-                    Self::director_eligible_directors(pool, leave_id, applicant_id).await?;
-                if !directors.is_empty() {
-                    return Ok(directors);
-                }
-                Self::admin_roster(pool, applicant_id).await
-            }
-            _ => Ok(vec![]),
-        }
+        let facts =
+            LeaveStageFacts::load(&mut *pool.acquire().await?, &[(leave_id, applicant_id)]).await?;
+        Ok(facts.approvers(leave_id, &status, applicant_id))
     }
 
     /// tx 內版本的 [`Self::current_stage_approvers`]——`approve_leave` 中途核准後，
     /// 在同一 tx 建立下一關待辦時使用，讀到的是本 tx 剛寫入、尚未 commit 的最新狀態。
-    /// 邏輯與 pool 版完全一致（呼叫同一組 `l1_eligible_managers` /
-    /// `director_eligible_directors` / `admin_roster`），只是換一個可重複借用的
-    /// executor 型別，避免另外維護一份判準（CodeRabbit PR #67 review）。
+    /// 判定同樣出自 [`LeaveStageFacts`]，不另外維護一份（CodeRabbit PR #67 review）。
     async fn current_stage_approvers_tx(
         tx: &mut Transaction<'_, Postgres>,
         leave_id: Uuid,
@@ -439,24 +308,8 @@ impl HrService {
             return Ok(vec![]);
         };
 
-        match status.as_str() {
-            s if s == LeaveStatus::PendingL1.as_str() => {
-                let managers = Self::l1_eligible_managers(&mut **tx, applicant_id).await?;
-                if !managers.is_empty() {
-                    return Ok(managers);
-                }
-                Self::admin_roster(&mut **tx, applicant_id).await
-            }
-            s if s == LeaveStatus::PendingDirector.as_str() => {
-                let directors =
-                    Self::director_eligible_directors(&mut **tx, leave_id, applicant_id).await?;
-                if !directors.is_empty() {
-                    return Ok(directors);
-                }
-                Self::admin_roster(&mut **tx, applicant_id).await
-            }
-            _ => Ok(vec![]),
-        }
+        let facts = LeaveStageFacts::load(tx, &[(leave_id, applicant_id)]).await?;
+        Ok(facts.approvers(leave_id, &status, applicant_id))
     }
 
     /// 一次性回填：PR #67 上線前送審／轉關的假單，當時置頂待辦機制尚未存在，
@@ -638,24 +491,6 @@ impl HrService {
         Ok(report)
     }
 
-    /// 職責分離：使用者是否已在本單「核准」過任一**審核關**（批過前關者不得再批後關）。
-    /// 代理確認（approval_level='PENDING_PROXY'）不算審核，故排除——否則「單位主管兼代理人」
-    /// 於確認代理後會被 SoD 擋住而無法審核 PENDING_L1，導致假單卡關。
-    async fn has_prior_approval(pool: &PgPool, leave_id: Uuid, user_id: Uuid) -> Result<bool> {
-        let exists: (bool,) = sqlx::query_as(
-            r#"SELECT EXISTS(
-                SELECT 1 FROM leave_approvals
-                WHERE leave_request_id = $1 AND approver_id = $2 AND action = 'APPROVE'
-                  AND approval_level <> 'PENDING_PROXY'
-            )"#,
-        )
-        .bind(leave_id)
-        .bind(user_id)
-        .fetch_one(pool)
-        .await?;
-        Ok(exists.0)
-    }
-
     /// 使用者是否為此關的「指定審核人」（非 admin 代批）：L1=單位主管、DIRECTOR=負責人。
     fn is_designated_for(status: &str, is_dept_manager: bool, is_director: bool) -> bool {
         match status {
@@ -665,11 +500,8 @@ impl HrService {
         }
     }
 
-    /// 中央授權判定：使用者能否審核（核准/駁回）此單當前關卡。
-    /// 規則：不可批自己、批過前關者不得再批(SoD)、該關指定審核人可批、
-    /// admin 僅在「該關無其他合法審核人（卡關）」時可代批。
-    /// 例外（SoD 放寬）：終審（DIRECTOR）關卡關且無其他合法 DIRECTOR 時，
-    /// admin 即使批過前關仍可代批，避免單一審批人組織下假單永久死鎖。
+    /// 中央授權判定：使用者能否審核（核准/駁回）此單當前關卡。規則見
+    /// [`LeaveStageFacts::can_approve`]。
     pub async fn can_user_approve_leave(
         pool: &PgPool,
         leave_id: Uuid,
@@ -677,43 +509,9 @@ impl HrService {
         applicant_id: Uuid,
         user: &CurrentUser,
     ) -> Result<bool> {
-        // 不可審核自己的假單（任何關卡、任何角色皆不放寬）
-        if applicant_id == user.id {
-            return Ok(false);
-        }
-        let is_admin = user.is_admin();
-        let is_director = user
-            .roles
-            .iter()
-            .any(|r| r == crate::constants::ROLE_DIRECTOR);
-        // 職責分離（SoD）：是否已在本單「核准」過前一審核關（代理確認不算）。
-        let has_prior = Self::has_prior_approval(pool, leave_id, user.id).await?;
-        match status {
-            s if s == LeaveStatus::PendingL1.as_str() => {
-                // SoD：批過前關者不得再批本關（L1 不放寬）。
-                if has_prior {
-                    return Ok(false);
-                }
-                if Self::is_dept_manager_of(pool, applicant_id, user.id).await? {
-                    return Ok(true);
-                }
-                Ok(is_admin && !Self::l1_has_eligible_approver(pool, applicant_id).await?)
-            }
-            s if s == LeaveStatus::PendingDirector.as_str() => {
-                // 指定負責人（未批過前關）→ 正常簽核。
-                if is_director && !has_prior {
-                    return Ok(true);
-                }
-                // 終審關卡關代批：無其他合法 DIRECTOR 時，admin 可代批終審。
-                // 此處刻意放寬 SoD——即使 admin 批過前關仍可代批。否則在單一審批人組織下，
-                // admin 於前關用掉 SoD 額度後，終審關將無人可簽 → 假單永久死鎖。
-                // director_has_eligible_approver 已排除「批過前關者」，故僅在真正無他人時才代批，
-                // 且系統一定有 admin，終審恆有真人簽核。
-                Ok(is_admin
-                    && !Self::director_has_eligible_approver(pool, leave_id, applicant_id).await?)
-            }
-            _ => Ok(false),
-        }
+        let facts =
+            LeaveStageFacts::load(&mut *pool.acquire().await?, &[(leave_id, applicant_id)]).await?;
+        Ok(facts.can_approve(leave_id, status, applicant_id, user))
     }
 
     /// 使用者是否具「負責人」角色。申請人未必等於當前操作者（`hr.leave.manage` 可代人送審），
@@ -1359,7 +1157,10 @@ impl HrService {
         }
 
         // 卡關自動跳關：申請人部門無合法單位主管時，直接進「待負責人簽核」關。
-        let next_status = if Self::l1_has_eligible_approver(pool, before.user_id).await? {
+        let facts =
+            LeaveStageFacts::load(&mut *pool.acquire().await?, &[(before.id, before.user_id)])
+                .await?;
+        let next_status = if facts.l1_manager(before.user_id).is_some() {
             LeaveStatus::PendingL1.as_str()
         } else {
             LeaveStatus::PendingDirector.as_str()
@@ -1549,9 +1350,10 @@ impl HrService {
         .await?;
 
         // 授權判定（中央邏輯，含「不可批自己」「職責分離」「卡關 admin 代批」）。
-        if !Self::can_user_approve_leave(pool, before.id, &before.status, before.user_id, user)
-            .await?
-        {
+        let facts =
+            LeaveStageFacts::load(&mut *pool.acquire().await?, &[(before.id, before.user_id)])
+                .await?;
+        if !facts.can_approve(before.id, &before.status, before.user_id, user) {
             return Err(AppError::Forbidden(
                 "您無權審核此請假，或已審核過本單前一關".into(),
             ));
@@ -1562,7 +1364,7 @@ impl HrService {
             .roles
             .iter()
             .any(|r| r == crate::constants::ROLE_DIRECTOR);
-        let is_dept_manager = Self::is_dept_manager_of(pool, before.user_id, approver_id).await?;
+        let is_dept_manager = facts.is_dept_manager(before.user_id, approver_id);
         let is_override = user.is_admin()
             && !Self::is_designated_for(&before.status, is_dept_manager, is_director);
 

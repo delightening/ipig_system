@@ -6,6 +6,7 @@ pub mod balance;
 mod dashboard;
 mod leave;
 mod leave_calendar;
+mod leave_stage;
 mod leave_workdays;
 pub mod overtime;
 

@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::middleware::{ActorContext, CurrentUser};
 use crate::models::{ChangeStatusRequest, CreateCommentRequest, ProtocolStatus};
-use crate::services::{EmailService, ProtocolService};
+use crate::services::audit::{ActivityLogEntry, AuditEntity};
+use crate::services::{AuditService, EmailService, ProtocolService};
 use crate::{AppError, AppState, Result};
 
 // ── 輔助：從 args 解析字串欄位 ──
@@ -197,7 +198,7 @@ pub async fn read_protocol(state: &AppState, user: &CurrentUser, args: &Value) -
         [crate::constants::ROLE_REVIEWER, crate::constants::ROLE_VET].contains(&r.as_str())
     });
     if is_reviewer_or_vet {
-        record_mcp_read(&state.db, protocol.id, user.id).await;
+        record_mcp_read(&state.db, &protocol, user).await;
     }
 
     let (mut pi_name, mut pi_email, mut pi_org) = pi_info.unwrap_or_default();
@@ -242,17 +243,30 @@ pub async fn read_protocol(state: &AppState, user: &CurrentUser, args: &Value) -
     }))
 }
 
-async fn record_mcp_read(db: &sqlx::PgPool, protocol_id: Uuid, user_id: Uuid) {
-    let _ = sqlx::query(
-        r#"
-        INSERT INTO protocol_activities (id, protocol_id, activity_type, performed_by, metadata)
-        VALUES (gen_random_uuid(), $1, 'MCP_READ', $2, '{}')
-        "#,
+/// 記錄審查委員／獸醫經由 MCP 閱覽計畫書。
+///
+/// 寫進稽核紀錄而不是計畫歷程：計畫歷程主持人也看得到，寫在那裡會透露誰是審查委員。
+/// 寫入失敗不擋閱覽，但要留下錯誤紀錄。
+async fn record_mcp_read(
+    db: &sqlx::PgPool,
+    protocol: &crate::models::Protocol,
+    user: &CurrentUser,
+) {
+    let written = AuditService::log_activity_oneshot(
+        db,
+        &ActorContext::User(user.clone()),
+        ActivityLogEntry {
+            event_category: "AUP",
+            event_type: "MCP_READ",
+            entity: Some(AuditEntity::new("protocol", protocol.id, &protocol.title)),
+            data_diff: None,
+            request_context: None,
+        },
     )
-    .bind(protocol_id)
-    .bind(user_id)
-    .execute(db)
     .await;
+    if let Err(e) = written {
+        tracing::error!(protocol_id = %protocol.id, user_id = %user.id, "MCP 閱覽稽核寫入失敗：{e}");
+    }
 }
 
 // ── 3. create_review_flag ──

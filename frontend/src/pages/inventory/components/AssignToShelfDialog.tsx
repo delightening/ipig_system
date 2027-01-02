@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { getApiErrorMessage } from '@/lib/apiError'
 import {
   WarehouseShelfTreeSelect,
@@ -69,7 +70,7 @@ export function AssignToShelfDialog({
   const queryClient = useQueryClient()
 
   // 來源批號：只有對話框開啟時查，供「依批號分配」用（批號忠實上架）。
-  const { data: sources } = useQuery({
+  const { data: sources, isLoadingError: sourcesFailed, refetch: refetchSources } = useQuery({
     queryKey: ['inventory', 'unassigned', 'sources', warehouseId, productId],
     queryFn: async () => {
       const res = await api.get<UnassignedSourceDoc[]>('/inventory/unassigned/sources', {
@@ -198,6 +199,10 @@ export function AssignToShelfDialog({
               </span>
             </div>
           </div>
+
+          {sourcesFailed && (
+            <LoadErrorNotice message={t('erpDocs.inventory.assign.batchesLoadFailed')} onRetry={refetchSources} />
+          )}
 
           {batchOptions.length > 0 && (
             <div className="space-y-2">

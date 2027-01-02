@@ -11,9 +11,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TableEmptyRow } from '@/components/ui/empty-state'
+import { TableEmptyRow, TableErrorRow } from '@/components/ui/empty-state'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { cn } from '@/lib/utils'
 
 // ─── Column 定義 ───
@@ -89,6 +90,8 @@ interface DataTableProps<T> {
   columns: ColumnDef<T>[]
   data: T[] | undefined
   isLoading?: boolean
+  /** 讀取失敗且沒有資料可顯示時給重試函式；有給就顯示錯誤，不顯示空狀態 */
+  onRetryFailedLoad?: () => unknown
   /** Loading skeleton 行數 */
   skeletonRows?: number
   /** Empty state */
@@ -125,6 +128,7 @@ export function DataTable<T>({
   columns,
   data,
   isLoading,
+  onRetryFailedLoad,
   skeletonRows = 5,
   emptyIcon,
   emptyTitle: emptyTitleProp,
@@ -181,6 +185,8 @@ export function DataTable<T>({
               ))}
             </TableRow>
           ))
+        ) : onRetryFailedLoad ? (
+          <TableErrorRow colSpan={colSpan} onRetry={onRetryFailedLoad} />
         ) : emptyIcon ? (
           <TableEmptyRow
             colSpan={colSpan}
@@ -223,6 +229,8 @@ export function DataTable<T>({
                   {mobileCard(row, index)}
                 </div>
               ))
+            ) : onRetryFailedLoad ? (
+              <LoadErrorNotice onRetry={onRetryFailedLoad} className="m-3" />
             ) : emptyIcon ? (
               <EmptyState
                 icon={emptyIcon}

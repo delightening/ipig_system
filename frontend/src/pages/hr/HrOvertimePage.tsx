@@ -12,6 +12,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { GuestHide } from '@/components/ui/guest-hide'
 import { PageHeader } from '@/components/ui/page-header'
 import { PageTabs, PageTabContent } from '@/components/ui/page-tabs'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { CreateOvertimeDialog } from './components/CreateOvertimeDialog'
 import { MyOvertimeTabContent } from './components/MyOvertimeTabContent'
 import { PendingApprovalsTabContent } from './components/PendingApprovalsTabContent'
@@ -31,7 +32,7 @@ export function HrOvertimePage() {
     const canViewAll = isAdmin || hasPermission('hr.overtime.view_all')
 
     // 取得員工清單（供申請人篩選用）
-    const { data: staffList } = useQuery({
+    const { data: staffList, isLoadingError: staffFailed, refetch: refetchStaff } = useQuery({
         queryKey: queryKeys.hr.internalUsers,
         queryFn: async () => {
             const res = await api.get<{ id: string; display_name: string; email: string }[]>('/hr/internal-users')
@@ -40,8 +41,8 @@ export function HrOvertimePage() {
         enabled: canViewAll,
     })
 
-    const { data: myOvertime, isLoading: loadingOvertime } = useMyOvertime()
-    const { data: pendingOvertime, isLoading: loadingPending } = usePendingOvertime()
+    const { data: myOvertime, isLoading: loadingOvertime, isLoadingError: overtimeFailed, refetch: refetchOvertime } = useMyOvertime()
+    const { data: pendingOvertime, isLoading: loadingPending, isLoadingError: pendingFailed, refetch: refetchPending } = usePendingOvertime()
 
     const {
         createOvertime,
@@ -89,6 +90,7 @@ export function HrOvertimePage() {
                     <MyOvertimeTabContent
                         overtimeData={myOvertime}
                         isLoading={loadingOvertime}
+                        onRetryFailedLoad={overtimeFailed ? refetchOvertime : undefined}
                         onSubmit={(id) => submitOvertime.mutate(id)}
                         onDelete={(id) => deleteOvertime.mutate(id)}
                         isSubmitting={submitOvertime.isPending}
@@ -100,6 +102,7 @@ export function HrOvertimePage() {
                     <PendingApprovalsTabContent
                         pendingData={pendingOvertime}
                         isLoading={loadingPending}
+                        onRetryFailedLoad={pendingFailed ? refetchPending : undefined}
                         onApprove={async (id) => {
                             // R72-2：核准前二次確認（已開啟確認框時忽略，避免並發覆寫狀態）
                             if (dialogState.open) return
@@ -127,6 +130,9 @@ export function HrOvertimePage() {
 
                 {canViewAll && (
                     <PageTabContent value="all-records" className="space-y-4">
+                        {staffFailed && (
+                            <LoadErrorNotice message={t('hrPages.overtime.applicantsLoadFailed')} onRetry={refetchStaff} />
+                        )}
                         <AllRecordsTabContent
                             isActive={canViewAll && activeTab === 'all-records'}
                             staffList={staffList}

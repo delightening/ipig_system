@@ -13,6 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { STALE_TIME } from '@/lib/query'
 import { compareByFefo, expiryStatus, isExpiringSoon } from '../expiry'
 
@@ -39,7 +40,7 @@ export function BatchNumberSelect({
   const isSalesDoc = docType === 'SO'
   const isPurchaseDoc = ['PO', 'GRN', 'PR'].includes(docType)
 
-  const { data: stockLedger } = useQuery({
+  const { data: stockLedger, isLoadingError, refetch } = useQuery({
     queryKey: ['stock-ledger', productId, warehouseId],
     queryFn: async () => {
       if (!productId || !warehouseId) return []
@@ -162,6 +163,7 @@ export function BatchNumberSelect({
         </Select>
       )
     }
+    if (isLoadingError) return <LoadErrorNotice onRetry={refetch} />
     return <Input type="text" value={batchNo} readOnly placeholder={t('erpDocs.documents.batch.noBatches')} disabled aria-label={t('erpDocs.shared.batchNo')} />
   }
 

@@ -9,6 +9,7 @@ import { notificationTargetPath } from '@/lib/notificationRoute'
 import { useAuthStore } from '@/stores/auth'
 import type { NotificationItem } from '@/types/notification'
 import { Button } from '@/components/ui/button'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { Loader2, CircleAlert, CheckCircle2, ExternalLink } from 'lucide-react'
 
 /**
@@ -31,7 +32,7 @@ export function ActionRequiredDropdown() {
 
     const isLoggedIn = !!user && isInitialized
 
-    const { data: pendingCount } = useQuery({
+    const { data: pendingCount, isLoadingError: countFailed } = useQuery({
         queryKey: queryKeys.notifications.actionRequiredCount,
         queryFn: async () => {
             const res = await api.get<{ count: number }>('/notifications/action-required-count')
@@ -42,7 +43,7 @@ export function ActionRequiredDropdown() {
         enabled: isLoggedIn,
     })
 
-    const { data: items, isLoading } = useQuery({
+    const { data: items, isLoading, isLoadingError: itemsFailed, refetch: refetchItems } = useQuery({
         queryKey: queryKeys.notifications.actionRequired,
         queryFn: async () => {
             const res = await api.get<{ data: NotificationItem[] }>(
@@ -91,7 +92,11 @@ export function ActionRequiredDropdown() {
                 size="icon"
                 className="relative"
                 onClick={() => setShowDropdown(!showDropdown)}
-                aria-label={t('common.actionRequired')}
+                aria-label={
+                    countFailed
+                        ? `${t('common.actionRequired')}（${t('common.loadFailed')}）`
+                        : t('common.actionRequired')
+                }
                 aria-haspopup="menu"
                 aria-expanded={showDropdown}
                 data-testid="action-required-bell"
@@ -106,6 +111,16 @@ export function ActionRequiredDropdown() {
                         data-testid="action-required-badge"
                     >
                         {pendingCount! > 99 ? '99+' : pendingCount}
+                    </span>
+                )}
+                {/* 數量讀不到時不可看起來像「沒有待辦」 */}
+                {countFailed && (
+                    <span
+                        className="absolute -top-1 -right-1 h-5 w-5 flex items-center justify-center rounded-full border border-status-error-border bg-white text-status-error-text text-xs font-bold"
+                        title={t('common.loadFailed')}
+                        data-testid="action-required-count-failed"
+                    >
+                        ?
                     </span>
                 )}
             </Button>
@@ -130,6 +145,8 @@ export function ActionRequiredDropdown() {
                                 <Loader2 className="h-8 w-8 mx-auto mb-2 animate-spin" />
                                 <p>{t('common.loading')}</p>
                             </div>
+                        ) : itemsFailed ? (
+                            <LoadErrorNotice onRetry={refetchItems} className="m-3" />
                         ) : items && items.length > 0 ? (
                             items.map((item) => {
                                 const days = waitedDays(item.created_at)

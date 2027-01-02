@@ -16,6 +16,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from '@/components/ui/select'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import type { OvertimeWithUser } from '@/types/hr'
 import type { PaginatedResponse } from '@/types/common'
 import {
@@ -50,7 +51,7 @@ export function AllRecordsTabContent({ isActive, staffList }: AllRecordsTabConte
         reset: resetDateRange,
     } = useDateRangeFilter()
 
-    const { data: allOvertime, isLoading } = useQuery({
+    const { data: allOvertime, isLoading, isLoadingError, refetch } = useQuery({
         queryKey: queryKeys.hr.allOvertime({ filterStatus, filterOvertimeType, filterFrom, filterTo, filterApplicant }),
         queryFn: async () => {
             const params = new URLSearchParams({ view_all: 'true' })
@@ -105,10 +106,11 @@ export function AllRecordsTabContent({ isActive, staffList }: AllRecordsTabConte
                         staffList={staffList}
                     />
 
-                    <AllRecordsTable
-                        data={filteredData}
-                        isLoading={isLoading}
-                    />
+                    {isLoadingError ? (
+                        <LoadErrorNotice onRetry={refetch} />
+                    ) : (
+                        <AllRecordsTable data={filteredData} isLoading={isLoading} />
+                    )}
 
                     {allOvertime && allOvertime.total > 0 && (
                         <div className="text-sm text-muted-foreground">

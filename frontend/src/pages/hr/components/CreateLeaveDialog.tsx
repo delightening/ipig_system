@@ -22,6 +22,7 @@ import {
     SelectValue,
 } from '@/components/ui/select'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import api from '@/lib/api'
 import { useAuthHasRole } from '@/stores/auth'
 import type { StaffInfo } from '@/types/hr'
@@ -34,6 +35,8 @@ interface CreateLeaveDialogProps {
     onOpenChange: (open: boolean) => void
     leaveForm: ReturnType<typeof useLeaveRequestForm>
     staffList: StaffInfo[] | undefined
+    /** 代理人名單讀取失敗時給重試函式 */
+    onRetryStaff?: () => unknown
     hasHistory: boolean
     onPrefillLastLeave: () => void
     onSubmit: () => void
@@ -45,6 +48,7 @@ export function CreateLeaveDialog({
     onOpenChange,
     leaveForm,
     staffList,
+    onRetryStaff,
     hasHistory,
     onPrefillLastLeave,
     onSubmit,
@@ -177,6 +181,9 @@ export function CreateLeaveDialog({
                                 ))}
                             </SelectContent>
                         </Select>
+                        {onRetryStaff && (
+                            <LoadErrorNotice message={t('hrPages.leaves.create.delegateLoadFailed')} onRetry={onRetryStaff} />
+                        )}
                         <p className="text-xs text-muted-foreground">
                             {isDirector
                                 ? t('hrPages.leaves.create.delegateHintDirector')

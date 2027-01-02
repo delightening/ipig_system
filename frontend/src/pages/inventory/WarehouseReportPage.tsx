@@ -10,6 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { ToastAction } from '@/components/ui/toast'
 import { Loader2, Printer, Download, ArrowLeft } from 'lucide-react'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
+import { isNotFoundError } from '@/lib/apiError'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { uiLocale } from '@/lib/utils'
 
@@ -20,7 +22,7 @@ export function WarehouseReportPage() {
     const { warehouseId } = useParams<{ warehouseId: string }>()
     const goBack = useGoBack('/warehouses')
 
-    const { data: report, isLoading } = useQuery({
+    const { data: report, isLoading, isLoadingError, error, refetch } = useQuery({
         queryKey: ['warehouse-report', warehouseId],
         queryFn: async () => {
             const res = await api.get<WarehouseReportData>(`/warehouses/${warehouseId}/report`)
@@ -116,6 +118,15 @@ export function WarehouseReportPage() {
         return (
             <div className="flex items-center justify-center min-h-screen">
                 <Loader2 className="h-8 w-8 animate-spin" />
+            </div>
+        )
+    }
+
+    if (isLoadingError && !isNotFoundError(error)) {
+        return (
+            <div className="space-y-4 p-6">
+                <LoadErrorNotice onRetry={refetch} />
+                <Button variant="outline" onClick={goBack}>{t('erpDocs.shared.back')}</Button>
             </div>
         )
     }

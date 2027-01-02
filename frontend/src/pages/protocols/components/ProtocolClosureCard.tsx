@@ -15,6 +15,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { GuestHide } from '@/components/ui/guest-hide'
 import { PasswordSignatureForm } from '@/components/ui/password-signature-form'
 import { toast } from '@/components/ui/use-toast'
+import { LoadErrorNotice } from '@/components/ui/load-error'
 import { getApiErrorMessage } from '@/lib/apiError'
 import { queryKeys } from '@/lib/queryKeys'
 import { uiLocale } from '@/lib/utils'
@@ -38,7 +39,7 @@ export function ProtocolClosureCard({ protocol }: Props) {
     (protocol.status === 'APPROVED' || protocol.status === 'APPROVED_WITH_CONDITIONS')
     && !protocol.import_pending
 
-  const { data: closure } = useQuery({
+  const { data: closure, isLoadingError, refetch } = useQuery({
     queryKey: queryKeys.signatures.protocolClosure(protocol.id),
     queryFn: async () => (await signatureApi.getProtocolClosureStatus(protocol.id)).data,
     enabled: isClosable,
@@ -69,7 +70,9 @@ export function ProtocolClosureCard({ protocol }: Props) {
     },
   })
 
-  if (!isClosable || !closure) return null
+  if (!isClosable) return null
+  if (isLoadingError) return <LoadErrorNotice message={t('protocols.closure.loadFailed')} onRetry={refetch} />
+  if (!closure) return null
 
   const sides: { side: ClosureSide; signature: ClosureSignature | null; canSign: boolean }[] = [
     { side: 'pi', signature: closure.pi, canSign: closure.can_sign_pi },

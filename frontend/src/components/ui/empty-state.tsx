@@ -81,6 +81,8 @@ interface TableErrorRowProps {
   colSpan: number
   /** 覆寫預設訊息；一般情況不必給，共用文案就夠了 */
   message?: string
+  /** 有給時顯示重試鈕 */
+  onRetry?: () => unknown
 }
 
 /**
@@ -96,12 +98,17 @@ interface TableErrorRowProps {
  * `data` 仍保留上一次的結果（本 repo 實測確認）。只看 `isError` 會在 mutation 後的
  * `invalidateQueries` 重取失敗時，把畫面上原本好好的資料整片換成這一列。
  */
-export function TableErrorRow({ colSpan, message }: TableErrorRowProps) {
+export function TableErrorRow({ colSpan, message, onRetry }: TableErrorRowProps) {
   const { t } = useTranslation()
   return (
     <TableRow>
       <TableCell colSpan={colSpan} className="py-8 text-center text-status-error-text">
-        {message ?? t('common.loadFailed')}
+        <div role="alert">{message ?? t('common.loadFailed')}</div>
+        {onRetry && (
+          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => void onRetry()}>
+            {t('common.retry')}
+          </Button>
+        )}
       </TableCell>
     </TableRow>
   )

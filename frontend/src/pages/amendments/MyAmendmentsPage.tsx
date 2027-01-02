@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/select'
 import { FileEdit, Eye } from 'lucide-react'
 import { TableSkeleton } from '@/components/ui/table-skeleton'
-import { TableEmptyRow } from '@/components/ui/empty-state'
+import { TableEmptyRow, TableErrorRow } from '@/components/ui/empty-state'
 import { formatDateTime } from '@/lib/utils'
 
 export function MyAmendmentsPage() {
@@ -52,7 +52,7 @@ export function MyAmendmentsPage() {
     ], [t])
 
     // 取得使用者的變更申請列表
-    const { data: amendments, isLoading } = useQuery({
+    const { data: amendments, isLoading, isLoadingError, refetch } = useQuery({
         queryKey: ['my-amendments'],
         queryFn: async () => {
             const response = await api.get<AmendmentListItem[]>('/amendments')
@@ -183,6 +183,8 @@ export function MyAmendmentsPage() {
                                             </TableCell>
                                         </TableRow>
                                     ))
+                                ) : isLoadingError ? (
+                                    <TableErrorRow colSpan={8} onRetry={refetch} />
                                 ) : (
                                     <TableEmptyRow
                                         colSpan={8}
