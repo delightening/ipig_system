@@ -1,4 +1,5 @@
 use erp_backend::services::legacy_import::LegacyImportService;
+use erp_backend::services::{sacrifice_backfill::load_actor, surgery_flag_backfill};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -463,7 +464,9 @@ async fn surgery_approval_maps_fields_and_blank_site_defaults() {
                 "reflex_recovery":"30 分",
                 "positioning_list":["仰臥","右側臥"],
                 "positioning_other":"頭部墊高",
-                "post_surgery_medication":{"drug":"Meloxicam"}
+                "post_surgery_medication":{"drug":"Meloxicam"},
+                "is_first_experiment":"1",
+                "no_medication_needed":true
             }
         }]
     });
@@ -514,6 +517,57 @@ async fn surgery_approval_maps_fields_and_blank_site_defaults() {
     assert_eq!(row.1.as_deref(), Some("維持平穩"));
     assert!(row.2.as_ref().expect("vitals").get("hr").is_some());
     assert_eq!(row.3.as_deref(), Some("30 分"));
+    assert_eq!(surgery_flags(&app, animal_id).await, (true, true));
+
+    // 補正工具：模擬舊版匯入把兩欄都存成 false，補回後不再列出
+    sqlx::query("UPDATE animal_surgeries SET is_first_experiment=false, no_medication_needed=false WHERE animal_id=$1")
+        .bind(animal_id)
+        .execute(&app.db_pool)
+        .await
+        .expect("reset flags");
+    let admin = load_actor(
+        &app.db_pool,
+        actor.require_user().expect("user").email.as_str(),
+    )
+    .await
+    .expect("load actor");
+    let fix = pending_fix(&app, animal_id).await.expect("needs fixing");
+    assert!(fix.set_first_experiment && fix.set_no_medication && !fix.edited);
+    surgery_flag_backfill::apply_one(&app.db_pool, &admin, &fix)
+        .await
+        .expect("apply");
+    assert_eq!(surgery_flags(&app, animal_id).await, (true, true));
+    assert!(pending_fix(&app, animal_id).await.is_none(), "idempotent");
+
+    // 已有版本歷史的紀錄視為有人改過，只列出、不自動改
+    sqlx::query("UPDATE animal_surgeries SET is_first_experiment=false WHERE animal_id=$1")
+        .bind(animal_id)
+        .execute(&app.db_pool)
+        .await
+        .expect("edit flag");
+    let fix = pending_fix(&app, animal_id).await.expect("listed");
+    assert!(fix.edited && fix.set_first_experiment && !fix.set_no_medication);
+}
+
+async fn surgery_flags(app: &TestApp, animal_id: Uuid) -> (bool, bool) {
+    sqlx::query_as(
+        "SELECT is_first_experiment, no_medication_needed FROM animal_surgeries WHERE animal_id=$1",
+    )
+    .bind(animal_id)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("select flags")
+}
+
+async fn pending_fix(
+    app: &TestApp,
+    animal_id: Uuid,
+) -> Option<surgery_flag_backfill::SurgeryFlagFix> {
+    surgery_flag_backfill::evaluate(&app.db_pool)
+        .await
+        .expect("evaluate")
+        .into_iter()
+        .find(|f| f.animal_id == animal_id)
 }
 
 #[tokio::test]

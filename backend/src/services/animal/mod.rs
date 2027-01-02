@@ -27,6 +27,7 @@ pub mod sacrifice_backfill;
 mod source;
 pub(crate) mod species_link;
 pub(crate) mod surgery;
+pub mod surgery_flag_backfill;
 mod transfer;
 pub mod utils;
 pub(crate) mod vet_advice;

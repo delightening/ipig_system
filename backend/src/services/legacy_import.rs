@@ -18,6 +18,17 @@ use crate::{
     AppError, Result,
 };
 
+/// 讀舊系統的勾選／單選欄位。舊系統匯出同時有布林與 "1"/"0" 兩種寫法；
+/// 沒有這個欄位或看不懂的值都當作「否」。
+pub(crate) fn legacy_flag(payload: &serde_json::Value, key: &str) -> bool {
+    match payload.get(key) {
+        Some(serde_json::Value::Bool(b)) => *b,
+        Some(serde_json::Value::String(s)) => matches!(s.trim(), "1" | "true" | "是"),
+        Some(serde_json::Value::Number(n)) => n.as_i64() == Some(1),
+        _ => false,
+    }
+}
+
 pub struct LegacyImportService;
 
 impl LegacyImportService {
@@ -1140,11 +1151,11 @@ impl LegacyImportService {
                                     created_by, created_at, updated_at, legacy_recorder_name
                                 )
                                 VALUES (
-                                    $1, false, $2, $3,
+                                    $1, $16, $2, $3,
                                     $4, $5, $6,
                                     $7, $8, $9, $10,
                                     NULL, $11, $12,
-                                    false, false, NULL,
+                                    $17, false, NULL,
                                     $13, COALESCE($14, NOW()), NOW(), $15
                                 )
                                 RETURNING *
@@ -1165,6 +1176,8 @@ impl LegacyImportService {
                             .bind(created_by)
                             .bind(r.legacy_created_at)
                             .bind(legacy_name)
+                            .bind(legacy_flag(&r.payload, "is_first_experiment"))
+                            .bind(legacy_flag(&r.payload, "no_medication_needed"))
                             .fetch_one(&mut *tx)
                             .await;
                                 match inserted_res {
