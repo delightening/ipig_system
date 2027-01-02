@@ -722,39 +722,6 @@ impl SignatureService {
         Ok(count > 0)
     }
 
-    /// 鎖定記錄（簽章後自動鎖定，記錄 ID 為 i32）
-    pub async fn lock_record(
-        pool: &PgPool,
-        record_type: &str, // "observation", "surgery", "sacrifice"
-        record_id: i32,
-        locked_by: Uuid,
-    ) -> Result<()> {
-        let table_name = match record_type {
-            "observation" => "animal_observations",
-            "surgery" => "animal_surgeries",
-            "sacrifice" => "animal_sacrifices",
-            _ => {
-                return Err(AppError::Validation(format!(
-                    "不支援的記錄類型: {}",
-                    record_type
-                )))
-            }
-        };
-
-        let query = format!(
-            "UPDATE {} SET is_locked = true, locked_at = NOW(), locked_by = $2 WHERE id = $1",
-            table_name
-        );
-
-        sqlx::query(sqlx::AssertSqlSafe(query))
-            .bind(record_id)
-            .bind(locked_by)
-            .execute(pool)
-            .await?;
-
-        Ok(())
-    }
-
     /// 鎖定記錄（記錄 ID 為 UUID）
     ///
     /// C1 (GLP)：簽章後呼叫此函式，將記錄鎖定。後續 service 層的 update/delete 會被

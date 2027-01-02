@@ -221,3 +221,43 @@ async fn admin_cannot_submit_vet_review() {
         "直接呼叫 submit_vet_review 也必須被擋，實得：{json}"
     );
 }
+
+/// 回歸：審查委員經 MCP 讀計畫書要留下稽核紀錄（舊寫法用了不存在的欄位，錯誤又被丟掉，
+/// 所以從來沒有寫成功過）。
+#[tokio::test]
+#[serial]
+async fn mcp_read_protocol_by_reviewer_is_audited() {
+    let app = TestApp::spawn().await;
+    let reviewer = seed_user_with_role(&app, "REVIEWER").await;
+    let token = seed_mcp_key(&app, reviewer, &["read"]).await;
+    let protocol = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO protocols (id, protocol_no, title, status, pi_user_id, created_by) \
+         VALUES ($1, $2, 'MCP read audit', 'UNDER_REVIEW', $3, $3)",
+    )
+    .bind(protocol)
+    .bind(format!("P-MCPREAD-{}", &protocol.to_string()[..8]))
+    .bind(reviewer)
+    .execute(&app.db_pool)
+    .await
+    .expect("insert protocol");
+
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "read_protocol", "arguments": { "protocol_id": protocol } }
+    });
+    let res = app.auth_post("/api/v1/mcp", &body, &token).await;
+    let json: Value = res.json().await.expect("json-rpc");
+    assert!(json.get("error").is_none(), "讀取應成功：{json}");
+
+    let logged: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM user_activity_logs \
+         WHERE event_type = 'MCP_READ' AND entity_id = $1 AND actor_user_id = $2",
+    )
+    .bind(protocol)
+    .bind(reviewer)
+    .fetch_one(&app.db_pool)
+    .await
+    .expect("count audit");
+    assert_eq!(logged, 1);
+}

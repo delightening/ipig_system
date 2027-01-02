@@ -238,11 +238,11 @@ pub async fn insert_csp_violation(pool: &PgPool, v: &CspViolation) -> Result<boo
         UPDATE security_alerts
         SET context_data = context_data || jsonb_build_object(
                 'occurrence_count', COALESCE((context_data->>'occurrence_count')::int, 1) + 1,
-                'document_uri',  COALESCE(NULLIF(context_data->'document_uri',  'null'::jsonb), $5->'document_uri'),
-                'line_number',   COALESCE(NULLIF(context_data->'line_number',   'null'::jsonb), $5->'line_number'),
-                'column_number', COALESCE(NULLIF(context_data->'column_number', 'null'::jsonb), $5->'column_number'),
-                'script_sample', COALESCE(NULLIF(context_data->'script_sample', 'null'::jsonb), $5->'script_sample'),
-                'user_agent',    COALESCE(NULLIF(context_data->'user_agent',    'null'::jsonb), $5->'user_agent')
+                'document_uri',  COALESCE(NULLIF(context_data->'document_uri',  'null'::jsonb), $5::jsonb->'document_uri'),
+                'line_number',   COALESCE(NULLIF(context_data->'line_number',   'null'::jsonb), $5::jsonb->'line_number'),
+                'column_number', COALESCE(NULLIF(context_data->'column_number', 'null'::jsonb), $5::jsonb->'column_number'),
+                'script_sample', COALESCE(NULLIF(context_data->'script_sample', 'null'::jsonb), $5::jsonb->'script_sample'),
+                'user_agent',    COALESCE(NULLIF(context_data->'user_agent',    'null'::jsonb), $5::jsonb->'user_agent')
             ),
             updated_at = NOW()
         WHERE id = (

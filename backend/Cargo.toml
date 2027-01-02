@@ -113,6 +113,8 @@ serial_test = "4"
 proptest = "1"
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs", "use_pem"] }
 chrono = { version = "0.4" }
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 
 [[bin]]
 name = "create_admin"

@@ -366,7 +366,7 @@ impl AnimalService {
                 iacuc_no = CASE WHEN $15 THEN NULL ELSE COALESCE($4, iacuc_no) END,
                 -- 首次分配（轉入實驗中且尚無實驗日期）：請求有帶日期就採用（補登過去的分配），
                 -- 沒帶才用今天。舊寫法無條件取 CURRENT_DATE，補登時填的過去日期會被蓋掉。
-                experiment_date = CASE WHEN $15 THEN NULL WHEN $7 AND experiment_date IS NULL THEN COALESCE($5, $14) ELSE COALESCE($5, experiment_date) END,
+                experiment_date = CASE WHEN $15 THEN NULL WHEN $7 AND experiment_date IS NULL THEN COALESCE($5::date, $14::date) ELSE COALESCE($5::date, experiment_date) END,
                 remark = COALESCE($6, remark),
                 experiment_assigned_by = CASE WHEN $7 THEN $8 ELSE experiment_assigned_by END,
                 -- 正式分配進實驗時清空預約，與 `batch_assign` 一致；留著會擋住原預約計畫結案
