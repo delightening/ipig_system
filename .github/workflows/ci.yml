@@ -450,6 +450,9 @@ jobs:
           echo "diff 基準：$BASE"
           python3 scripts/check-doc-links.py "$BASE"
 
+      - name: "🔗 Rust 版本一致性（CI／正式映像／開發映像）"
+        run: bash scripts/ci/check-rust-version.sh
+
   # =========================
   # Rust 後端：編譯檢查
   # =========================

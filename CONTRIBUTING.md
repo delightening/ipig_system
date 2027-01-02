@@ -27,7 +27,7 @@
 
 | 工具 | 最低版本 | 確認指令 |
 |------|----------|----------|
-| Rust | 1.99.1（由 `rust-toolchain.toml` 鎖定，rustup 會自動安裝） | `rustc --version` |
+| Rust | 1.100.1（由 `rust-toolchain.toml` 鎖定，rustup 會自動安裝） | `rustc --version` |
 | Node.js | 24.x（與 CI 相同） | `node --version` |
 | pnpm | 10.33.0 | `pnpm --version` |
 | Docker | 27+ | `docker --version` |
