@@ -515,6 +515,35 @@ impl ReportService {
         Ok(row)
     }
 
+    /// 月報的血檢統計：期間內每個計畫、每個檢驗項目各做了幾次。
+    ///
+    /// 動物以 `iacuc_no` 掛計畫（`animals` 沒有 `protocol_id` 欄）。已刪除的血檢、
+    /// 已被更正取代的舊項目不計。
+    pub async fn blood_test_item_counts(
+        pool: &PgPool,
+        first_day: NaiveDate,
+        last_day: NaiveDate,
+    ) -> Result<Vec<(Option<String>, String, i64)>> {
+        let rows = sqlx::query_as(
+            r#"
+            SELECT a.iacuc_no, bti.item_name, COUNT(*) AS cnt
+            FROM animal_blood_test_items bti
+            JOIN animal_blood_tests bt ON bti.blood_test_id = bt.id
+            JOIN animals a ON bt.animal_id = a.id
+            WHERE bt.test_date BETWEEN $1 AND $2
+              AND bt.deleted_at IS NULL
+              AND bti.superseded_by_id IS NULL
+            GROUP BY a.iacuc_no, bti.item_name
+            ORDER BY a.iacuc_no, cnt DESC, bti.item_name
+            "#,
+        )
+        .bind(first_day)
+        .bind(last_day)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
     /// 案件消耗報表（依計畫 × 品項統計內部領用）
     ///
     /// ## 為什麼讀 `stock_ledger` 而不是 `documents + document_lines`

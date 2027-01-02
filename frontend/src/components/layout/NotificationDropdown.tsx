@@ -32,7 +32,7 @@ export function NotificationDropdown() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { t, i18n } = useTranslation()
-  const { user, isInitialized } = useAuthStore()
+  const { user, isInitialized, hasPermission } = useAuthStore()
 
   const [showDropdown, setShowDropdown] = useState(false)
   // 沒有落點的通知：目前展開全文的那一則（一次只展開一則）
@@ -108,7 +108,7 @@ export function NotificationDropdown() {
       markReadMutation.mutate([notification.id])
     }
 
-    const path = notificationTargetPath(notification)
+    const path = notificationTargetPath(notification, hasPermission)
     if (!path && notification.content) {
       // 沒有可跳轉的頁面（例如備份月度檢查：Grafana／R2 都在系統外），
       // 內文是唯一的資訊，而列表只顯示一行 → 點擊改為在原地展開／收合全文，
@@ -187,7 +187,7 @@ export function NotificationDropdown() {
                 // 已完成的待辦：留在這裡當「我當初處理過哪些事」的歷史。
                 // 未完成的不會出現（?entry=bell 已在後端排除），所以不再有置頂樣式。
                 const isResolvedAction = notification.kind === 'action'
-                const hasTarget = notificationTargetPath(notification) !== null
+                const hasTarget = notificationTargetPath(notification, hasPermission) !== null
                 // 沒落點又有內文 → 可展開看全文；有落點的通知行為不變
                 const expandable = !hasTarget && !!notification.content
                 const expanded = expandable && expandedId === notification.id
