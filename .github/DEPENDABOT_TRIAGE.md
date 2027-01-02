@@ -59,6 +59,7 @@ CI 全綠是**必要條件，不是充分條件**：CI 回答「現在有沒有�
 | 類型 | 規則 | 依據 |
 |---|---|---|
 | `playwright`（docker base image） | `services/print-pdf/requirements.txt` 的 playwright 必須與 Dockerfile base image tag **同版**，同一個 PR 內一起改 | 2026-08-06 prod 事故；#177 |
+| Rust base image（`rust`、`lukemathwalker/cargo-chef`） | 三支後端 Dockerfile 必須與 `rust-toolchain.toml` **同版（含 patch）**，連同 `setup-rust/action.yml`、`CONTRIBUTING.md` 在同一個 PR 內一起改 | CI `scripts/ci/check-rust-version.sh`；#471 |
 | `postgres` major | 必須與 prod DB 主版本一致，或先跑 `scripts/backup/dr_drill.sh` 通過 | `dependabot.yml` 的 ignore 註解 |
 | `typescript` major | 等 `typescript-eslint` 支援 | `dependabot.yml` 的 ignore 註解 |
 | GitHub Actions（SHA pin） | 確認新 SHA 是上游某個 tag／分支的**目前 commit**；用 `compare` 看改了哪些檔案 | 供應鏈強化（SHA pin 的本意是版本更新要經人眼） |

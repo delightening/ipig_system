@@ -295,14 +295,10 @@ fn is_safe_webhook_url(url_str: &str) -> bool {
     }
     // Reject known private hostnames
     let h = host.to_lowercase();
-    if h == "localhost"
+    !(h == "localhost"
         || h.ends_with(".local")
         || h.ends_with(".internal")
-        || h.ends_with(".intranet")
-    {
-        return false;
-    }
-    true
+        || h.ends_with(".intranet"))
 }
 
 /// 判定單一 IP 是否為「可安全外連的公開位址」（非 loopback / 私有 / link-local / broadcast /
