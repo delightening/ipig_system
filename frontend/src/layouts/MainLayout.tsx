@@ -37,6 +37,7 @@ import {
 import { Sidebar } from '@/components/layout/Sidebar'
 import { NotificationDropdown } from '@/components/layout/NotificationDropdown'
 import { ActionRequiredDropdown } from '@/components/layout/ActionRequiredDropdown'
+import { PageLoadErrorBanner } from '@/components/layout/PageLoadErrorBanner'
 import { PasswordChangeDialog } from '@/components/layout/PasswordChangeDialog'
 import { useSidebarStore } from '@/stores/sidebar'
 
@@ -221,6 +222,7 @@ export function MainLayout() {
         </div>
 
         <div className="p-3 md:p-4" style={{ contain: 'layout style' }}>
+          <PageLoadErrorBanner />
           <PageErrorBoundary>
             <Suspense fallback={<DelayedFallback />}>
               <Outlet />

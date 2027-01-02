@@ -3941,7 +3941,8 @@
     "configWarnings": {
       "title": "啟動配置警告",
       "description": "系統偵測到以下配置需要注意，請管理員確認。"
-    }
+    },
+    "loadErrorBanner": "這一頁有 {{count}} 份資料讀取失敗，空白的地方不代表沒有資料。"
   },
   "cookieConsent": {
     "message": "本系統使用必要性 Cookie 以維持您的登入狀態與安全性。 選擇「接受全部」將允許載入第三方字型等外部資源以提升顯示效果。",

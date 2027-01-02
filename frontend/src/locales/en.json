@@ -3872,7 +3872,8 @@
     "configWarnings": {
       "title": "Startup Configuration Warnings",
       "description": "The system detected the following configuration issues. Please have an administrator review them."
-    }
+    },
+    "loadErrorBanner": "{{count}} data request(s) on this page failed. Blank areas do not mean there is no data."
   },
   "cookieConsent": {
     "message": "This system uses essential cookies to keep you signed in and secure. Choosing \"Accept All\" also allows external resources such as third-party fonts to load for a better display.",
